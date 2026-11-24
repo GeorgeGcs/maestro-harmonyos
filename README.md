@@ -2,11 +2,11 @@
 
 [演示入口](docs/demo.md) · [v0.1.5 发行说明](docs/releases/0.1.5.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**v0.1.5 发行准备。** 本版包含点击和正向断言取树复用、ArkWeb 转发核验复用、运行预检和离线证据导出。性能数据与验证范围见[源码回归](#11-月-24-日源码回归)和[v0.1.5 发行说明](docs/releases/0.1.5.md)。
+**v0.1.5。** 本版包含点击和正向断言取树复用、ArkWeb 转发核验复用、运行预检和离线证据导出。性能数据与验证范围见[源码回归](#11-月-24-日源码回归)和[v0.1.5 发行说明](docs/releases/0.1.5.md)。
 
 **v0.1.4 发行记录。** 新增 `hideKeyboard`、VS Code 命令补全和 Agent 预检支持，修复启动时的窗口焦点判断。后台预览和主机录屏共用缩小帧，显式截图仍保存原尺寸。API 22 模拟器的静态页面短测中，预览单帧数据量减少约 **80.3%**。
 
-本版累计通过 **1,269 项** TAP/JUnit 检查。API 22 模拟器的 ComponentCollection 五条 Flow **5/5 通过，用时 4 分 7 秒**。解压后的 CLI 已验证故意失败、截图留证、释放设备和重跑，实际安装的 VS Code 插件 0.1.3 已验证预览与录屏。 [Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/44548088023)
+v0.1.4 累计通过 **1,269 项** TAP/JUnit 检查。API 22 模拟器的 ComponentCollection 五条 Flow **5/5 通过，用时 4 分 7 秒**。解压后的 CLI 已验证故意失败、截图留证、释放设备和重跑，实际安装的 VS Code 插件 0.1.3 已验证预览与录屏。 [Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/44548088023)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
@@ -14,7 +14,7 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载 v0.1.4** 的便携包、独立 Windows CLI 或 VS Code 插件 0.1.3。下载后按 `SHA256SUMS` 校验文件，附件所用源码提交见 `release-manifest.json`。 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [安装说明](docs/releases/0.1.4.md#安装)
+v0.1.5 提供便携包、独立 Windows CLI 和 VS Code 插件 0.1.5。下载后按 `SHA256SUMS` 校验文件，附件所用源码提交见 `release-manifest.json`。 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [安装说明](docs/releases/0.1.5.md#安装)
 
 ## 交付进度
 
@@ -127,7 +127,7 @@ node examples/hmos-code-lab/prepare.mjs
 
 ## 跑一个 Flow
 
-先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再下载并校验 v0.1.4 的 CLI、VSIX 或便携包。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.1.4 安装说明](docs/releases/0.1.4.md#安装) · [构建说明](docs/build-reproducibility.md)
+先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再准备并校验 v0.1.5 的 CLI、VSIX 或便携包。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.1.5 安装说明](docs/releases/0.1.5.md#安装) · [构建说明](docs/build-reproducibility.md)
 
 使用便携包时，在解压后的 `source` 目录执行下列脚本，并加上 `-CliDir ../cli`，无需重新编译 CLI。源码检出并构建的用户使用脚本默认路径即可。
 
@@ -221,7 +221,7 @@ node examples/agent-client/run.mjs `
 
 每个 CLI 会话操作一台本机 HDC 设备，[逐台验证脚本](docs/device-matrix.md)依次建立会话。当前源码已在 API 22 模拟器验证自定义 URI 分发和 PNG 图库导入。`addMedia`、`setOrientation` 和 `clearState` 的设备条件见[命令支持范围](docs/user-guide.md#当前支持范围)。CI 支持在运行前安装固定签名的 HAP。Flow 内安装 HAP、权限修改、Studio、内置 MCP 服务、多设备分片和云端运行尚未接入。面向 Agent 的 MCP 服务由上述鸿测项目提供。
 
-各版发行说明记录对应的源码、文件摘要和设备范围。本次 v0.1.4 的设备回归在 API 22 模拟器完成，平板 20 轮结果对应 v0.1.2。 [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
+各版发行说明记录对应的源码、文件摘要和设备范围。v0.1.4 的设备回归在 API 22 模拟器完成，平板 20 轮结果对应 v0.1.2。 [v0.1.5](docs/releases/0.1.5.md) · [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
 
 详细范围见[测试计划与记录](docs/acceptance.md)、[重复验证计划](docs/validation-plan.md)、[手机完整套件记录](docs/progress/2026-11-05-hdc-cleanup.md)和[平板完整套件记录](docs/progress/2026-11-06-tablet-v012.md)。
 
