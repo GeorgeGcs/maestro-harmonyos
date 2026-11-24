@@ -1,8 +1,10 @@
 # Maestro HarmonyOS
 
-[演示入口](docs/demo.md) · [v0.1.4 发行说明](docs/releases/0.1.4.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[演示入口](docs/demo.md) · [v0.1.5 发行说明](docs/releases/0.1.5.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**v0.1.4 已发布。** 新增 `hideKeyboard`、VS Code 命令补全和 Agent 预检支持，修复启动时的窗口焦点判断。后台预览和主机录屏共用缩小帧，显式截图仍保存原尺寸。API 22 模拟器的静态页面短测中，预览单帧数据量减少约 **80.3%**。
+**v0.1.5 发行准备。** 本版包含点击和正向断言取树复用、ArkWeb 转发核验复用、运行预检和离线证据导出。性能数据与验证范围见[源码回归](#11-月-24-日源码回归)和[v0.1.5 发行说明](docs/releases/0.1.5.md)。
+
+**v0.1.4 发行记录。** 新增 `hideKeyboard`、VS Code 命令补全和 Agent 预检支持，修复启动时的窗口焦点判断。后台预览和主机录屏共用缩小帧，显式截图仍保存原尺寸。API 22 模拟器的静态页面短测中，预览单帧数据量减少约 **80.3%**。
 
 本版累计通过 **1,269 项** TAP/JUnit 检查。API 22 模拟器的 ComponentCollection 五条 Flow **5/5 通过，用时 4 分 7 秒**。解压后的 CLI 已验证故意失败、截图留证、释放设备和重跑，实际安装的 VS Code 插件 0.1.3 已验证预览与录屏。 [Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/44548088023)
 

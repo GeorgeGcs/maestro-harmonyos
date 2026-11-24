@@ -25,7 +25,7 @@ HMOS 完整套件另有固定版本 **20/20 轮首次通过**，每轮包含三�
 | `ci-quality.json` | `status=passed`、`execution=passed`、`cleanup.state=complete`、清理错误为空 |
 | `archive-manifest.json` | `status=complete`，40 个文件，`issues=[]` |
 
-此批使用当时已安装 CLI 的观察指纹，不能据此宣称完成了当前发行版的隔离构建。当前发布文件的构建、完整文件清单及自测单独见 [v0.1.1 交付说明](releases/0.1.1.md)。本仓的基础报告为 Maestro/JUnit 与结构化结果；上层鸿测提供的 HTML 报告按[鸿测 Agent](https://gitcode.com/HarmonyPandaWorkshop/hongce-agent)的验证记录分别说明。
+此批使用当时已安装 CLI 的观察指纹，不能据此宣称完成了当前发行版的隔离构建。当前发布文件的构建、完整文件清单及自测单独见 [v0.1.1 交付说明](releases/0.1.1.md)。本仓的基础报告为 Maestro/JUnit 与结构化结果；上层鸿测提供的 HTML 报告按[鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)的验证记录分别说明。
 
 ## CI/CD 接入
 
