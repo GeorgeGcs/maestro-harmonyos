@@ -1,6 +1,6 @@
 # Maestro HarmonyOS
 
-[演示入口](docs/demo.md) · [v0.1.5 发行说明](docs/releases/0.1.5.md) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.5)
+[演示入口](docs/demo.md) · [v0.1.5 发行说明](docs/releases/0.1.5.md) · [GitHub 下载](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.1.5) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.5)
 
 **v0.1.5 已发布。** 普通点击减少重复取树，带 `childOf` 的正向断言可短时复用布局。显式 WebView 目标可复用相邻读取的转发核验。新增 CLI 与 VS Code 运行预检、失败证据离线导出和主机录像去重开关。
 
@@ -10,7 +10,7 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载 v0.1.5** 的 Windows CLI、VS Code 插件 0.1.5 或便携包。便携包已包含同一套 CLI 和示例。下载后按 `SHA256SUMS` 校验文件，附件所用源码提交见 `release-manifest.json`。 [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.5) · [安装说明](docs/releases/0.1.5.md#安装)
+**下载 v0.1.5** 的 Windows CLI、VS Code 插件或便携包。便携包包含 CLI 和示例。两个发行页提供相同的六个附件，下载后可用同一份 `SHA256SUMS` 校验，构建提交见 `release-manifest.json`。[GitHub 下载](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.1.5) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.5) · [安装说明](docs/releases/0.1.5.md#安装)
 
 ## 交付进度
 
