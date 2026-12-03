@@ -3234,10 +3234,10 @@ index 0000000..1154671
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..3896ec8
+index 0000000..2bc20a0
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,541 @@
+@@ -0,0 +1,555 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -3697,7 +3697,10 @@ index 0000000..3896ec8
 +            val refreshed = checkFresh(snapshot)
 +            // Use the same Maestro filter as the generated YAML, including hint matching.
 +            val matches = matching(selector.first, selector.second, refreshed.aggregate())
-+            if (matches.size != 1 || matches.single() != node) {
++            // checkFresh already compared the tree's structure and all selector and hit-test fields.
++            // Bind the single match to the same node path, including when a Web document reissued its handles.
++            val atPath = nodeId.split('.').drop(1).fold(refreshed) { parent, index -> parent.children[index.toInt()] }
++            if (matches.singleOrNull() !== atPath) {
 +                throw RecorderError("STALE_SNAPSHOT", "The selected control changed. Refresh and select it again.")
 +            }
 +            "$type:\n  ${selector.first}: ${literal(selector.second)}" +
@@ -3729,7 +3732,7 @@ index 0000000..3896ec8
 +        val excludedBounds = mutableListOf<Bounds>()
 +        fun overlaps(a: Bounds, b: Bounds): Boolean =
 +            a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-+        fun visit(node: TreeNode, id: String): TreeNode {
++        fun visit(node: TreeNode, id: String, parentBundle: String?, parentType: String?, parentIsWebDocument: Boolean): TreeNode {
 +            val bounds = node.toUiElementOrNull()?.bounds
 +            if (appBounds.isNotEmpty() && bounds != null && bounds.width > 0 && bounds.height > 0 &&
 +                node.attributes["bundleName"] == "com.ohos.sceneboard" &&
@@ -3740,9 +3743,20 @@ index 0000000..3896ec8
 +                excludedBounds += bounds
 +                return node.copy(children = emptyList())
 +            }
-+            return node.copy(children = node.children.mapIndexed { index, child -> visit(child, "$id.$index") })
++            val bundle = node.attributes["bundleName"]?.takeIf { it.isNotBlank() } ?: parentBundle
++            val type = node.attributes["class"]
++            val webDocument = bundle == config.appId && parentBundle == config.appId &&
++                (parentIsWebDocument || (parentType == "Web" && type == "rootWebArea"))
++            // UITest can reallocate these opaque references for every read of ArkWeb's accessibility
++            // document. Keep the original tree for matching and diagnostics, and every hit-test field here.
++            val attributes = if (webDocument && ("accessibilityId" in node.attributes || "hashcode" in node.attributes)) {
++                node.attributes.toMutableMap().apply { remove("accessibilityId"); remove("hashcode") }
++            } else node.attributes
++            return node.copy(attributes = attributes, children = node.children.mapIndexed { index, child ->
++                visit(child, "$id.$index", bundle, type, webDocument)
++            })
 +        }
-+        return ScopedHierarchy(visit(root, "0"), excludedIds, excludedBounds)
++        return ScopedHierarchy(visit(root, "0", null, null, false), excludedIds, excludedBounds)
 +    }
 +
 +    private fun selector(node: TreeNode, nodes: List<TreeNode>): Pair<String, String> {
@@ -9559,10 +9573,10 @@ index 0000000..a26b8eb
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
 new file mode 100644
-index 0000000..d30ff14
+index 0000000..150f6a9
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,425 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -9577,6 +9591,7 @@ index 0000000..d30ff14
 +import maestro.harmonyos.hdc.HdcCommandResult
 +import maestro.harmonyos.hdc.HdcCommandRunner
 +import maestro.harmonyos.hdc.HdcTimeoutException
++import maestro.harmonyos.layout.UitestLayoutParser
 +import maestro.harmonyos.driver.HarmonyOSDevice
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
 +import maestro.orchestra.Orchestra
@@ -9761,6 +9776,61 @@ index 0000000..d30ff14
 +        assertThat(device.commands).isEmpty()
 +    }
 +
++    // Use UITest's raw attribute names so this exercises the same parser as the real device.
++    private fun webLayout(read: Int, bundle: String = "org.example.recorder", hostType: String = "Web",
++                          target: Map<String, String> = emptyMap(), overlay: Boolean = false): TreeNode {
++        fun element(type: String, fields: Map<String, String>, vararg children: Map<String, Any>): Map<String, Any> =
++            mapOf("attributes" to (mapOf("type" to type, "bounds" to "[1,5][79,110]") + fields), "children" to children.toList())
++        val handles = mapOf("accessibilityId" to read.toString(), "hashcode" to "42:$read")
++        val content = element("code", handles + mapOf("id" to "sample.code", "text" to "Ready", "enabled" to "true") + target)
++        val webRoot = element("rootWebArea", handles + mapOf("id" to "sample.web.document"), content)
++        val app = element("root", mapOf("bundleName" to bundle), element(hostType, emptyMap(), webRoot))
++        val windows = if (overlay) listOf(app, element("WindowScene", mapOf("bundleName" to "system.dialog"))) else listOf(app)
++        return UitestLayoutParser().parse(mapper.writeValueAsString(windows))
++    }
++
++    @Test
++    fun `reissued UITest web handles preserve app snapshot and selector binding`() = fixture { recorder, device, _ ->
++        device.queryTree = { webLayout(it) }
++        val before = device.reads
++        val snapshot = json(recorder.snapshot())
++        assertThat(device.reads - before).isEqualTo(3)
++        val selected = snapshot["nodes"].single { it["resourceId"].asText() == "sample.web.document" }
++        val response = json(recorder.action(nodeAction("assertVisible", snapshot, selected["nodeId"].asText())))
++        assertThat(response["yaml"].asText()).contains("sample.web.document")
++        assertThat(device.commands).isEmpty()
++    }
++
++    @Test
++    fun `changed web target or overlapping window rejects both selector and coordinate actions`() {
++        val changes = listOf<Pair<Map<String, String>, Boolean>>(
++            mapOf("text" to "Changed") to false, mapOf("bounds" to "[1,20][79,90]") to false,
++            mapOf("id" to "new.code") to false, mapOf("enabled" to "false") to false, emptyMap<String, String>() to true)
++        for ((changed, overlay) in changes) for (point in listOf(false, true)) fixture { recorder, device, _ ->
++            device.queryTree = { webLayout(it) }
++            val snapshot = json(recorder.snapshot())
++            val selected = snapshot["nodes"].single { it["resourceId"].asText() == "sample.code" }
++            device.queryTree = { webLayout(it, target = changed, overlay = overlay) }
++            val action = if (point) json(mapOf("type" to "tapOn", "snapshotId" to snapshot["snapshotId"].asText(),
++                "point" to mapOf("x" to 10, "y" to 20))) else nodeAction("tapOn", snapshot, selected["nodeId"].asText())
++            assertThat(assertThrows<RecorderError> { recorder.action(action) }.code).isEqualTo("STALE_SNAPSHOT")
++            assertThat(device.commands).isEmpty()
++        }
++    }
++
++    @Test
++    fun `other bundles and native trees retain their original handle checks`() {
++        for ((bundle, host) in listOf("system.dialog" to "Web", "org.example.recorder" to "Stack")) fixture { recorder, device, _ ->
++            device.queryTree = { webLayout(1, bundle, host) }
++            val snapshot = json(recorder.snapshot())
++            device.queryTree = { webLayout(2, bundle, host) }
++            val selected = snapshot["nodes"].single { it["resourceId"].asText() == "sample.code" }
++            assertThat(assertThrows<RecorderError> { recorder.action(nodeAction("tapOn", snapshot, selected["nodeId"].asText())) }.code)
++                .isEqualTo("STALE_SNAPSHOT")
++            assertThat(device.commands).isEmpty()
++        }
++    }
++
 +    @Test
 +    fun `continuous application changes exhaust the snapshot budget and discard the previous snapshot`() = fixture { recorder, device, _ ->
 +        val previous = json(recorder.snapshot())
@@ -9873,6 +9943,7 @@ index 0000000..d30ff14
 +        var title = "Ready"
 +        var duplicate = false
 +        var onRead: (String, Duration) -> Unit = { _, _ -> }
++        var queryTree: ((Int) -> TreeNode)? = null
 +        var reads = 0
 +        var image = png(80, 120)
 +        var statusBar = false
@@ -9897,6 +9968,7 @@ index 0000000..d30ff14
 +        override fun hierarchy(timeout: Duration): TreeNode {
 +            onRead("hierarchy", timeout)
 +            reads++
++            queryTree?.let { return it(reads) }
 +            if (changeStatusOnHierarchy) statusText = (++statusUpdates).toString()
 +            if (changeAppOnHierarchy) title = "Changed $reads"
 +            val input = TreeNode(mutableMapOf("bounds" to "[5,35][75,65]", "resource-id" to "field.[1]", "hintText" to "请输入姓名"), enabled = true)
