@@ -27,7 +27,7 @@ test('live trace waits for a complete line and keeps repeated child calls separa
       parentExecutionSequence: parent, flowScopeOwner: parent, sourcePath: `sources/${sha}.yaml`, sourceSha256: sha,
       sourceIdentity: path.join(root, file), sourceOffset: 3 });
   const finish = (stepId: string, executionSequence: number, outcome: string) =>
-    line({ event: 'stepFinished', stepId, executionSequence, outcome });
+    line({ event: 'stepFinished', stepId, executionSequence, outcome, error: outcome === 'Failed' ? '错'.repeat(105000) : undefined });
   const callA = randomUUID(), stepA = randomUUID(), callB = randomUUID(), stepB = randomUUID();
   await append(start(callA, 0, 'main.yaml'));
   const complete = start(stepA, 1, '子.yaml', 0);
@@ -45,6 +45,7 @@ test('live trace waits for a complete line and keeps repeated child calls separa
   const after = await trace.read();
   assert.deepEqual(after.flows[0].subflows.map(step => [step.id, step.state]), [[callA, '通过'], [callB, '失败']]);
   assert.equal(during.current.state, '运行中');
+  assert.equal(after.flows[0].state, '失败');
   assert.equal(after.current, undefined);
   assert.equal(trace.failureStep(callB), stepB);
 });

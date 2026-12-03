@@ -15,6 +15,39 @@ interface Flow {
   id: string; name: string; state: string; nextEvent: number;
   steps: Map<number, LiveStep>;
 }
+interface TraceCursor {
+  offset: number; flow?: Flow; partial: Buffer[]; partialLength: number; invalid?: boolean;
+}
+
+async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor): AsyncGenerator<string> {
+  const end = (await handle.stat()).size;
+  while (cursor.offset < end) {
+    const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, end - cursor.offset));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, cursor.offset);
+    if (!bytesRead) return;
+    cursor.offset += bytesRead;
+    const data = chunk.subarray(0, bytesRead);
+    for (let start = 0; start < bytesRead;) {
+      const newline = data.indexOf(10, start);
+      const fragment = data.subarray(start, newline < 0 ? bytesRead : newline);
+      cursor.partialLength += fragment.length;
+      if (cursor.partialLength > 4 * 1024 * 1024) {
+        cursor.invalid = true;
+        cursor.partial = [];
+        if (cursor.flow) cursor.flow.state = '运行轨迹不完整';
+        throw new Error('运行轨迹单行超过 4 MiB。');
+      }
+      if (fragment.length) cursor.partial.push(fragment);
+      if (newline < 0) break;
+      const line = Buffer.concat(cursor.partial, cursor.partialLength).toString('utf8');
+      cursor.partial = [];
+      cursor.partialLength = 0;
+      yield line;
+      start = newline + 1;
+    }
+  }
+}
+
 export interface RunProgress {
   flows: { name: string; state: string; subflows: LiveStep[] }[];
   current?: LiveStep;
@@ -22,7 +55,7 @@ export interface RunProgress {
 }
 
 export class LiveTrace {
-  private readonly files = new Map<string, { offset: number; flow?: Flow }>();
+  private readonly files = new Map<string, TraceCursor>();
   private readonly flows = new Map<string, Flow>();
 
   constructor(private readonly attempt: string) {}
@@ -46,17 +79,12 @@ export class LiveTrace {
 
   async read(): Promise<RunProgress> {
     for (const file of await this.findTraces(path.join(this.attempt, 'flows'), 0)) {
-      const cursor = this.files.get(file) ?? { offset: 0 };
+      const cursor: TraceCursor = this.files.get(file) ?? { offset: 0, partial: [], partialLength: 0 };
+      if (cursor.invalid) continue;
       this.files.set(file, cursor);
       const handle = await fs.open(file, 'r');
       try {
-        // CLI flushes complete JSON lines while the Flow runs. Leave a partial line for the next read.
-        const bytes = Buffer.alloc(256 * 1024);
-        const { bytesRead } = await handle.read(bytes, 0, bytes.length, cursor.offset);
-        const end = bytes.subarray(0, bytesRead).lastIndexOf(10);
-        if (end < 0) continue;
-        cursor.offset += end + 1;
-        for (const line of bytes.subarray(0, end).toString('utf8').split('\n')) {
+        for await (const line of traceLines(handle, cursor)) {
           try {
             const event: unknown = JSON.parse(line);
             if (!object(event)) continue;
