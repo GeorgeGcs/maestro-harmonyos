@@ -286,7 +286,7 @@ node examples/agent-client/run.mjs `
 
 | 要求 | 当前响应 | 证据与范围 |
 | --- | --- | --- |
-| 标准 Maestro YAML、ArkUI 选择器与通用操作 | 已有真机验证：启动、点击、中文输入、滑动、断言、截图 | [完整场景套件](examples/hmos-code-lab/flows/suite/README.md)及[单轮与 20 轮记录](docs/progress/2026-11-05-hdc-cleanup.md)；自绘控件和未暴露节点的页面须另测 |
+| 标准 Maestro YAML、ArkUI 选择器与通用操作 | 已有真机验证：启动、点击、中文输入、滑动、断言、截图 | [完整场景套件](examples/hmos-code-lab/flows/suite/README.md)及[单轮与 20 轮记录](docs/progress/2026-11-05-hdc-cleanup.md)；[原语验证范围](docs/acceptance.md#场景清单)区分正负断言、50 次退格、长按、按键与换行。自绘控件须按页面另测 |
 | Flow 复用、参数化、条件分支 | 复用 Maestro 编排；完整套件实际调用子 Flow、传参、条件及循环 | [套件入口](examples/hmos-code-lab/flows/suite/01-components.yaml)、[场景说明](examples/hmos-code-lab/flows/suite/README.md) |
 | 执行失败重试与尝试证据 | 标准 YAML retry 已有真机恢复和耗尽记录；首次与最终结果分开统计 | [重试恢复](docs/progress/2026-10-30.md#重试证据)、[重试耗尽](docs/progress/2026-10-30-followup.md#标准-yaml-重试耗尽)；稳定性分子不包含重试后才成功的轮次 |
 | 执行过程录屏留证 | 完整场景三段原片均完整解码通过，正常清理 | [分段录屏记录](docs/progress/2026-11-04-delivery.md#完整场景与三段原片)；当前为可选 Huawei 系统后端，默认关闭 |

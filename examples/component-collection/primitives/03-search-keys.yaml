@@ -1,0 +1,26 @@
+appId: ohos.samples.componentcollection
+name: issue42-search-keys
+---
+- runFlow: common/home-visible.yaml
+- runFlow:
+    file: ../flows/common/open-component.yaml
+    env:
+      CATEGORY: 文本与输入
+      PAGE: Search 搜索框
+- assertVisible: '^onSubmit:$'
+- tapOn:
+    text: 'Type to search\.\.\.'
+    retryTapIfNoChange: false
+- inputText: m42keysZ
+- assertVisible: '^onChange:m42keysZ$'
+- pressKey: Backspace
+- assertVisible: '^onChange:m42keys$'
+- assertVisible: '^onSubmit:$'
+- pressKey: Enter
+- assertVisible: '^onSubmit:m42keys$'
+- takeScreenshot: issue42-search-submit
+- pressKey: Back
+- assertNotVisible:
+    id: search_001
+- assertVisible:
+    id: tabBar0
