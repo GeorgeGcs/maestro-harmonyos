@@ -137,6 +137,25 @@ test('portable bundle binds committed source, full CLI distribution and safe ZIP
     const overlapping = options(); overlapping.output = path.join(overlapping.workDirectory, 'package/self.zip');
     await assert.rejects(packageBundle(overlapping), /separate from staging/);
   });
+  await t.test('correcting self-test options can retry the same extraction destination', async () => {
+    const extractTo = path.join(root, 'retry-verification');
+    const diagnostics = path.join(root, 'existing-diagnostics');
+    await write(diagnostics, 'previous.txt', 'previous attempt');
+    const verify = extra => verifyBundle({ archive: successful.output, extractTo, pwsh, ...extra });
+    const cases = [
+      [{ java: 'java' }, /require --self-test/],
+      [{ selfTest: true, java: 'java' }, /requires a new --artifacts/],
+      [{ selfTest: true, java: 'java.cmd', artifacts: path.join(root, 'unused') }, /native --java/],
+      [{ selfTest: true, java: 'java', artifacts: path.join(extractTo, 'logs') }, /separate/],
+      [{ selfTest: true, java: 'java', artifacts: diagnostics }, /already exists/],
+    ];
+    for (const [options, reason] of cases) {
+      await assert.rejects(verify(options), reason);
+      await assert.rejects(fs.lstat(extractTo), { code: 'ENOENT' });
+    }
+    assert.equal(await fs.readFile(path.join(diagnostics, 'previous.txt'), 'utf8'), 'previous attempt');
+    assert.equal((await verify({})).status, 'passed');
+  });
   await t.test('self-test plan sends only describe and check-only with placeholder parameters', () => {
     const plan = selfTestPlan(path.join(root,'verified'),'java',path.join(root,'self-test'));
     assert.deepEqual(plan.map(item => item.name), ['version','describe','check-only']);

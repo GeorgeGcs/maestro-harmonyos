@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { hashFile, inside, requireValue } from './validation/io.mjs';
+import { hashFile, inside, noLinks, requireValue, samePath } from './validation/io.mjs';
 import { newDirectory, sha256, verifyDirectory, zip } from './agent-bundle.mjs';
 
 export function selfTestPlan(directory, java, artifacts) {
@@ -42,9 +42,13 @@ export async function runCommand(command, env, directory, timeoutMs = 120_000) {
     child.stdin.end(command.stdin ?? '');
   });
 }
-export async function selfTest(directory, java, artifacts) {
+function validateSelfTestOptions(directory, java, artifacts) {
+  requireValue(typeof artifacts === 'string' && artifacts.trim(), '--self-test requires a new --artifacts directory.');
   requireValue(typeof java === 'string' && java.trim() && !/\.(?:cmd|bat)$/i.test(java), 'Self-test requires a native --java executable.');
-  requireValue(!inside(directory, artifacts) && path.resolve(directory) !== path.resolve(artifacts) && !inside(artifacts, directory), 'Self-test artifacts must be separate from the bundle.');
+  requireValue(!samePath(directory, artifacts) && !inside(directory, artifacts) && !inside(artifacts, directory), 'Self-test artifacts must be separate from the bundle.');
+}
+export async function selfTest(directory, java, artifacts) {
+  validateSelfTestOptions(directory, java, artifacts);
   await newDirectory(artifacts);
   const env = { ...process.env, MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
     MAESTRO_HARMONYOS_HDC: path.join(artifacts, 'never-hdc.exe'), MAESTRO_HARMONYOS_RECORDING: 'off' };
@@ -71,19 +75,28 @@ export async function selfTest(directory, java, artifacts) {
 export async function verifyBundle({ archive, extractTo, directory, expectedSha256, pwsh = 'pwsh', selfTest: shouldTest = false, java, artifacts }) {
   requireValue(Boolean(directory) !== Boolean(archive), 'Choose --archive with new --extract-to, or --directory.');
   if (expectedSha256 !== undefined) requireValue(archive && sha256.test(expectedSha256), '--expected-sha256 requires an archive and a SHA-256 digest.');
+  if (archive) requireValue(extractTo, '--archive requires a new --extract-to directory.');
+  else requireValue(!extractTo, '--extract-to requires --archive.');
+  directory = path.resolve(archive ? extractTo : directory);
+  if (shouldTest) {
+    validateSelfTestOptions(directory, java, artifacts);
+    await noLinks(artifacts);
+    const existing = await fs.lstat(artifacts).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    requireValue(!existing, 'Self-test artifacts directory already exists.');
+  } else requireValue(java === undefined && artifacts === undefined, '--java/--artifacts require --self-test; tests are never silently skipped.');
   if (archive) {
-    requireValue(extractTo, '--archive requires a new --extract-to directory.');
     if (expectedSha256) requireValue(await hashFile(archive) === expectedSha256, 'Archive differs from expected SHA-256.');
-    await zip('Extract', archive, extractTo, pwsh); directory = extractTo;
-  } else requireValue(!extractTo, '--extract-to requires --archive.');
-  directory = path.resolve(directory);
+    await zip('Extract', archive, directory, pwsh);
+  }
   const before = await verifyDirectory(directory);
   let tests;
   if (shouldTest) {
-    requireValue(artifacts, '--self-test requires a new --artifacts directory.');
     tests = await selfTest(directory, java, path.resolve(artifacts));
     requireValue((await verifyDirectory(directory)).manifestSha256 === before.manifestSha256, 'Bundle changed during self-test.');
-  } else requireValue(!java && !artifacts, '--java/--artifacts require --self-test; tests are never silently skipped.');
+  }
   return { protocol: 'maestro.harmonyos.agent-bundle-verification', schemaVersion: 1, status: 'passed', sourceCommit: before.manifest.sourceCommit,
     manifestSha256: before.manifestSha256, archiveTrust: expectedSha256 ? 'caller-supplied-sha256' : 'not-independently-pinned', files: before.files,
     selfTest: tests ?? 'not-requested', deviceCommands: 0 };
