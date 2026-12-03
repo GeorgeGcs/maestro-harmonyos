@@ -98,3 +98,30 @@ test('publication failure leaves the final name free and a retry publishes a com
   await exportRunEvidence(attempt, output);
   assert.equal(await fs.readFile(output, 'utf8'), await buildEvidenceReport(attempt));
 });
+
+test('a single step budgets each image before base64 conversion and counts the complete HTML', async t => {
+  const { attempt } = await fixture(t);
+  const html = await buildEvidenceReport(attempt);
+  await assert.rejects(buildEvidenceReport(attempt, {maxOutputBytes: Buffer.byteLength(html)-1}), /size limit/);
+  assert.equal(await buildEvidenceReport(attempt, {maxOutputBytes: Buffer.byteLength(html)}), html);
+  const idx = path.join(attempt, 'evidence-index.json');
+  const index = JSON.parse(await fs.readFile(idx));
+  const image = Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'), Buffer.alloc(4096)]);
+  for (const name of ['one.png','two.png']) {
+    await fs.writeFile(path.join(attempt, name), image);
+    index.data.entries[0].evidence.push({path:name,kind:'screenshot',state:'available',sha256:hash(image)});
+  }
+  const raw = JSON.stringify(index); await fs.writeFile(idx, raw);
+  const manifestFile = path.join(attempt, 'agent-manifest.json');
+  const manifest = JSON.parse(await fs.readFile(manifestFile));
+  manifest.files.find(file => file.path === 'evidence-index.json').sha256 = hash(raw);
+  await fs.writeFile(manifestFile, JSON.stringify(manifest));
+  let encodings = 0;
+  const toString = Buffer.prototype.toString;
+  t.mock.method(Buffer.prototype,'toString',function (...args) {
+    if (args[0] === 'base64') encodings++;
+    return toString.apply(this,args);
+  });
+  await assert.rejects(buildEvidenceReport(attempt, {maxOutputBytes: 11000}), /limit/);
+  assert.equal(encodings, 1);
+});

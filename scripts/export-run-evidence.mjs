@@ -13,11 +13,28 @@ const maxFile = 16 * 1024 * 1024;
 const maxReport = 64 * 1024 * 1024;
 const packScript = fileURLToPath(new URL('./agent-bundle-zip.ps1', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const escape = value => String(value ?? '').replace(/[&<>"']/g, token => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-})[token]);
+const escapeChars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
-export async function buildEvidenceReport(attempt) {
+export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport } = {}) {
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maxReport) throw new Error('Invalid report size limit.');
+  const parts = [];
+  let remaining = maxOutputBytes;
+  function append(text) {
+    const bytes = Buffer.byteLength(text);
+    if (bytes > remaining) throw new Error('Report size limit exceeded.');
+    remaining -= bytes;
+    parts.push(text);
+  }
+  function escape(value) {
+    const text = String(value ?? '');
+    let size = Buffer.byteLength(text);
+    if (size > remaining) throw new Error('Report size limit exceeded.');
+    for (const [token] of text.matchAll(/[&<>"']/g)) {
+      size += escapeChars[token].length - 1;
+      if (size > remaining) throw new Error('Report size limit exceeded.');
+    }
+    return text.replace(/[&<>"']/g, token => escapeChars[token]);
+  }
   const root = path.resolve(attempt);
   const manifest = JSON.parse(await confinedFile(root, 'agent-manifest.json', maxFile));
   if (manifest.schemaVersion !== 1 || !uuid.test(manifest.runId) || !uuid.test(manifest.attemptId) ||
@@ -31,15 +48,16 @@ export async function buildEvidenceReport(attempt) {
 
   const inputs = new Map();
   let budget = maxReport;
-  async function read(name, sha256) {
+  async function read(name, sha256, renderLimit = maxFile) {
     if (!sha.test(sha256)) throw new Error(`Missing SHA-256: ${name}`);
     const previous = inputs.get(name);
     if (previous) {
       if (previous.sha256 !== sha256) throw new Error(`Conflicting SHA-256: ${name}`);
+      if (previous.bytes.length > renderLimit) throw new Error('Report size limit exceeded.');
       return previous.bytes;
     }
     if (inputs.size >= 1024) throw new Error('Report file limit exceeded.');
-    const bytes = await confinedFile(root, name, Math.min(maxFile, budget));
+    const bytes = await confinedFile(root, name, Math.min(maxFile, budget, renderLimit));
     if (hash(bytes) !== sha256) throw new Error(`Evidence hash differs: ${name}`);
     inputs.set(name, { sha256, bytes });
     budget -= bytes.length;
@@ -109,29 +127,6 @@ export async function buildEvidenceReport(attempt) {
         source = '<p>已核对源码快照，未取得可定位的行号。</p>';
       }
     }
-    const attachments = [];
-    const shown = new Set();
-    for (const item of entry.evidence) {
-      if (item.kind !== 'screenshot' && item.kind !== 'log') continue;
-      if (item.state !== 'available') {
-        attachments.push(`<p>${escape(item.kind)} · ${escape(item.phase)} · ${escape(item.state)}</p>`);
-        continue;
-      }
-      const name = path.posix.basename(item.path);
-      if (name === 'retry-trace.jsonl' || shown.has(item.path)) continue;
-      shown.add(item.path);
-      if (item.kind === 'screenshot') {
-        const bytes = await read(item.path, item.sha256);
-        const mime = bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
-          : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
-        if (!mime) throw new Error('Unexpected screenshot format.');
-        attachments.push(`<figure><figcaption>${escape(item.phase ?? name)}</figcaption>
-          <img loading="lazy" alt="步骤截图" src="data:${mime};base64,${bytes.toString('base64')}"></figure>`);
-      } else if (/\.(?:log|txt)$/.test(name) || name === 'harmonyos-faults.json') {
-        const bytes = await read(item.path, item.sha256);
-        attachments.push(`<details><summary>${escape(name)}（末尾）</summary><pre>${escape(bytes.subarray(-6000))}</pre></details>`);
-      }
-    }
     const retry = Array.isArray(event?.retryContext) ? event.retryContext.map(frame => frame?.tryNo)
       .filter(attempt => Number.isSafeInteger(attempt) && attempt >= 1) : [];
     const identity = entry.stepId ?? `flow-${position}`;
@@ -144,20 +139,38 @@ export async function buildEvidenceReport(attempt) {
       Number.isSafeInteger(wait.budgetMs) && typeof wait.satisfied === 'boolean') : [];
     const waitDetails = waits.map(wait => `<p>等待${wait.condition === 'visible' ? '可见' : '不可见'} ·
       ${wait.satisfied ? '满足条件' : '未满足条件'} · 耗时 ${wait.elapsedMs} ms / 预算 ${wait.budgetMs} ms</p>`).join('');
-    return `<details class="step" id="${identity}"${isFailure ? ' open' : ''}><summary>${escape(title)}</summary>
+    append(`<details class="step" id="${identity}"${isFailure ? ' open' : ''}><summary>${escape(title)}</summary>
       <p class="id">${escape(entry.stepId)}</p><p>${escape(entry.error?.message)}</p>
-      ${waitDetails}${source}<div class="attachments">${attachments.join('')}</div></details>`;
+      ${waitDetails}${source}<div class="attachments">`);
+    const shown = new Set();
+    for (const item of entry.evidence) {
+      if (item.kind !== 'screenshot' && item.kind !== 'log') continue;
+      if (item.state !== 'available') {
+        append(`<p>${escape(item.kind)} · ${escape(item.phase)} · ${escape(item.state)}</p>`);
+        continue;
+      }
+      const name = path.posix.basename(item.path);
+      if (name === 'retry-trace.jsonl' || shown.has(item.path)) continue;
+      shown.add(item.path);
+      if (item.kind === 'screenshot') {
+        append(`<figure><figcaption>${escape(item.phase ?? name)}</figcaption>
+          <img loading="lazy" alt="步骤截图" src="data:`);
+        const bytes = await read(item.path, item.sha256, Math.floor(remaining / 4) * 3);
+        const mime = bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
+          : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
+        if (!mime) throw new Error('Unexpected screenshot format.');
+        append(`${mime};base64,`);
+        if (4 * Math.ceil(bytes.length / 3) > remaining) throw new Error('Report size limit exceeded.');
+        append(bytes.toString('base64'));
+        append('"></figure>');
+      } else if (/\.(?:log|txt)$/.test(name) || name === 'harmonyos-faults.json') {
+        const bytes = await read(item.path, item.sha256);
+        append(`<details><summary>${escape(name)}（末尾）</summary><pre>${escape(bytes.subarray(-6000))}</pre></details>`);
+      }
+    }
+    append('</div></details>');
   }
-  const parts = [];
-  let renderedBytes = 0;
-  // Read and render one step at a time so repeated attachments count towards the output limit.
-  for (const [position, entry] of index.entries.entries()) {
-    const html = await section(entry, position);
-    renderedBytes += Buffer.byteLength(html);
-    if (renderedBytes > maxReport) throw new Error('Report size limit exceeded.');
-    parts.push(html);
-  }
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+  append(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'">
   <title>Maestro HarmonyOS 运行证据</title><style>
@@ -174,7 +187,11 @@ export async function buildEvidenceReport(attempt) {
   <p>${escape(result.message ?? result.error?.message)}</p>
   ${result.failedStepId ? `<a href="#${result.failedStepId}">跳到报告的失败步骤</a>` : ''}
   <p>归档时的只读记录。分享前请核对 YAML 片段、日志和截图中的测试数据。</p></header>
-  <main><h2>步骤与证据</h2>${parts.join('') || '<p>本次运行没有步骤证据。</p>'}</main></html>`;
+  <main><h2>步骤与证据</h2>`);
+  for (const [position, entry] of index.entries.entries()) await section(entry, position);
+  if (!index.entries.length) append('<p>本次运行没有步骤证据。</p>');
+  append('</main></html>');
+  return parts.join('');
 }
 
 export async function exportRunEvidence(attempt, destination) {
