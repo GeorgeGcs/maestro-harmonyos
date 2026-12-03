@@ -27,7 +27,7 @@ try {
     }
     $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
     $javaVersion = (& $java -version 2>&1 | ForEach-Object ToString) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "17\.') { throw 'The build requires JDK 17.' }
+    if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch '(?m)^(?:openjdk|java) version "17(?:[.+-][0-9A-Za-z.+-]+)?"') { throw 'The build requires JDK 17.' }
     $report.java = $javaVersion
     $report.node = (& node --version)
     if ($LASTEXITCODE -ne 0 -or [version]($report.node.TrimStart('v')) -lt [version]'22.12') { throw 'The build requires Node.js 22.12 or later.' }
