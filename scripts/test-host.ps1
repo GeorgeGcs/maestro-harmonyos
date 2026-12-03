@@ -36,15 +36,24 @@ try {
             '--tests', 'maestro.orchestra.debug.ScreenRecordingOutputTest', '--tests', 'maestro.orchestra.debug.ArtifactsGeneratorTest')
     }
     if ($Offline) { $gradleArguments += '--offline' }
+    $testStart = [DateTime]::UtcNow
     Push-Location -LiteralPath $checkoutPath
     try {
         & $wrapper @gradleArguments
         if ($LASTEXITCODE -ne 0) {
             $code = $LASTEXITCODE
-            $details = foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $buildRoot 'build/test-results/test') -Filter 'TEST-*.xml' -File -ErrorAction SilentlyContinue)) {
+            $modules = if ($FullUpstream) {
+                Join-Path $buildRoot 'maestro-client'
+                if ($Orchestration) { Join-Path $buildRoot 'maestro-orchestra' }
+            } else { $buildRoot }
+            $reports = foreach ($module in $modules) {
+                Get-ChildItem -LiteralPath (Join-Path $module 'build/test-results/test') -Filter 'TEST-*.xml' -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTimeUtc -ge $testStart }
+            }
+            $details = foreach ($file in $reports) {
                 try {
                     [xml]$xml = Get-Content -LiteralPath $file.FullName -Raw
-                    foreach ($failure in $xml.SelectNodes('//testcase/failure')) { [string]$failure.message }
+                    foreach ($failure in $xml.SelectNodes('//testcase/failure | //testcase/error')) { [string]$failure.message }
                 } catch { Write-Warning ('Cannot read test failure: ' + $file.Name) }
             }
             throw ('HarmonyOS host tests failed (Gradle exit code ' + $code + '). ' + (($details | Select-Object -First 4) -join ' | '))
