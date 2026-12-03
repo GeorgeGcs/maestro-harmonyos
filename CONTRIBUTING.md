@@ -1,6 +1,6 @@
 # 贡献说明
 
-先按[使用指南](docs/user-guide.md)了解运行方式，再阅读[开发设计](docs/development-design.md)中的模块职责、执行过程和扩展步骤。支持范围及待完成验证见[环境参考](docs/setup.md)和[测试计划与验证记录](docs/acceptance.md)。
+先按[使用指南](docs/user-guide.md)了解运行方式，再阅读[开发设计](docs/development-design.md)中的模块职责和执行过程。新增设备动作可从[收键盘适配实例](docs/development-design.md#用-hidekeyboard-走一遍)跟到驱动、测试和补丁回放。支持范围及待完成验证见[环境参考](docs/setup.md)和[测试计划与验证记录](docs/acceptance.md)。
 
 ## 开发与验证
 

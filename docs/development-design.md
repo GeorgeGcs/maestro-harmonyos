@@ -433,6 +433,30 @@ Orchestra 和驱动关闭会收尾尚未停止的录屏。原流程失败与收�
 
 改布局字段时还需验证真实 Maestro 选择器，不能只检查生成 JSON 的字段名。改输入转义时需覆盖中文、空格、单双引号、反斜杠和字面表达式，并区分命令行、JSONL、YAML 和设备 shell 四个边界。改会话生命周期时需覆盖连接、停止、回放和异常清理的交叉情况。
 
+### 用 `hideKeyboard` 走一遍
+
+从[收键盘 Flow](../examples/component-collection/flows/05-hide-keyboard.yaml)出发，在固定版本的 Maestro 源码中搜索下面几个名字。前两步属于上游，后两步是鸿蒙适配。
+
+| 从哪里跟 | 这个例子检查什么 |
+| --- | --- |
+| `maestro-orchestra/.../yaml/MaestroFlowParser.kt`、`YamlFluentCommand.kt` | 上游已将 `hideKeyboard` 转成 `HideKeyboardCommand`，新增平台实现沿用相同的 YAML。 |
+| `Orchestra.kt`、`Maestro.kt`、`Driver.kt` | 找到 Orchestra 对命令的分派，再沿 `Maestro.hideKeyboard()` 找到驱动接口。已有命令无须再次注册。 |
+| `HarmonyOSDriver.kt`、`HdcHarmonyOSDevice.kt` | 驱动查软键盘和目标应用焦点。已收起时结束，可见时只发一次 Back，再检查键盘隐藏且焦点仍属本应用。识别不出窗口、失焦或超时均要报告失败。 |
+| `HarmonyOSDriverTest.kt`、`HdcHarmonyOSDeviceTest.kt` | 分别断言上层动作顺序、底层命令与窗口解析。若命令须由 Agent 预检，同时更新 `HarmonyOsAgentCapabilities.kt` 及其测试，向调用者说明前置条件。 |
+
+先运行 `./scripts/test-host.ps1`，完整客户端再运行 `./scripts/test-host.ps1 -FullUpstream`。在已安装 ComponentCollection 的设备上运行上面的 Flow，检查输入值、键盘与焦点、JUnit 结果及会话释放。实测结论写明 CLI、设备与系统版本。
+
+适配代码和测试确认后，在**专用的适配源码检出**中导出相对固定上游的完整差异。先用 `git status --short` 清点文件；新文件须逐个用 `git add -N -- <文件>` 纳入差异。从本仓根目录执行：
+
+```powershell
+$src = (Resolve-Path .upstream/maestro).Path
+$base = (Get-Content -Raw upstream.lock.json | ConvertFrom-Json).commit
+$patchFile = (Resolve-Path patches/maestro/0001-harmonyos-host.patch).Path
+git -C $src diff --binary --full-index --no-ext-diff "--output=$patchFile" $base -- .
+```
+
+在干净的本仓检出准备固定上游，运行 [`apply-upstream-patches.ps1`](../scripts/apply-upstream-patches.ps1)，从回放所得源码重跑相同测试。代码、测试、支持表和补丁对应后，再按[源码 fork 核验方法](../README.md#maestro-源码-fork)更新源码镜像。
+
 ## 15. 验证依据与剩余工作
 
 | 验证层 | 检查什么 | 不能证明什么 |
