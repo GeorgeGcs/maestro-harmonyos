@@ -273,6 +273,15 @@ if(input.mode==='video-decoder-change') await fs.appendFile(path.join(root,'fixt
     Assert-Test ($failure.ExitCode -ne 0 -and $failure.State.state -eq 'released' -and $failure.State.execution -eq 'failed' -and $failure.State.wrapperExitCode -eq 7) 'An assertion failure was converted to success or lost its exit.'
     Assert-Test ($failure.State.quality.status -eq 'passed') ('The matching native ERROR testcase was rejected: ' + $failure.Output)
     $passed++
+    foreach ($case in @($success, $failure)) {
+        $resultPath = Join-Path $case.State.artifactDirectory 'ci-result.json'
+        $report = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+        Assert-Test ($report.runId -ceq $case.State.runId -and $report.wrapperExitCode -eq $case.State.wrapperExitCode -and
+            $report.execution -eq $case.State.execution -and $report.state -eq 'released' -and
+            $report.resolution.releaseConfirmed -eq $true -and $report.quality.status -eq 'passed') (
+            'The returning runner did not persist the final CI result and release receipt: ' + $resultPath)
+    }
+    $passed++
     $unknownClean = Invoke-Fixture 'unknown-clean' 'fixture-unknown-clean'
     Assert-Test ($unknownClean.ExitCode -ne 0 -and $unknownClean.State.state -eq 'released' -and
         $unknownClean.State.execution -eq 'unknown' -and $unknownClean.State.wrapperExitCode -eq 7 -and
