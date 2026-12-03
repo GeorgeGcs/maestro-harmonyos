@@ -77,6 +77,23 @@ $env:MAESTRO_TEST_POSIX_SHELL = 'D:\tools\Git\bin\bash.exe'
 
 Windows CI 先运行精简测试，再执行上述完整回归；JUnit 分模块归档，并由 `scripts/ci/verify-core-tests.ps1` 核对必测类和跳过项。CI 还会核对源码 fork 与补丁的完整源码树，入口见 [CI 说明](../docs/ci.md#核心回归与源码-fork)。
 
+锁定的上游使用 Gradle 8.13。`-FullUpstream -Orchestration` 在同一次 Gradle 调用中给两个子任务分别传入 `--tests`。如需复核过滤范围，先运行上面的命令，再从仓库根目录检查本次结果。
+
+| 子任务 | 应有的 JUnit 测试类 |
+| --- | --- |
+| `:maestro-client:test` | `maestro.harmonyos.*`，含 `HarmonyOSDriverTest`、`HdcHarmonyOSDeviceTest`、`HarmonyOSWindowStateTest` |
+| `:maestro-orchestra:test` | `maestro.orchestra.debug` 包下的 `OrchestraListenerDispatchTest`、`ScreenRecordingOutputTest` 和 `ArtifactsGeneratorTest` |
+
+```powershell
+$upstream = '.upstream/maestro'
+$null = New-Item -ItemType Directory -Force -Path ./artifacts
+./scripts/ci/verify-core-tests.ps1 -UpstreamDirectory $upstream -Output ./artifacts/core-test-results.json
+(Get-Content ./artifacts/core-test-results.json -Raw | ConvertFrom-Json).modules |
+    Format-Table module,tests,passed
+```
+
+两个子项目分别在自己的 `build/test-results/test` 目录生成 `TEST-*.xml`。上面的核验会在必测类缺失、测试失败或出现未登记的跳过项时退出；成功时输出两个模块各自的测试计数。
+
 YAML 集成和 CLI 会话测试使用完整上游构建，在仓库根目录执行：
 
 ```powershell
