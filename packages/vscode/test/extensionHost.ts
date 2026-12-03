@@ -46,6 +46,10 @@ export async function run(): Promise<void> {
     assert.equal(problems().length, 0);
     let items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 5));
     assert.ok(items?.items.some(item => item.label === 'tapOn'));
+    await replace('appId: org.example.app\n---\n  - launchApp\n  - ta');
+    items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(3, 6));
+    assert.ok(items?.items.some(item => item.label === 'tapOn' && item.detail === 'Maestro'));
+    assert.ok(items?.items.some(item => item.label === 'takeScreenshot' && item.detail === 'Maestro'));
     await replace('appId: org.example.app\n---\n- hide');
     items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 6));
     assert.ok(items?.items.some(item => item.label === 'hideKeyboard' && item.insertText === 'hideKeyboard'));
