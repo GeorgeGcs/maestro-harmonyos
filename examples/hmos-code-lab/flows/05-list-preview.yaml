@@ -1,0 +1,19 @@
+# Begin on the List detail page at the top of the default ONE group.
+appId: com.huawei.hmos.sample
+name: hmos-code-lab-foreground-list-preview
+---
+- assertVisible: '^item 1$'
+- assertNotVisible: '^item 16$'
+- repeat:
+    times: 8
+    while:
+      notVisible: '^item 16$'
+    commands:
+      - swipe:
+          from:
+            text: '^item ([1-9]|1[0-6])$'
+            index: 1
+          direction: UP
+          duration: 500
+- assertVisible: '^item 16$'
+- takeScreenshot: hmos-code-lab-list-preview

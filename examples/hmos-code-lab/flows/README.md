@@ -1,6 +1,6 @@
 # HMOS代码工坊用例
 
-这里的四条 Flow 根据官方源码编写。2026-11-03，输入和弹窗用例在 API 26 平板和一台手机上各通过一次；原按钮用例在两台设备上都未通过 Toast 可见性断言。新增的按钮样式用例在手机上固定版本单 Flow 20/20 轮首次通过、每轮清理完成；完整场景套件仍待验证。平板结果见[平板记录](../../../docs/progress/2026-11-03-hmos.md)，手机结果见[手机记录](../../../docs/progress/2026-11-03-phone.md)，重复验证见[稳定性记录](../../../docs/progress/2026-11-03-hmos-stability.md)。
+这里的单页 Flow 根据固定版本的官方源码编写。2026-11-03，输入和弹窗用例在 API 26 平板和一台手机上各通过一次；原按钮用例在两台设备上都未通过 Toast 可见性断言。新增的按钮样式用例在手机上固定版本单 Flow 20/20 轮首次通过、每轮清理完成。平板结果见[平板记录](../../../docs/progress/2026-11-03-hmos.md)，手机结果见[手机记录](../../../docs/progress/2026-11-03-phone.md)，重复验证见[稳定性记录](../../../docs/progress/2026-11-03-hmos-stability.md)。
 
 源码版本固定为 [`7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6`](https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos/tree/7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6)。获取和构建方法见[样例说明](../README.md)。原工程包名为 `com.huawei.hmos.sample`，手机和平板使用 `phone` 模块的 `EntryAbility`。如果签名时修改了包名，需要同步修改 Flow 的 `appId`。
 
@@ -20,6 +20,7 @@
 | [02-input.yaml](02-input.yaml) | TextInput 详情页，预览输入框为空，type 为默认 `Normal` | 断言输入焦点，输入 `maestro-hmos`，截图后清空本流程写入的 12 个字符 |
 | [03-alert-dialog.yaml](03-alert-dialog.yaml) | AlertDialog 详情页，“点击警告弹窗”可见，未打开弹窗 | 打开弹窗，断言标题、正文和两个按钮，截图后点击“按钮1”关闭 |
 | [04-button-style.yaml](04-button-style.yaml) | Button 详情页，“按钮示例”可见，样式为 `Emphasized` | 切换到 `Textual` 并断言，截图后恢复 `Emphasized`；手机单 Flow 20/20 轮通过 |
+| [05-list-preview.yaml](05-list-preview.yaml) | List 详情，默认第一组顶部，末组尾项尚未进入视野 | 从列表项起滑，确认第四组的 `item 16` 出现 |
 
 第一次真机核对建议从弹窗或输入用例开始。按钮提示在官方源码中设置为 2 秒，当前点击步骤结束前还会等待界面稳定，可能错过提示；两台设备的日志均不能确认提示是否出现，也不能直接判断点击没有生效。保留原断言和失败结果，后续需核对点击、布局采集与提示消失的时序。
 
@@ -43,4 +44,4 @@
 
 源码核对能确认控件声明和文字来源，无法确认设备上一定能找到唯一节点。字体大小、窗口布局、语言、Toast 生命周期和系统弹窗节点都会影响实际执行。YAML 解析成功也不代表设备操作通过。
 
-本目录暂不提供 List 或 Swiper 的滑动 Flow。官方详情页的预览区和属性区会随窗口尺寸改变布局；当前尚未确认稳定的预览区选择器或手势范围。待真机定位后再增加，避免把属性面板滑动误记为组件滑动。
+完整套件的[组件目录导航](suite/common/find-below.yaml)已在手机和平板运行，包含 `scrollUntilVisible` 与短距离 `swipe`。[List 预览区单页用例](05-list-preview.yaml)另测详情页内部滚动。进入「列表」详情页，保持默认设置，回到第一组顶部。用例先检查 `item 1` 可见、`item 16` 尚不可见，再从预览中的列表项向上滑，直至第四组的 `item 16` 出现。固定源码的 `list/entity/ListAttributeMapping.ets` 给出各组数据。2026-12-03，v0.1.5 CLI 在 API 26 平板的双列布局中执行此 Flow 一次。原来的第二组在初始视口内就能看到，故选择滑动前不可见的最后一项为目标。一次 swipe 后断言通过、截图保存，1/1 通过，用时 37 秒，会话清理完成。该次单页用例单独登记。
