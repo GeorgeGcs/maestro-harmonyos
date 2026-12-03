@@ -574,6 +574,20 @@ for (const mode of ['unknown-execution-cleanup', 'missing-receipt', 'zero-exit']
   });
 }
 
+test('duplicate matrix sources cannot replace a frozen suite dependency', async t => {
+  const context = await setup(t, { repeat: 1, mode: 'suite' }, async plan => {
+    await fs.writeFile(path.join(plan.units[0].entry, 'helper.js'), 'output.fixture = true');
+  });
+  const result = await execute(context, [], 0, async generated => {
+    const files = generated.matrix.input.files;
+    assert.equal(files.length, 2);
+    files[1] = files[0];
+    await json(path.join(generated.matrixRoot, 'matrix.json'), generated.matrix);
+  });
+  assert.match(result.imported.error, /Matrix source hashes differ/);
+  assert.equal(result.imported.releaseConfirmed, false);
+});
+
 test('changed core evidence invalidates success and clean handoff', async t => {
   const context = await setup(t, { repeat: 1 });
   const result = await execute(context, [], 0, async generated => {

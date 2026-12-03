@@ -71,8 +71,12 @@ function matrixIdentity(matrix, unit, profile, batch, plan) {
     canonical(matrix.input.environmentKeys?.slice().sort()) === canonical(profile.environmentNames), 'Matrix input differs from the frozen unit.');
   const expected = unit.sources.filter(file => samePath(file.path, unit.entry) || inside(unit.entry, file.path));
   const actual = matrix.input.files;
-  requireValue(Array.isArray(actual) && actual.length === expected.length && actual.every(file =>
-    expected.some(value => samePath(value.path, file.path) && value.sha256 === file.sha256)), 'Matrix source hashes differ.');
+  const unmatched = new Map(expected.map(file => [key(file.path), file.sha256]));
+  requireValue(Array.isArray(actual) && actual.length === expected.length && actual.every(file => {
+    if (typeof file?.path !== 'string') return false;
+    const source = key(file.path);
+    return unmatched.has(source) && unmatched.get(source) === file.sha256 && unmatched.delete(source);
+  }) && unmatched.size === 0, 'Matrix source hashes differ.');
   const patch = plan.toolFiles.find(file => file.path.endsWith('0001-harmonyos-host.patch'));
   if (patch) requireValue(matrix.build?.patchSha256 === patch.sha256, 'Matrix patch differs from the frozen implementation.');
   const jars = matrix.build?.implementationJars;
