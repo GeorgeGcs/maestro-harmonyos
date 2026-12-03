@@ -17,6 +17,8 @@ ComponentCollection 的按钮、弹窗、输入和滚动 Flow 曾在同一 CLI �
 
 2026-12-03，从 SHA-256 为 `c863ed57d039edf21ee005f55abd0278928e5d5b0080e266174ddffe421a6bae` 的发行 CLI 解压后，向 API 26 的 MRDI-W00 平板传入同一 Flow 目录。原生 JUnit 为 **5 tests / 1 failure**，用时 377.697 秒。按钮、弹窗、滚动、收键盘通过。输入 Flow 在 `launchApp` 等待应用取焦时报告 `DEVICE_COMMAND_FAILED`，尚未执行文本输入。两次 APP_START 均返回 0；两段等待内共六次 SERVICE_QUERY 超时（一次读 stdout、五次等待退出）。失败后另取的布局显示 MainAbility 已有焦点，无法据此断定等待期间是否失焦、锁屏或被其他应用遮挡。CLI 返回 1，第一次结果保留；`cleanup.state=complete`、错误列表为空，设备记录为 `clean`。这次同时检验了目录继续执行、汇总失败以及设备释放。
 
+同日，在原平板上用修复候选 CLI 复跑相同的 5 条 Flow。派发前核对了 7 个文件。按钮、弹窗、输入、滚动、收键盘全部通过，JUnit 为 **5/5**，用时 **385.260 秒**，其中输入 Flow 为 69.291 秒。原生结果为 `passed`，清理为 `complete`。本次 JUnit 的 SHA-256 为 `2f25a1acfc55dab91fb0dead4f285b6d0c9f0c118d64d958c4638d8a5c4af2d6`。候选源码 `6fe6199f` 与源码稳定分支 `e9ca35db` 的完整树相同。窗口查询持续超时、明确发现其他前台、目标焦点恢复等分支另外用可控夹具核验。[应用启动修复与复核](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/issues/53)
+
 HMOS 完整套件另有固定版本 **20/20 轮首次通过**，每轮包含三个场景及回程导航，全部正常清理、无人工干预。该批关闭视频录屏；对应单轮的 JUnit 为 SUCCESS、0 failures，见[单轮与完整套件记录](progress/2026-11-05-hdc-cleanup.md)。
 
 以下是 10 月 30 日两条 Flow 批次中原始记录的字段摘录。省略设备标识、路径和运行编号，未修改这些结果值：
