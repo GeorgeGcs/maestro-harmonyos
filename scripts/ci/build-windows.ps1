@@ -104,15 +104,27 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report.finishedAt = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'host-job.json') -Encoding utf8NoBOM
-    foreach ($module in @('host-tests', '.upstream/maestro/maestro-client', '.upstream/maestro/maestro-orchestra',
-            '.upstream/maestro/maestro-test', '.upstream/maestro/maestro-cli')) {
-        $testResults = Join-Path $root "$module/build/test-results/test"
-        if (Test-Path -LiteralPath $testResults) {
-            $moduleName = Split-Path -Leaf $module
-            $junit = New-Item -ItemType Directory -Force -Path (Join-Path $output "junit/$moduleName")
-            Get-ChildItem -LiteralPath $testResults -Filter 'TEST-*.xml' -File | Copy-Item -Destination $junit.FullName
+    try {
+        foreach ($module in @('host-tests', '.upstream/maestro/maestro-client', '.upstream/maestro/maestro-orchestra',
+                '.upstream/maestro/maestro-test', '.upstream/maestro/maestro-cli')) {
+            $testResults = Join-Path $root "$module/build/test-results/test"
+            if (Test-Path -LiteralPath $testResults) {
+                $moduleName = Split-Path -Leaf $module
+                $junit = [IO.Directory]::CreateDirectory((Join-Path $output "junit/$moduleName"))
+                Get-ChildItem -LiteralPath $testResults -Filter 'TEST-*.xml' -File | Copy-Item -Destination $junit.FullName
+            }
         }
+    } catch {
+        $report.junitArchiveError = $_.Exception.Message
+        if ($report.status -eq 'passed') {
+            $report.status = 'failed'
+            $report.stage = 'junit-archive'
+            $report.error = $report.junitArchiveError
+            throw
+        }
+        Write-Warning ('JUnit archive failed: ' + $report.junitArchiveError)
+    } finally {
+        $report.finishedAt = [DateTime]::UtcNow.ToString('o')
+        $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'host-job.json') -Encoding utf8NoBOM
     }
 }
