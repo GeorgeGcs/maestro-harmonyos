@@ -7,6 +7,7 @@ import { noLinks, samePath, inside, requireValue, key } from '../validation/io.m
 import { readMetadata } from './snapshot-build.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
 import { isDeepStrictEqual } from 'node:util';
+import { parseMaintenanceJson } from '../recovery/verify-maintenance.mjs';
 import { collectMaintenanceEvidence } from '../recovery/maintenance-archive.mjs';
 import { collectCleanupFenceEvidence } from '../recovery/cleanup-fence-archive.mjs';
 
@@ -159,14 +160,14 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     }
     await visit(root, prefix, 0);
   }
-  async function metadata(file, expected = null) {
+  async function metadata(file, expected = null, parse = JSON.parse) {
     const entry = copied.get(key(file));
     requireValue(entry?.status === 'copied', 'Required metadata was not collected: ' + file);
     if (expected !== null) {
       requireValue(digest(expected), 'Invalid expected metadata hash.'); entry.expectedSha256 = expected;
       requireValue(entry.copySha256 === expected, 'Metadata hash differs: ' + file);
     }
-    time(); const read = await readMetadata(relativeFile(output, entry.path));
+    time(); const read = await readMetadata(relativeFile(output, entry.path), parse);
     requireValue(read.sha256 === entry.copySha256, 'Archived metadata changed.');
     return read.value;
   }
@@ -462,9 +463,12 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
           requireValue(copied.has(key(ciResult)), 'Supplemental recovery requires an existing immutable CI result.');
           await copy(recoveryStateRecord, 'control/recovery-state.json');
           const recovered = await metadata(recoveryStateRecord);
+          // Compare the verified archive bytes losslessly. Keep the JSON manifest representation separate.
+          const originalIdentity = await metadata(ciResult, null, parseMaintenanceJson);
+          const recoveredIdentity = await metadata(recoveryStateRecord, null, parseMaintenanceJson);
           const originalFields = value => Object.fromEntries(Object.entries(value).filter(([name]) => !['state', 'updatedAt', 'resolution'].includes(name)));
           requireValue(record.state !== 'released' && recovered.state === 'released' && recovered.resolution?.mode === 'recovery' &&
-            recovered.resolution?.releaseConfirmed === true && isDeepStrictEqual(originalFields(record), originalFields(recovered)),
+            recovered.resolution?.releaseConfirmed === true && isDeepStrictEqual(originalFields(originalIdentity), originalFields(recoveredIdentity)),
           'Supplemental recovery state changed the original CI invocation or execution.');
           report.originals.recoveryState = recovered;
           resolution = recovered.resolution;
