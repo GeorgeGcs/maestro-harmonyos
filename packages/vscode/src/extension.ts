@@ -30,6 +30,20 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
 }
 export async function deactivate(): Promise<void> { await recorder?.shutdown(); recorder = undefined; }
 
+export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): Promise<void> {
+  const existing = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === destination.toString() ||
+    (doc.uri.scheme === 'file' && destination.scheme === 'file' && path.relative(doc.uri.fsPath, destination.fsPath) === ''));
+  if (existing?.isDirty) throw new Error(`目标文件有未保存的编辑，请先保存修改或为录制的 Flow 另选文件名：${destination.fsPath}`);
+  if (existing) {
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(existing.uri, new vscode.Range(new vscode.Position(0, 0), existing.lineAt(existing.lineCount - 1).range.end), yaml);
+    if (!await vscode.workspace.applyEdit(edit) || !await existing.save()) throw new Error(`无法保存录制的 Flow：${destination.fsPath}`);
+  } else {
+    await vscode.workspace.fs.writeFile(destination, Buffer.from(yaml, 'utf8'));
+  }
+  await vscode.window.showTextDocument(existing ?? await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
+}
+
 class Recorder implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private bridge: BridgeClient | undefined;
@@ -403,8 +417,7 @@ class Recorder implements vscode.Disposable {
     const root = await this.workspaceRoot();
     const destination = await vscode.window.showSaveDialog({ title: '保存标准 Maestro YAML', defaultUri: vscode.Uri.file(path.join(root, 'recorded-flow.yaml')), filters: { YAML: ['yaml', 'yml'] } });
     if (!destination) return;
-    await vscode.workspace.fs.writeFile(destination, Buffer.from(this.session.yaml(), 'utf8'));
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
+    await saveRecordedFlow(destination, this.session.yaml());
   }
   async replay(): Promise<void> {
     const connection = this.session.replayConnection;

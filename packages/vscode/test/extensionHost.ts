@@ -2,6 +2,38 @@ import * as vscode from 'vscode';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { saveRecordedFlow } from '../src/extension';
+
+async function testSaveRecordedFlow(workspace: vscode.Uri): Promise<void> {
+  const uri = vscode.Uri.joinPath(workspace, `recorded-${randomUUID()}.yaml`);
+  const initial = 'appId: org.example.app\n---\n- launchApp\n';
+  const recorded = initial + '- assertVisible: Welcome\n';
+  try {
+    await saveRecordedFlow(uri, initial);
+    const document = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(document);
+    assert.equal(await editor.edit(edit => edit.insert(new vscode.Position(3, 0), '# local draft\n')), true);
+    assert.equal(document.isDirty, true);
+    const saveError = await saveRecordedFlow(uri, recorded).then(() => undefined, error => error);
+    assert.equal(await fs.readFile(uri.fsPath, 'utf8'), initial, 'A dirty destination must keep its original disk contents');
+    assert.match(String(saveError), /未保存/);
+    assert.match(document.getText(), /# local draft/);
+    assert.equal(await document.save(), true);
+    const other = await vscode.workspace.openTextDocument({ language: 'yaml', content: '# unrelated draft' });
+    await vscode.window.showTextDocument(other, { viewColumn: vscode.ViewColumn.Beside });
+    await saveRecordedFlow(uri, recorded);
+    assert.equal(other.getText(), '# unrelated draft');
+    assert.equal(await fs.readFile(uri.fsPath, 'utf8'), recorded);
+    assert.equal(document.getText(), recorded, 'The open editor must show the saved recording');
+    assert.equal(document.isDirty, false);
+    await saveRecordedFlow(uri, recorded);
+    assert.equal(document.isDirty, false);
+  } finally {
+    await fs.rm(uri.fsPath, { force: true });
+  }
+}
+
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder');
   assert.ok(extension, 'Development extension is available');
@@ -16,6 +48,9 @@ export async function run(): Promise<void> {
   await vscode.commands.executeCommand('harmonyosRecorder.stop');
   assert.equal(api.getStatus().connected, false);
   console.log('PASS: extension activation, command registration, Webview creation, YAML language, and stop. No device operations.');
+
+  await testSaveRecordedFlow(vscode.workspace.workspaceFolders![0].uri);
+  console.log('PASS: saving a new Flow, protecting an unsaved editor and replacing a saved Flow.');
 
   const distribution = process.env.MAESTRO_TEST_CLI_DIRECTORY;
   if (!distribution) return;
