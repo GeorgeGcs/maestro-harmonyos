@@ -120,9 +120,16 @@ async function sourceIdentityScenario(t, { version = 2, actual = 'A', required =
 }
 
 const implementationRoles = ['maestro-cli', 'maestro-client', 'maestro-orchestra', 'maestro-orchestra-models'];
-async function formalFixture(t, versioned = false) {
+async function formalFixture(t, versioned = false, coverage = 'interaction') {
   return setup(t, { repeat: 1 }, async (plan, root, project) => {
     plan.schemaVersion = 2; plan.purpose = 'formal';
+    const flow = plan.units[0].requiredTopLevelFlows[0];
+    if (coverage === 'interaction') {
+      flow.requiredSteps.push({ path: flow.path, commandIndex: 1, role: 'action' });
+      await fs.appendFile(flow.path, '- tapOn: Continue\n');
+    } else if (coverage === 'read-only') {
+      flow.coverageIntent = 'read-only';
+    }
     const confirmationPath = path.join(root, 'confirmed-scope.txt'), applicationPath = path.join(root, 'fixture.hap');
     await fs.writeFile(confirmationPath, 'Synthetic scope confirmation for host tests only.');
     await fs.writeFile(applicationPath, 'Synthetic application fingerprint; never installed.');
@@ -137,13 +144,32 @@ async function formalFixture(t, versioned = false) {
   });
 }
 
-async function executeFormal(context, edit = jars => jars) {
-  return execute(context, [], 0, async generated => {
+async function executeFormal(context, edit = jars => jars, modes = []) {
+  return execute(context, modes, 0, async generated => {
     const jars = context.plan.buildFiles.map(file => ({ file: path.basename(file.path), sha256: file.sha256 }));
     generated.matrix.build.implementationJars = edit(jars);
     await json(path.join(generated.matrixRoot, 'matrix.json'), generated.matrix);
   });
 }
+
+test('formal interaction plans distinguish read-only Flows and verify the executed action role', async t => {
+  await assert.rejects(formalFixture(t, false, 'unmarked'), /requires an action and an assertion/);
+  const readOnly = await formalFixture(t, false, 'read-only');
+  await executeFormal(readOnly);
+  await review(readOnly);
+  await formalReview(readOnly);
+  const reviewedReadOnly = (await readJson(readOnly.summaryPath)).value;
+  assert.equal(reviewedReadOnly.qualified, true);
+  assert.equal(reviewedReadOnly.groups[0].runtimeComplete, true);
+  assert.equal(reviewedReadOnly.groups[0].preparationComplete, true);
+  assert.equal(reviewedReadOnly.formalEligible, false);
+  assert.equal(reviewedReadOnly.formalQualified, false);
+  const mislabeled = await formalFixture(t);
+  const observed = await executeFormal(mislabeled, jars => jars, ['assertion-as-action']);
+  assert.equal(observed.state.slots[0].coverageComplete, false);
+  await review(mislabeled);
+  assert.equal((await readJson(mislabeled.summaryPath)).value.formalQualified, false);
+});
 
 test('formal fingerprints accept all four runtime roles with actual mixed names and versioned names', async t => {
   for (const versioned of [false, true]) await t.test(versioned ? 'all versioned' : 'CLI versioned, other runtime JARs unversioned', async t => {

@@ -37,6 +37,8 @@ Schema 保留上游可能记录的负 `maxRetries`，因为执行器当前只限
 
 输入计划通过 `measurementMode` 区分每 Flow 与整个 suite 的一轮。`units`、显式设备、`repeat` 确定分母。`requiredTopLevelFlows[].requiredSteps` 指明必须执行的源码步骤，每个 Flow 至少需要一个 assertion。
 
+新冻结的正式计划默认按交互场景检查每个 Flow。请分别登记 role 为 action 的实际操作和 role 为 assertion 的断言，写明各自的源码路径及命令序号。导入执行证据时，只有实际完成的非可选交互命令（如点击、滑动、输入、按键、启动应用）才能计入 action。断言、配置、截图和子流程容器均不能代替操作。只想确认当前界面的 Flow 可声明 coverageIntent 为 read-only，单独运行时仍能给出实际结果；整个计划只有这类 Flow 时，正式交互验收资格 formalEligible 为 false。开发计划未声明 coverageIntent 时仍按原规则统计。已冻结的历史计划沿用其原有核验规则。
+
 新冻结计划和汇总使用 v3，记录源码、静态检查、实现、应用及工具文件指纹、环境值哈希、运行环境、准备凭据和预分配 `batches`。路径转换为绝对路径，人工填写的环境说明不会自动成为已验证事实。`runtime` 的冻结记录与实际调用分别核对，不能仅凭计划里列出的 JAR 认定它们已被执行。
 
 每个 unit 使用安装的 Maestro YAML reader，在 `FileAccessScope.under(sourceRoot)` 范围内解析声明的顶层 Flow，核对静态 YAML/JS 依赖的路径与哈希、Flow 名称和原生执行计划选出的顶层集合。静态 `runFlow`、hooks 和 `runScript` 引用不能越出 `sourceRoot`；路径含 `${...}` 时也会拒绝，即使磁盘上存在字面同名文件。解析失败、依赖未冻结或集合不符都会在派发前拒绝。记录中的 `scriptsExecuted=false` 表示解析阶段没有执行 JavaScript。这个保证只覆盖静态输入依赖，不是对脚本内部文件访问、网络请求或动态加载的运行时沙箱，也不证明任何设备动作已经执行。

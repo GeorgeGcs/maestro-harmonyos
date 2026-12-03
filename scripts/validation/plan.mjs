@@ -100,7 +100,16 @@ export async function freezePlan(planPath, outputDirectory, projectRoot, environ
         requiredSteps.push({ sourcePath: source, sourceSha256: sourceMap.get(key(source)), commandIndex: step.commandIndex, role: step.role });
       }
       requireValue(requiredSteps.some(step => step.role === 'assertion'), 'Each required Flow needs a required assertion step.');
-      requiredFlows.push({ path: file, sha256: sourceMap.get(key(file)), name: flow.name, requiredSteps });
+      const coverageIntent = flow.coverageIntent ?? (plan.purpose === 'formal' ? 'interaction' : undefined);
+      if (coverageIntent !== undefined) {
+        requireValue(coverageIntent === 'interaction' || coverageIntent === 'read-only', 'Unknown Flow coverageIntent.');
+        const hasAction = requiredSteps.some(step => step.role === 'action');
+        requireValue(coverageIntent === 'interaction' ? hasAction : !hasAction,
+          'Interaction coverage requires an action and an assertion; mark an assertion-only Flow as read-only.');
+        unique(requiredSteps.map(step => JSON.stringify([key(step.sourcePath), step.commandIndex])), 'Required source steps');
+      }
+      requiredFlows.push({ path: file, sha256: sourceMap.get(key(file)), name: flow.name, requiredSteps,
+        ...(coverageIntent === undefined ? {} : { coverageIntent }) });
     }
     requireValue(requiredFlows.length > 0 && (plan.measurementMode !== 'per-flow' || requiredFlows.length === 1), 'Required Flow list is empty or ambiguous.');
     unique(requiredFlows.map(flow => key(flow.path)), 'required Flow paths'); unique(requiredFlows.map(flow => flow.name), 'Flow names');
@@ -179,6 +188,9 @@ export async function checkFrozen(plan, environment = process.env, { executionPr
 }
 
 export function aggregate(state, plan) {
+  const flows = plan.units.flatMap(unit => unit.requiredTopLevelFlows);
+  // Frozen plans predating coverageIntent keep their original review contract.
+  const interactionPlan = !flows.some(flow => flow.coverageIntent) || flows.some(flow => flow.coverageIntent === 'interaction');
   return plan.units.flatMap(unit => plan.devices.map(device => {
     const slots = state.slots.filter(slot => slot.unitId === unit.unitId && slot.deviceId === device.deviceId);
     const count = status => slots.filter(slot => slot.status === status).length;
@@ -196,7 +208,7 @@ export function aggregate(state, plan) {
     const qualified = complete && unattended >= minimum;
     const runtimeComplete = slots.length > 0 && slots.every(slot => slot.runtimeVerification?.state === 'verified');
     const preparationComplete = slots.length > 0 && slots.every(slot => slot.preparationVerification?.state === 'confirmed');
-    const formalEligible = hasRuntimeContract(plan) && (!hasStaticContract(plan) || staticComplete) && plan.purpose === 'formal' && Boolean(plan.confirmation) && runtimeComplete && preparationComplete;
+    const formalEligible = interactionPlan && hasRuntimeContract(plan) && (!hasStaticContract(plan) || staticComplete) && plan.purpose === 'formal' && Boolean(plan.confirmation) && runtimeComplete && preparationComplete;
     return { unitId: unit.unitId, deviceId: device.deviceId, planned: slots.length, firstPassCount: first, finalPassCount: final,
       firstPassRate: first / slots.length, finalPassRate: final / slots.length, minimumPassCount: minimum,
       thresholdMet: (plan.thresholdPolicy.metric === 'firstPass' ? first : final) >= minimum,
