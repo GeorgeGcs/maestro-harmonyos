@@ -11,7 +11,8 @@ import { hash, hashFile, sourceFiles } from '../validation/io.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const parent = path.join(repo, 'artifacts/ci-suite-tests');
-const powershell = process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+const windowsTest = process.platform === 'win32' ? test : test.skip;
+const powershell = process.platform !== 'win32' ? undefined : process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
 const json = async (file, value) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(value)); };
 const environment = { ...process.env, TEST_VALUE: 'fixture-value' };
 const toolNames = ['scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1', 'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs',
@@ -60,7 +61,7 @@ const parsedXml = (snapshot, status = 'SUCCESS') => ({ schemaVersion: 1, suites:
   testCases: [{ file: snapshot.units[0].entry, name: 'fixture', id: 'custom-id', classname: 'custom-class', status,
     failureCount: status === 'ERROR' ? 1 : 0, failureText: status === 'ERROR' ? 'assertion' : null }] }] });
 
-test('fixed CI inputs retain exact four roles, optional HAP boundary and unchanged profile', async t => {
+windowsTest('fixed CI inputs retain exact four roles, optional HAP boundary and unchanged profile', async t => {
   const context = await setup(t), frozen = await context.freeze();
   const value = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
   assert.equal(value.build.files.length, 4); assert.equal(value.installedApplicationCorrespondence, 'unverified');
@@ -68,7 +69,7 @@ test('fixed CI inputs retain exact four roles, optional HAP boundary and unchang
   assert.equal(value.profiles.suite.environmentHashes.TEST_VALUE, hash(Buffer.from(environment.TEST_VALUE)));
 });
 
-test('maintenance verifier dependencies are frozen before CI dispatch', async t => {
+windowsTest('maintenance verifier dependencies are frozen before CI dispatch', async t => {
   for (const name of ['verify-maintenance.mjs', 'windows-boot.mjs', 'verify-cleanup-fence.mjs', 'cleanup-fence-scripts.mjs']) await t.test(name, async t => {
     const context = await setup(t), frozen = await context.freeze();
     const file = path.join(context.project, 'scripts/recovery', name);
@@ -79,7 +80,7 @@ test('maintenance verifier dependencies are frozen before CI dispatch', async t 
   });
 });
 
-test('frozen sources, implementation, metadata and environment changes are rejected before dispatch', async t => {
+windowsTest('frozen sources, implementation, metadata and environment changes are rejected before dispatch', async t => {
   for (const target of ['flow', 'dependency', 'new-source', 'jar', 'extra-uppercase-jar', 'patch', 'upstream', 'new-config', 'environment', 'runtime-module', 'preparation-module', 'static-flows-module']) await t.test(target, async t => {
     const context = await setup(t), frozen = await context.freeze();
     if (target === 'flow' || target === 'dependency' || target === 'patch') await fs.appendFile(context[target], '\nchanged');
@@ -93,7 +94,7 @@ test('frozen sources, implementation, metadata and environment changes are rejec
   });
 });
 
-test('v1 migration, wrong source roots, duplicate members/names and incomplete JAR records refuse freeze', async t => {
+windowsTest('v1 migration, wrong source roots, duplicate members/names and incomplete JAR records refuse freeze', async t => {
   for (const mode of ['v1', 'outside-root', 'duplicate-name', 'missing-member', 'missing-jar', 'extra-role', 'wrong-build-root']) await t.test(mode, async t => {
     const context = await setup(t);
     if (mode === 'v1') context.manifest.schemaVersion = 1;
@@ -109,7 +110,7 @@ test('v1 migration, wrong source roots, duplicate members/names and incomplete J
   });
 });
 
-test('explicit local HAP is fingerprinted but never proves installed correspondence', async t => {
+windowsTest('explicit local HAP is fingerprinted but never proves installed correspondence', async t => {
   const context = await setup(t), hap = path.join(context.root, 'candidate.hap'); await fs.writeFile(hap, 'fixture local app');
   context.manifest.applicationFile = { path: hap, sha256: await hashFile(hap) };
   const frozen = await context.freeze(), value = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
@@ -117,7 +118,7 @@ test('explicit local HAP is fingerprinted but never proves installed corresponde
   await fs.appendFile(hap, 'changed'); await assert.rejects(loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment));
 });
 
-test('video policy is optional and freezes an explicit required Flow subset, decoder and budgets', async t => {
+windowsTest('video policy is optional and freezes an explicit required Flow subset, decoder and budgets', async t => {
   const context = await setup(t), decoder = path.join(context.root, 'fixture-ffmpeg.exe'); await fs.writeFile(decoder, 'fixture decoder; not executed');
   assert.equal(await freezeVideoPolicy(undefined, context.root, []), null);
   const policy = { requiredFlows: [context.flow], ffmpeg: { path: decoder, sha256: await hashFile(decoder) }, timeoutSeconds: 2, maxVideos: 2, budgetSeconds: 54 };
@@ -129,7 +130,7 @@ test('video policy is optional and freezes an explicit required Flow subset, dec
   await fs.appendFile(decoder, ' changed'); await assert.rejects(loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment));
 });
 
-test('video policy rejects unlisted Flows, duplicate paths, missing hashes and inadequate budgets before dispatch', async t => {
+windowsTest('video policy rejects unlisted Flows, duplicate paths, missing hashes and inadequate budgets before dispatch', async t => {
   const context = await setup(t), decoder = path.join(context.root, 'fixture-ffmpeg.exe'); await fs.writeFile(decoder, 'fixture decoder');
   const policy = { requiredFlows: [context.flow], ffmpeg: { path: decoder, sha256: await hashFile(decoder) }, timeoutSeconds: 1, maxVideos: 1, budgetSeconds: 31 };
   for (const mutate of [value => { value.requiredFlows = [context.dependency]; }, value => { value.requiredFlows.push(context.flow); },
@@ -140,7 +141,7 @@ test('video policy rejects unlisted Flows, duplicate paths, missing hashes and i
   }
 });
 
-test('video-required quality failure preserves the native result and confirmed cleanup', async t => {
+windowsTest('video-required quality failure preserves the native result and confirmed cleanup', async t => {
   const context = await setup(t), decoder = path.join(context.root, 'fixture-ffmpeg.exe'); await fs.writeFile(decoder, 'fixture decoder; never run');
   context.manifest.videoPolicy = { requiredFlows: [context.flow], ffmpeg: { path: decoder, sha256: await hashFile(decoder) }, timeoutSeconds: 1, maxVideos: 1, budgetSeconds: 31 };
   const frozen = await context.freeze(), snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
@@ -151,7 +152,7 @@ test('video-required quality failure preserves the native result and confirmed c
   assert.equal(await hashFile(attempt.resultPath), attempt.resultSha256);
 });
 
-test('directory suite membership excludes common subflows and rejects its workspace config before dispatch', async t => {
+windowsTest('directory suite membership excludes common subflows and rejects its workspace config before dispatch', async t => {
   const context = await setup(t), directory = path.dirname(context.flow);
   await fs.mkdir(path.join(directory, 'common')); await fs.rename(context.dependency, path.join(directory, 'common/child.yaml'));
   context.manifest.flowPath = directory;
@@ -161,7 +162,7 @@ test('directory suite membership excludes common subflows and rejects its worksp
   await assert.rejects(freezeSuite({ ...context.input, outputDirectory: path.join(context.root, 'another-output') }, environment), /workspace config/);
 });
 
-test('JUnit maps exact source/name, preserves custom IDs, and does not turn outer failures into success', async t => {
+windowsTest('JUnit maps exact source/name, preserves custom IDs, and does not turn outer failures into success', async t => {
   const context = await setup(t), frozen = await context.freeze(), snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
   const report = parsedXml(snapshot); report.suites[0].testCases[0].file = path.relative(snapshot.projectRoot, context.flow);
   assert.equal(checkJunit(report, snapshot, 'passed').tests, 1);
@@ -170,7 +171,7 @@ test('JUnit maps exact source/name, preserves custom IDs, and does not turn oute
   assert.throws(() => checkJunit(parsedXml(snapshot, 'ERROR'), snapshot, 'passed'));
 });
 
-test('empty, duplicated, missing, foreign and contradictory native cases cannot pass', async t => {
+windowsTest('empty, duplicated, missing, foreign and contradictory native cases cannot pass', async t => {
   const context = await setup(t), frozen = await context.freeze(), snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
   const mutations = [
     value => { value.suites[0].testCases = []; },
@@ -185,7 +186,7 @@ test('empty, duplicated, missing, foreign and contradictory native cases cannot 
   for (const mutate of mutations) { const report = parsedXml(snapshot); mutate(report); assert.throws(() => checkJunit(report, snapshot, 'passed')); }
 });
 
-test('build observation refuses the parent-workspace Git trap and strict metadata rejects duplicate keys', async t => {
+windowsTest('build observation refuses the parent-workspace Git trap and strict metadata rejects duplicate keys', async t => {
   const context = await setup(t);
   // The enclosing checkout may be a source archive without .git. Create the
   // parent-repository trap inside the fixture instead of relying on its host.
@@ -225,7 +226,7 @@ async function nativeAttempt(context, mode, javaPath) {
     controlRecordPath, controlSha256: await hashFile(controlRecordPath) };
 }
 
-test('public quality verification reads real XML and registered inputs without rewriting native execution', async t => {
+windowsTest('public quality verification reads real XML and registered inputs without rewriting native execution', async t => {
   for (const mode of ['passed', 'outer-failed', 'empty-junit', 'wrong-input', 'wrong-java', 'post-change']) await t.test(mode, async t => {
     const context = await setup(t), frozen = await context.freeze(), snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
     const attempt = await nativeAttempt(context, mode, snapshot.staticInspection.javaPath);
@@ -239,7 +240,7 @@ test('public quality verification reads real XML and registered inputs without r
   });
 });
 
-test('actual installed Maestro statically accepts common flows and scripts without executing their contents', async t => {
+windowsTest('actual installed Maestro statically accepts common flows and scripts without executing their contents', async t => {
   const root = path.join(parent, 'case-' + randomUUID()), flows = path.join(root, 'flows');
   await fs.mkdir(path.join(flows, 'common'), { recursive: true });
   t.after(async () => { assert.equal(path.dirname(root), parent); await fs.rm(root, { recursive: true, force: true }); });

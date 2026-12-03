@@ -12,7 +12,8 @@ import { traceFixture, json } from './validation-fixture.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const parent = path.join(repo, 'artifacts/ci-video-tests');
-const powershell = process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+const windowsTest = process.platform === 'win32' ? test : test.skip;
+const powershell = process.platform !== 'win32' ? undefined : process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
 const document = (kind, data) => ({ protocol: 'maestro.harmonyos.agent', schemaVersion: 1, kind, revision: 1, observedAt: new Date().toISOString(), data });
 const decoderFixture = String.raw`
 import fs from 'node:fs/promises';
@@ -147,7 +148,7 @@ exit $LASTEXITCODE
   await context.refresh(); return context;
 }
 
-test('trace step IDs bind same-content A/B Flows; every available video is independently decoded', async t => {
+windowsTest('trace step IDs bind same-content A/B Flows; every available video is independently decoded', async t => {
   const f = await setup(t, 2); f.snapshot.videoPolicy.requiredFlows = [f.snapshot.units[0].requiredTopLevelFlows[0].path];
   const before = await hashFile(path.join(f.base, 'result.json')), result = await f.run();
   assert.equal(result.status, 'passed', result.error); assert.equal(result.videos.length, 2);
@@ -156,13 +157,13 @@ test('trace step IDs bind same-content A/B Flows; every available video is indep
   assert.equal(await hashFile(path.join(f.base, 'result.json')), before); assert.equal(f.result.data.cleanup.state, 'complete');
 });
 
-test('B video cannot satisfy required A despite identical source content', async t => {
+windowsTest('B video cannot satisfy required A despite identical source content', async t => {
   const f = await setup(t, 2); f.links.splice(0, 1); await f.refresh();
   const result = await f.run(); assert.equal(result.status, 'failed'); assert.match(result.error, /Required Flow/);
   assert.equal(result.videos[0].status, 'passed'); assert.equal(result.coverage[0].videos.length, 0);
 });
 
-test('shared paths, unattributed steps, wrong source identity and maxVideos are rejected before decoding', async t => {
+windowsTest('shared paths, unattributed steps, wrong source identity and maxVideos are rejected before decoding', async t => {
   for (const mode of ['shared-path', 'null-step', 'wrong-identity', 'max-videos']) await t.test(mode, async t => {
     const f = await setup(t, 2);
     if (mode === 'shared-path') f.links[1].path = f.links[0].path;
@@ -173,7 +174,7 @@ test('shared paths, unattributed steps, wrong source identity and maxVideos are 
   });
 });
 
-test('invalid decoder reports and pointers cannot produce a passed video assessment', async t => {
+windowsTest('invalid decoder reports and pointers cannot produce a passed video assessment', async t => {
   for (const mode of ['failed', 'zero-frames', 'unfinished', 'timed-out', 'wrong-input', 'wrong-decoder', 'missing-field', 'stderr',
     'wrong-hash', 'outside-pointer', 'duplicate-pointer', 'duplicate-report', 'missing-pointer', 'nonzero-process', 'source-mutation', 'decoder-mutation', 'empty-progress', 'wrong-arguments']) await t.test(mode, async t => {
     const f = await setup(t); await f.mode(mode); const result = await f.run(); assert.equal(result.status, 'failed', mode);
@@ -186,13 +187,13 @@ test('invalid decoder reports and pointers cannot produce a passed video assessm
   });
 });
 
-test('a failed decode keeps its report and does not prevent decoding the other video', async t => {
+windowsTest('a failed decode keeps its report and does not prevent decoding the other video', async t => {
   const f = await setup(t, 2); await f.mode('failed-first'); const result = await f.run();
   assert.equal(result.status, 'failed'); assert.equal(result.videos[0].verification.report.exitCode, 7);
   assert.equal(result.videos[1].status, 'passed'); assert.equal((await fs.readFile(path.join(f.project, 'calls.log'), 'utf8')).trim().split('\n').length, 2);
 });
 
-test('an unavailable video fails quality even when another video satisfies the Flow', async t => {
+windowsTest('an unavailable video fails quality even when another video satisfies the Flow', async t => {
   for (const state of ['missing', 'capture_failed']) await t.test(state, async t => {
     const f = await setup(t);
     f.index.data.entries[0].evidence.push({ kind: 'video', state, path: null, sha256: null });
@@ -205,12 +206,12 @@ test('an unavailable video fails quality even when another video satisfies the F
   });
 });
 
-test('video quality success preserves a failed outer execution', async t => {
+windowsTest('video quality success preserves a failed outer execution', async t => {
   const f = await setup(t); f.result.data.status = 'failed'; f.result.data.error = { kind: 'transport', code: 'OUTER', message: 'original' }; await f.refresh();
   assert.equal((await f.run()).status, 'passed'); assert.equal(f.result.data.status, 'failed'); assert.equal(f.result.data.error.code, 'OUTER');
 });
 
-test('insufficient remaining budget refuses a new decoder and existing output is never overwritten', async t => {
+windowsTest('insufficient remaining budget refuses a new decoder and existing output is never overwritten', async t => {
   const f = await setup(t); f.snapshot.videoPolicy.maxVideos = 1; f.snapshot.videoPolicy.budgetSeconds = 31;
   // Keep the valid frozen minimum; simulate 11 seconds already spent checking inputs.
   const realNow = performance.now.bind(performance), open = fs.open; let consumed = false;
@@ -221,13 +222,13 @@ test('insufficient remaining budget refuses a new decoder and existing output is
   await assert.rejects(f.run(), /already exists/);
 });
 
-test('output inside the original attempt is refused before writing any diagnostic file', async t => {
+windowsTest('output inside the original attempt is refused before writing any diagnostic file', async t => {
   const f = await setup(t);
   await assert.rejects(verifyVideos({ snapshot: f.snapshot, result: f.result, index: f.index, agentRoot: f.agentRoot, outputDirectory: f.base }), /overlaps/);
   await assert.rejects(fs.stat(path.join(f.base, 'ci-videos.json')), { code: 'ENOENT' });
 });
 
-test('a hung verifier is bounded and only its own process is stopped', async t => {
+windowsTest('a hung verifier is bounded and only its own process is stopped', async t => {
   const f = await setup(t); f.snapshot.videoPolicy.maxVideos = 1; f.snapshot.videoPolicy.budgetSeconds = 31;
   await f.mode('hang'); const start = performance.now(); let reclaimed;
   try {
@@ -243,14 +244,14 @@ test('a hung verifier is bounded and only its own process is stopped', async t =
   assert.equal(reclaimed.exitConfirmed, true);
 });
 
-test('existing decoder version output is fingerprinted without inventing absent version logs', async t => {
+windowsTest('existing decoder version output is fingerprinted without inventing absent version logs', async t => {
   const f = await setup(t); await f.mode('version-log'); const result = await f.run();
   assert.equal(result.status, 'passed', result.error);
   const versions = result.originalFiles.filter(file => path.basename(file.path) === 'version.log');
   assert.equal(versions.length, 1); assert.equal(await hashFile(versions[0].path), versions[0].sha256);
 });
 
-test('direct helper calls obey the frozen maximums and minimum total budget', async t => {
+windowsTest('direct helper calls obey the frozen maximums and minimum total budget', async t => {
   for (const change of [{ maxVideos: 101 }, { budgetSeconds: 86401 }, { budgetSeconds: 30, maxVideos: 1 }]) await t.test(JSON.stringify(change), async t => {
     const f = await setup(t); Object.assign(f.snapshot.videoPolicy, change);
     assert.equal((await f.run()).status, 'failed'); await assert.rejects(fs.stat(path.join(f.project, 'calls.log')), { code: 'ENOENT' });
