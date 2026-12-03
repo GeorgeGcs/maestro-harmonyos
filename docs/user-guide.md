@@ -42,6 +42,14 @@ Maestro HarmonyOS 让电脑按照 YAML 测试脚本操作鸿蒙应用：启动�
 
 还没有测试应用时，可以按 [HMOS 代码工坊说明](../examples/hmos-code-lab/README.md)获取固定版本的官方工程，用 DevEco 构建、为自己的设备签名并安装。该样例需要 API 24 SDK，兼容 API 23 及以上设备；本仓附带前台常亮补丁、单页 Flow 和串联输入、按钮、弹窗及导航的[完整套件](../examples/hmos-code-lab/flows/suite/README.md)，已测范围见[手机记录](progress/2026-11-05-hdc-cleanup.md)与[平板 20 轮记录](progress/2026-11-06-tablet-v012.md)。已有 ComponentCollection 应用时，可直接使用[对应场景](../examples/component-collection/README.md)。两组应用的包名、页面和控件不同，不能混用 Flow。
 
+## DevEco 电脑模拟器的社区复测
+
+一位使用者用 v0.1.5 Windows CLI 和同版 VSIX 测试了 ArkUI 应用「质检抽样台」（`com.aasd23.ugcarkuisample`）。环境为 Windows 11 25H2、VS Code 1.148.0、JDK 17.0.20.1、HDC 3.2.0f，设备为 DevEco MateBook Pro 电脑模拟器（`2in1`、x86_64、API 24、`6.1.0.125(SP12DEVC00E47R1P3)`）。[社区原始报告与 YAML](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/issues/48)
+
+1. 在模拟器安装测试应用，用 `hdc list targets` 取得设备 ID。保存原报告的六步 Flow，从 CLI 解压目录执行 `./bin/maestro.bat --platform harmonyos --device '<设备 ID>' test ./pc-arkui-smoke.yaml --format junit --output ./junit-01.xml`。每轮单独保存报告，核对退出码和 JUnit。
+2. 社区报告中，启动应用、检查「原始件号」、切换排序并恢复的单条 Flow 为 **20/20**。每轮 JUnit 为 1 项通过、0 项失败，耗时 20.00～34.95 秒。这组数据与 HMOS 手机和平板的完整套件分别统计。
+3. 在录制面板依次添加启动、点击「倒转原序」、断言「恢复原序」，保存并回放。报告记载 1/1 Flow 通过，耗时 17 秒。该版本在启动早期停止、带 BOM 和 CRLF 的步骤跳转上另有两项反馈。[启动停止](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/issues/3) · [源码行跳转](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/issues/12)
+
 ## 从源码构建 CLI
 
 ### 1. 获取仓库、配置工具
