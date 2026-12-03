@@ -345,7 +345,7 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 | `tapOn` 的文字、ID、坐标定位 | 已实现；文字/提示定位有单台实测，ID、边界与选择器有主机/集成测试 | 取决于 UITest 提供的布局；真实控件和系统覆盖尚不完整 |
 | `inputText`、可见断言 | 中文、单双引号及录制桥接的字面 `${...}` 有实测记录 | 不保证所有输入法和字符组合；未闭合/嵌套表达式不能无损保存时，录制接口会拒绝 |
 | `back`、`swipe`、`takeScreenshot` | 已实现，单台实测通过，包含滑动后重新定位 | 返回不保证等于关闭键盘；滑动时长由速度近似换算 |
-| 长按、`eraseText`、部分 `pressKey` | API 26 平板实测长按菜单、删除 50 个字符和 Back、Backspace、Enter、Escape、Tab。Tab 由应用回显键码 2049 | 删除通过逐次退格，需正确焦点。Home 和两个音量键已在 API 22 模拟器验证，实体真机效果仍待补；Power 待测。[真机用例](../examples/component-collection/primitives/README.md) |
+| 长按、`eraseText`、部分 `pressKey` | API 26 平板实测长按菜单、删除 50 个字符和 Back、Backspace、Enter、Escape、Tab。Tab 由应用回显键码 2049；已在本地视频播放中验证两个音量键并恢复原档位 | 删除通过逐次退格，需正确焦点。Home 已在 API 22 模拟器验证，实体真机仍待补；Power 待测。[真机用例](../examples/component-collection/primitives/README.md) |
 | Flow 参数、条件、子流程 | 复用真实 Maestro 解析和执行层，集成测试通过 | 子流程调用到未支持的设备能力仍会失败 |
 | 单设备批量、逐台汇总 | 单设备批量、逐台工具单设备验证及第二台平板单页验证已有记录 | 已测批次按设备和固定版本分别统计；多设备分片暂未支持 |
 | retry 追踪、固定验证计划 | 独立 v2 trace 关联实际来源、步骤与尝试；已有开发场景验证 | 首次和最终通过分别统计，缺证据不算覆盖；不是正式稳定性结论 |
