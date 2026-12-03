@@ -69,7 +69,7 @@ export function validateAction(value: unknown, snapshot: Snapshot | null): Actio
   if (value.type === 'swipe' && ['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(value.direction as string) &&
       Number.isInteger(value.duration) && (value.duration as number) >= 100 && (value.duration as number) <= 10000 &&
       exactKeys('type', 'direction', 'duration')) return value as Action;
-  if (value.type === 'takeScreenshot' && string(value.name, 80) && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value.name) &&
+  if (value.type === 'takeScreenshot' && string(value.name, 80) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value.name) &&
       exactKeys('type', 'name')) return value as Action;
   if (['tapOn', 'assertVisible'].includes(value.type)) {
     if (!snapshot || value.snapshotId !== snapshot.snapshotId) throw new Error('画面已过期，请刷新后重新选择控件。');
