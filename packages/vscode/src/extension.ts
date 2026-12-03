@@ -453,7 +453,10 @@ class Recorder implements vscode.Disposable {
   async rerun(): Promise<void> {
     if (!this.run?.releaseConfirmed) throw new Error('需要确认上一轮设备释放后才能重跑。');
     const request = this.run.request;
-    await this.prepare(async () => request);
+    await this.prepare(async () => {
+      if (request.input.flowPath) await this.checkSavedFlow(request.input.flowPath);
+      return request;
+    });
   }
   private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>): Promise<void> {
     if (this.busy) throw new Error('请等待当前操作完成。');
