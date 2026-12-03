@@ -1731,10 +1731,10 @@ index 0000000..26c52cd
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentController.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentController.kt
 new file mode 100644
-index 0000000..c20b964
+index 0000000..ea5dff1
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentController.kt
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,618 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.core.type.TypeReference
@@ -2072,7 +2072,7 @@ index 0000000..c20b964
 +                if (managed.releaseRequested) fail("cancelled", "CANCELLED", "The session is being released.")
 +            }
 +            captureStarted = true
-+            val raw = connection.snapshot()
++            val raw = connection.snapshot { synchronized(guard) { managed.releaseRequested } }
 +            val snapshot = mapper.convertValue(raw, object : TypeReference<Map<String, Any?>>() {}) + ("sessionId" to managed.id)
 +            // Reply after workLoop has restored idle, so a response-triggered action cannot race it.
 +            val completed: () -> Unit = {
@@ -2083,7 +2083,8 @@ index 0000000..c20b964
 +        } catch (error: Exception) {
 +            val interrupted = error is InterruptedException || Thread.currentThread().isInterrupted
 +            Thread.interrupted()
-+            val outcomeUnconfirmed = captureStarted && HarmonyOsAgentProtocol.error(error).kind in setOf("timeout", "transport", "cancelled")
++            val outcomeUnconfirmed = captureStarted && error !is RecorderSnapshotBoundary &&
++                HarmonyOsAgentProtocol.error(error).kind in setOf("timeout", "transport", "cancelled")
 +            if (interrupted || outcomeUnconfirmed || error.suppressed.isNotEmpty()) {
 +                markUncertainResources(managed, structuredCleanupErrors(error))
 +                    ?.takeIf { it !== error }?.let(error::addSuppressed)
@@ -2183,7 +2184,9 @@ index 0000000..c20b964
 +            requestAttemptCancel(it)
 +            it.isCancellationRequested && !it.isTerminal
 +        } == true
-+        if (!managed.opened || managed.operation is Job.Snapshot || (managed.operation is Job.Action && cancelledActive)) {
++        // Snapshots observe release between bounded native calls. Interrupting an active journal write
++        // could lose its completion proof after the device command has already finished.
++        if (!managed.opened || (managed.operation is Job.Action && cancelledActive)) {
 +            managed.worker.interrupt()
 +        }
 +        managed.queue.offer(Job.Stop)
@@ -2352,10 +2355,10 @@ index 0000000..c20b964
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentProtocol.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentProtocol.kt
 new file mode 100644
-index 0000000..5eb9492
+index 0000000..1dfabc7
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentProtocol.kt
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -2430,6 +2433,7 @@ index 0000000..5eb9492
 +            is HarmonyOSCommandException -> AgentError("transport", "DEVICE_COMMAND_FAILED", message)
 +            is HdcException -> AgentError("transport", "HDC_ERROR", message)
 +            is RecorderError -> when (cause.code) {
++                "CANCELLED" -> AgentError("cancelled", cause.code, message)
 +                "INVALID_REQUEST", "REQUEST_TOO_LARGE", "RESPONSE_TOO_LARGE", "INVALID_PARAMS", "NOT_FOUND", "STALE_ATTEMPT" ->
 +                    AgentError("invalid_input", cause.code, message)
 +                "UNKNOWN_METHOD" -> AgentError("unsupported", cause.code, message)
@@ -2445,7 +2449,7 @@ index 0000000..5eb9492
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
 new file mode 100644
-index 0000000..22e3152
+index 0000000..715b020
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
 @@ -0,0 +1,276 @@
@@ -2475,7 +2479,7 @@ index 0000000..22e3152
 +    }
 +}
 +
-+internal class RecorderError(val code: String, message: String) : RuntimeException(message)
++internal open class RecorderError(val code: String, message: String) : RuntimeException(message)
 +
 +internal data class RecorderConfig(
 +    val deviceId: String,
@@ -2487,7 +2491,7 @@ index 0000000..22e3152
 +)
 +
 +internal interface RecorderConnection {
-+    fun snapshot(): Any
++    fun snapshot(stopRequested: () -> Boolean = { false }): Any
 +    fun action(parameters: JsonNode): Any
 +}
 +
@@ -3230,47 +3234,47 @@ index 0000000..1154671
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..4f600a2
+index 0000000..3896ec8
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,541 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-+import kotlinx.coroutines.runBlocking
-+import kotlinx.coroutines.TimeoutCancellationException
-+import kotlinx.coroutines.currentCoroutineContext
-+import kotlinx.coroutines.delay
-+import kotlinx.coroutines.ensureActive
-+import kotlinx.coroutines.withTimeout
++import java.nio.file.Files
++import java.nio.file.Path
++import java.time.Duration
++import java.time.Instant
++import java.util.Base64
++import java.util.IdentityHashMap
++import java.util.UUID
++import java.util.concurrent.TimeUnit
++import java.util.regex.Pattern
 +import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.currentCoroutineContext
 +import kotlinx.coroutines.job
++import kotlinx.coroutines.runBlocking
 +import maestro.Bounds
 +import maestro.Filters
 +import maestro.Maestro
 +import maestro.TreeNode
 +import maestro.UiElement.Companion.toUiElementOrNull
-+import maestro.cli.session.HarmonyOsSessionSupport
 +import maestro.cli.session.HarmonyOsRecoverySupport
++import maestro.cli.session.HarmonyOsSessionSupport
++import maestro.drivers.HarmonyOSDriver
++import maestro.filterOutOfBounds
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
 +import maestro.harmonyos.hdc.HdcClient
-+import maestro.orchestra.Orchestra
 +import maestro.orchestra.MaestroCommand
++import maestro.orchestra.Orchestra
 +import maestro.orchestra.debug.CommandOutcome
 +import maestro.orchestra.debug.OrchestraListener
 +import maestro.orchestra.yaml.YamlCommandReader
 +import maestro.utils.FileAccessScope
-+import okio.Buffer
-+import java.io.ByteArrayInputStream
-+import java.nio.file.Files
-+import java.nio.file.Path
-+import java.time.Instant
-+import java.util.Base64
-+import java.util.UUID
-+import java.util.IdentityHashMap
-+import java.util.regex.Pattern
-+import javax.imageio.ImageIO
++
++// Emitted only between native commands, once the driver has returned all completion receipts.
++internal class RecorderSnapshotBoundary(code: String, message: String) : RecorderError(code, message)
 +
 +internal class HarmonyOsRecorderBackend(private val hdc: HdcClient = HdcClient()) : RecorderBackend {
 +    override fun devices(): List<String> = hdc.listDevices()
@@ -3315,6 +3319,7 @@ index 0000000..4f600a2
 +    private val snapshotTimeoutMs: Long = 20_000,
 +    private val snapshotPollMs: Long = 100,
 +    private val agentLookupTimeoutMs: Long = 5000,
++    private val nanoTime: () -> Long = System::nanoTime,
 +) : AgentRecorderConnection {
 +    init {
 +        require(snapshotTimeoutMs > 0 && snapshotPollMs > 0) { "Snapshot timing must be positive" }
@@ -3325,30 +3330,90 @@ index 0000000..4f600a2
 +    private data class ScopedHierarchy(val comparison: TreeNode, val excludedIds: Set<String>, val excludedBounds: List<Bounds>)
 +    private var current: Snapshot? = null
 +
-+    override fun snapshot(): Any = runBlocking {
++    private val driver = maestro.driver as HarmonyOSDriver
++
++    // An HDC call owns its timeout and completion journal. Check the snapshot deadline at
++    // command boundaries instead of interrupting the thread that is committing its receipt.
++    private inner class CaptureBudget(private val stopRequested: () -> Boolean) {
++        private val started = nanoTime()
++        private val durations = linkedMapOf<String, Long>()
++        var stage = "start"
++        var reads = 0
++        var changes = 0
++
++        fun remaining(): Duration {
++            if (Thread.currentThread().isInterrupted) throw InterruptedException("Recorder snapshot interrupted during $stage")
++            if (stopRequested()) throw RecorderSnapshotBoundary("CANCELLED", "Snapshot stopped during $stage.")
++            val left = Duration.ofMillis(snapshotTimeoutMs).minusNanos(nanoTime() - started)
++            if (left.isNegative || left.isZero) throw RecorderSnapshotBoundary("UNSTABLE_PAGE",
++                "Snapshot exceeded the ${snapshotTimeoutMs} ms budget during $stage ($reads hierarchy reads, $changes changes). Refresh the page.")
++            return left
++        }
++
++        fun <T> measure(name: String, read: (Duration) -> T): T {
++            stage = name
++            val left = remaining()
++            val begin = nanoTime()
++            try {
++                val result = read(left)
++                remaining()
++                return result
++            } finally {
++                durations[name] = (durations[name] ?: 0L) + (nanoTime() - begin)
++            }
++        }
++
++        fun describe() = "stage=$stage reads=$reads changes=$changes elapsedMs=${(nanoTime() - started) / 1_000_000} " +
++            durations.entries.joinToString(" ") { (phase, nanos) -> "${phase}Ms=${nanos / 1_000_000}" }
++    }
++
++    override fun snapshot(stopRequested: () -> Boolean): Any {
 +        current = null
++        val budget = CaptureBudget(stopRequested)
 +        try {
-+            withTimeout(snapshotTimeoutMs) { captureSnapshot() }
-+        } catch (error: TimeoutCancellationException) {
-+            current = null
-+            throw RecorderError("UNSTABLE_PAGE", "The page did not settle and capture within the ${snapshotTimeoutMs} ms budget. Refresh after it stops changing.")
-+                .also { it.initCause(error) }
++            return captureSnapshot(budget)
++        } catch (error: Exception) {
++            System.err.println("MAESTRO_RECORDER_SNAPSHOT_FAILED ${budget.describe()} cause=${error.javaClass.simpleName}")
++            throw error
 +        }
 +    }
 +
-+    private suspend fun captureSnapshot(): Any {
-+        val (before, scoped) = stableHierarchy()
-+        val buffer = Buffer()
-+        maestro.takeScreenshot(buffer, compressed = false)
-+        val bytes = buffer.readByteArray()
-+        val image = ImageIO.read(ByteArrayInputStream(bytes))
-+            ?: throw RecorderError("INVALID_SCREENSHOT", "The device did not return a readable image.")
-+        val after = maestro.viewHierarchy().root
-+        if (scoped.comparison != scope(after).comparison) throw RecorderError("UNSTABLE_PAGE", "The page changed while capturing. Refresh before selecting a control.")
-+        val deviceInfo = maestro.cachedDeviceInfo
-+        if (image.width != deviceInfo.widthPixels || image.height != deviceInfo.heightPixels) {
++    private fun captureSnapshot(budget: CaptureBudget): Any {
++        val (width, height) = driver.recorderDisplaySize
++        fun hierarchy(phase: String): TreeNode = budget.measure(phase) { timeout ->
++            budget.reads++
++            val root = driver.contentDescriptor(timeout)
++            // Match ViewHierarchy.from's clipping, using one session coordinate space for all three samples.
++            root.filterOutOfBounds(width, height) ?: root
++        }
++        var before = hierarchy("initialHierarchy")
++        var scoped = scope(before)
++        while (true) {
++            budget.measure("settleWait") { left ->
++                val sleep = minOf(Duration.ofMillis(snapshotPollMs), left)
++                try {
++                    TimeUnit.NANOSECONDS.sleep(sleep.toNanos())
++                } catch (error: InterruptedException) {
++                    Thread.currentThread().interrupt()
++                    throw error
++                }
++            }
++            before = hierarchy("settleHierarchy")
++            val next = scope(before)
++            if (next.comparison == scoped.comparison) {
++                scoped = next
++                break
++            }
++            budget.changes++
++            scoped = next
++        }
++        val screen = budget.measure("screenshot", driver::recorderScreen)
++        val after = hierarchy("verifyHierarchy")
++        if (scoped.comparison != scope(after).comparison) throw RecorderSnapshotBoundary("UNSTABLE_PAGE", "The page changed while capturing. Refresh before selecting a control.")
++        if (screen.width != width || screen.height != height) {
 +            throw RecorderError("ORIENTATION_CHANGED", "The screen dimensions changed. Disconnect and reconnect before recording more actions.")
 +        }
++        budget.stage = "encode"
 +        val nodes = linkedMapOf<String, TreeNode>()
 +        val output = mutableListOf<Map<String, Any?>>()
 +        fun visit(node: TreeNode, id: String, parentId: String?) {
@@ -3371,25 +3436,14 @@ index 0000000..4f600a2
 +        }
 +        visit(before, "0", null)
 +        val id = UUID.randomUUID().toString()
-+        val screenshot = Base64.getEncoder().encodeToString(bytes)
-+        currentCoroutineContext().ensureActive()
-+        current = Snapshot(id, before, scoped.comparison, image.width, image.height, nodes, scoped.excludedBounds)
++        val screenshot = Base64.getEncoder().encodeToString(screen.png)
++        budget.remaining()
++        current = Snapshot(id, before, scoped.comparison, screen.width, screen.height, nodes, scoped.excludedBounds)
 +        return mapOf(
-+            "snapshotId" to id, "width" to image.width, "height" to image.height,
++            "snapshotId" to id, "width" to screen.width, "height" to screen.height,
 +            "screenshot" to mapOf("mimeType" to "image/png", "base64" to screenshot),
 +            "nodes" to output,
 +        )
-+    }
-+
-+    private suspend fun stableHierarchy(): Pair<TreeNode, ScopedHierarchy> {
-+        var previous: TreeNode? = null
-+        while (true) {
-+            val root = maestro.viewHierarchy().root
-+            val scoped = scope(root)
-+            if (previous == scoped.comparison) return root to scoped
-+            previous = scoped.comparison
-+            delay(snapshotPollMs)
-+        }
 +    }
 +
 +    override fun action(parameters: JsonNode): Any = runBlocking {
@@ -7042,7 +7096,7 @@ new file mode 100644
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentBridgeTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentBridgeTest.kt
 new file mode 100644
-index 0000000..92726cd
+index 0000000..86b6f7d
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentBridgeTest.kt
 @@ -0,0 +1,202 @@
@@ -7181,7 +7235,7 @@ index 0000000..92726cd
 +            connects.incrementAndGet()
 +            try {
 +                block(object : AgentRecorderConnection {
-+                    override fun snapshot(): Any = mapOf("snapshotId" to "fixture")
++                    override fun snapshot(stopRequested: () -> Boolean): Any = mapOf("snapshotId" to "fixture")
 +                    override fun action(parameters: JsonNode): Any = mapOf("yaml" to "- back")
 +                    override fun executeAgentAction(parameters: JsonNode, attempt: AgentAttempt) {
 +                        actions.incrementAndGet()
@@ -7419,10 +7473,10 @@ index 00000000..2b507427
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentControllerTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentControllerTest.kt
 new file mode 100644
-index 0000000..d88383a
+index 0000000..8c8f998
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentControllerTest.kt
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,339 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -7619,6 +7673,46 @@ index 0000000..d88383a
 +    }
 +
 +    @Test
++    fun `release lets journal completion return before cancelling a snapshot and handing off`() {
++        val entered = CountDownLatch(1)
++        val completed = CountDownLatch(1)
++        val backend = Backend { _, attempt -> attempt.finishSuccess() }.apply {
++            capture = { stop ->
++                entered.countDown()
++                check(completed.await(5, TimeUnit.SECONDS)) { "native call did not finish" }
++                check(stop()) { "release was not observed" }
++                throw RecorderSnapshotBoundary("CANCELLED", "finished writing snapshot receipt")
++            }
++        }
++        val controller = controller(backend)
++        try {
++            val session = connect(controller)
++            val snapshot = dispatch(controller, "agent.snapshot", sessionParams(session))
++            await(entered)
++            val pending = call(controller, "agent.release", sessionParams(session))["data"]
++            assertThat(pending["handoffReady"].asBoolean()).isFalse()
++            completed.countDown()
++            val failure = org.junit.jupiter.api.assertThrows<ExecutionException> { snapshot.get(5, TimeUnit.SECONDS) }
++            assertThat(HarmonyOsAgentProtocol.error(failure.cause!!).code).isEqualTo("CANCELLED")
++            assertThat(awaitClosed(controller, session)["handoffReady"].asBoolean()).isTrue()
++        } finally { completed.countDown(); controller.close() }
++    }
++
++    @Test
++    fun `stable capture deadline permits another agent snapshot in the same session`() {
++        val backend = Backend { _, attempt -> attempt.finishSuccess() }.apply {
++            capture = { throw RecorderSnapshotBoundary("UNSTABLE_PAGE", "capture exhausted its budget during verifyHierarchy") }
++        }
++        val controller = controller(backend)
++        try {
++            val session = connect(controller)
++            assertThat(error(controller, "agent.snapshot", sessionParams(session))["code"].asText()).isEqualTo("OPERATION_TIMEOUT")
++            backend.capture = { mapOf("snapshotId" to "next") }
++            assertThat(call(controller, "agent.snapshot", sessionParams(session))["data"]["snapshotId"].asText()).isEqualTo("next")
++        } finally { controller.close() }
++    }
++
++    @Test
 +    fun `cleanup failure never reports handoff ready and release remains idempotent`() {
 +        val backend = Backend { _, attempt ->
 +            attempt.markRunning()
@@ -7666,14 +7760,14 @@ index 0000000..d88383a
 +        val locks: Path = directory.resolve("locks")
 +        @Volatile var closed = false
 +        var closeFailure: Exception? = null
-+        var capture: () -> Any = { mapOf("snapshotId" to "fixture") }
++        var capture: (() -> Boolean) -> Any = { mapOf("snapshotId" to "fixture") }
 +        override fun devices() = listOf("device-fixture")
 +        override fun withSession(config: RecorderConfig, block: (RecorderConnection) -> Unit) {
 +            HarmonyOsSessionSupport.withDeviceLock(config.deviceId, locks) {
 +                try {
 +                    block(object : AgentRecorderConnection {
 +                        override fun executeAgentAction(parameters: JsonNode, attempt: AgentAttempt) = execute(parameters, attempt)
-+                        override fun snapshot(): Any = capture()
++                        override fun snapshot(stopRequested: () -> Boolean): Any = capture(stopRequested)
 +                        override fun action(parameters: JsonNode): Any = error("Legacy action is not used by this fixture")
 +                    })
 +                } finally { closed = true; closeFailure?.let { throw it } }
@@ -7928,7 +8022,7 @@ index 0000000..b823e20
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentRecoveryTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentRecoveryTest.kt
 new file mode 100644
-index 0000000..ee5dd2f
+index 0000000..dd6b817
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentRecoveryTest.kt
 @@ -0,0 +1,201 @@
@@ -8091,7 +8185,7 @@ index 0000000..ee5dd2f
 +        override fun withSession(config: RecorderConfig, block: (RecorderConnection) -> Unit) {
 +            assertThat(config.sessionId).isNotNull()
 +            block(object : AgentRecorderConnection {
-+                override fun snapshot(): Any = throw snapshotError ?: IllegalStateException("Not used")
++                override fun snapshot(stopRequested: () -> Boolean): Any = throw snapshotError ?: IllegalStateException("Not used")
 +                override fun action(parameters: JsonNode): Any = error("Not used")
 +                override fun executeAgentAction(parameters: JsonNode, attempt: AgentAttempt) {
 +                    attempt.startStep("flow.yaml", 0, "back", true)
@@ -8305,7 +8399,7 @@ index 0000000..87ecc05
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt
 new file mode 100644
-index 0000000..8a71768
+index 0000000..631ef52
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt
 @@ -0,0 +1,138 @@
@@ -8433,7 +8527,7 @@ index 0000000..8a71768
 +            closed = false
 +            try {
 +                block(object : RecorderConnection {
-+                    override fun snapshot(): Any { snapshots++; return mapOf("snapshotId" to "fixture") }
++                    override fun snapshot(stopRequested: () -> Boolean): Any { snapshots++; return mapOf("snapshotId" to "fixture") }
 +                    override fun action(parameters: JsonNode): Any {
 +                        actions++
 +                        actionFailure?.let { throw it }
@@ -9465,10 +9559,10 @@ index 0000000..a26b8eb
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
 new file mode 100644
-index 0000000..002a0ab
+index 0000000..d30ff14
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,367 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -9478,6 +9572,11 @@ index 0000000..002a0ab
 +import maestro.Maestro
 +import maestro.TreeNode
 +import maestro.drivers.HarmonyOSDriver
++import maestro.harmonyos.hdc.HarmonyOSRecoveryJournal
++import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.hdc.HdcCommandResult
++import maestro.harmonyos.hdc.HdcCommandRunner
++import maestro.harmonyos.hdc.HdcTimeoutException
 +import maestro.harmonyos.driver.HarmonyOSDevice
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
 +import maestro.orchestra.Orchestra
@@ -9491,6 +9590,7 @@ index 0000000..002a0ab
 +import java.nio.file.Files
 +import java.nio.file.Path
 +import java.time.Duration
++import java.util.concurrent.atomic.AtomicLong
 +import javax.imageio.ImageIO
 +
 +class HarmonyOsRecorderTest {
@@ -9675,23 +9775,104 @@ index 0000000..002a0ab
 +        assertThat(device.commands).isEmpty()
 +    }
 +
++    @Test
++    fun `completed reads share a deadline and leave the next refresh usable on each timeout boundary`() {
++        val clock = AtomicLong()
++        fixture(clock::get) { recorder, device, _ ->
++            val phases = listOf("initialHierarchy", "settleHierarchy", "screenshot", "verifyHierarchy")
++            for ((cutoff, phase) in phases.withIndex()) {
++                val previous = json(recorder.snapshot())
++                val deadlines = mutableListOf<Long>()
++                val calls = mutableListOf<String>()
++                device.onRead = { kind, timeout ->
++                    calls += kind
++                    deadlines += timeout.toMillis()
++                    clock.addAndGet(Duration.ofMillis(if (calls.size == cutoff + 1) 501L else 50L).toNanos())
++                    assertThat(Thread.currentThread().isInterrupted).isFalse()
++                }
++                val failure = assertThrows<RecorderSnapshotBoundary> { recorder.snapshot() }
++                assertThat(failure.code).isEqualTo("UNSTABLE_PAGE")
++                assertThat(failure.message).contains(phase)
++                assertThat(calls).containsExactlyElementsIn(listOf("hierarchy", "hierarchy", "screenshot", "hierarchy").take(cutoff + 1)).inOrder()
++                assertThat(deadlines).containsExactlyElementsIn((0..cutoff).map { 500L - 50L * it }).inOrder()
++                assertThat(assertThrows<RecorderError> { recorder.action(nodeAction("tapOn", previous, "0.1")) }.code).isEqualTo("STALE_SNAPSHOT")
++                device.onRead = { _, _ -> }
++            }
++            assertThat(json(recorder.snapshot())["nodes"].size()).isAtLeast(1)
++        }
++    }
++
++    @Test
++    fun `expiry while a tracked query returns still persists receipts and allows a fresh capture`() {
++        val clock = AtomicLong()
++        val path = directory.resolve("recovery.json")
++        val target = "fixture-device"
++        HarmonyOSRecoveryJournal.create(path, target, java.util.UUID.randomUUID().toString()).use { journal ->
++            var first = true
++            val hdc = HdcClient("fixture-hdc", HdcCommandRunner { args, _ ->
++                val ack = Regex("MAESTRO_RECOVERY_[a-f0-9]{32}=").find(args.last())!!.value
++                // The runner returns after the recorder's budget. HdcClient must still commit both receipts.
++                if (first) { clock.addAndGet(Duration.ofMillis(501).toNanos()); first = false }
++                HdcCommandResult(0, "\n${ack}0\n", "")
++            }).withRecoveryJournal(journal)
++            fixture(clock::get) { recorder, device, _ ->
++                device.onRead = { _, timeout -> hdc.shell(target, listOf("uitest", "dumpLayout"), timeout) }
++                assertThat(assertThrows<RecorderSnapshotBoundary> { recorder.snapshot() }.code).isEqualTo("UNSTABLE_PAGE")
++                recorder.snapshot()
++                val saved = mapper.readTree(path.toFile())
++                assertThat(saved["operations"].size()).isEqualTo(5)
++                assertThat(saved["operations"].all { it["completed"].asBoolean() }).isTrue()
++                assertThat(saved["hostCalls"].size()).isEqualTo(5)
++                assertThat(saved["hostCalls"].all { it["returned"].asBoolean() && it["stopped"].asBoolean() }).isTrue()
++            }
++        }
++    }
++
++    @Test
++    fun `cooperative stop waits for the current read then performs no further device work`() = fixture { recorder, device, _ ->
++        val calls = mutableListOf<String>()
++        var stop = false
++        device.onRead = { kind, _ ->
++            calls += kind
++            stop = true
++            assertThat(Thread.currentThread().isInterrupted).isFalse()
++        }
++        val stopped = assertThrows<RecorderSnapshotBoundary> { recorder.snapshot { stop } }
++        assertThat(stopped.code).isEqualTo("CANCELLED")
++        assertThat(calls).containsExactly("hierarchy")
++        device.onRead = { _, _ -> }
++        recorder.snapshot()
++    }
++
++    @Test
++    fun `native command timeout without completion prevents any further device read`() = fixture { recorder, device, _ ->
++        val calls = mutableListOf<String>()
++        val uncertain = HdcTimeoutException(Duration.ofMillis(25))
++        device.onRead = { kind, _ -> calls += kind; throw uncertain }
++        repeat(2) {
++            assertThat(assertThrows<HdcTimeoutException> { recorder.snapshot() }).isSameInstanceAs(uncertain)
++        }
++        assertThat(calls).containsExactly("hierarchy")
++    }
++
 +    private fun nodeAction(type: String, snapshot: JsonNode, nodeId: String) = json(mapOf(
 +        "type" to type, "snapshotId" to snapshot["snapshotId"].asText(), "nodeId" to nodeId))
 +    private fun json(value: Any): JsonNode = mapper.valueToTree(value)
 +
-+    private fun fixture(block: (HarmonyOsRecorder, Device, Maestro) -> Unit) {
++    private fun fixture(nanoTime: () -> Long = System::nanoTime, block: (HarmonyOsRecorder, Device, Maestro) -> Unit) {
 +        val device = Device()
 +        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(abilityName = "EntryAbility",
 +            commandTimeout = Duration.ofSeconds(2), settleTimeout = Duration.ofMillis(100), pollInterval = Duration.ofMillis(1)))
 +        driver.open()
 +        Maestro(driver).use { maestro -> block(HarmonyOsRecorder(maestro,
 +            RecorderConfig("fixture-device", "org.example.recorder", "EntryAbility", null, directory),
-+            snapshotTimeoutMs = 500, snapshotPollMs = 1), device, maestro) }
++            snapshotTimeoutMs = 500, snapshotPollMs = 1, nanoTime = nanoTime), device, maestro) }
 +    }
 +
 +    private class Device : HarmonyOSDevice {
 +        var title = "Ready"
 +        var duplicate = false
++        var onRead: (String, Duration) -> Unit = { _, _ -> }
 +        var reads = 0
 +        var image = png(80, 120)
 +        var statusBar = false
@@ -9709,10 +9890,12 @@ index 0000000..002a0ab
 +        override fun connect() = Unit
 +        override fun isAvailable() = true
 +        override fun screenshot(timeout: Duration): ByteArray {
++            onRead("screenshot", timeout)
 +            if (changeStatusOnScreenshot) statusText = (++statusUpdates).toString()
 +            return image
 +        }
 +        override fun hierarchy(timeout: Duration): TreeNode {
++            onRead("hierarchy", timeout)
 +            reads++
 +            if (changeStatusOnHierarchy) statusText = (++statusUpdates).toString()
 +            if (changeAppOnHierarchy) title = "Changed $reads"
@@ -12556,10 +12739,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..b455b33
+index 0000000..4d768e6
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,760 @@
+@@ -0,0 +1,778 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -12633,6 +12816,9 @@ index 0000000..b455b33
 +    @Volatile private var queryFailure: HdcTimeoutException? = null
 +    private var useDisplaySize = false
 +    private var lastDeviceInfo: DeviceInfo? = null
++    private var connectedPixels: Pair<Int, Int>? = null
++
++    val recorderDisplaySize: Pair<Int, Int> get() = checkNotNull(connectedPixels) { "Recorder driver is disconnected" }
 +    private data class HierarchySample(val root: TreeNode, val finishedAt: Long)
 +    private var lastHierarchy: HierarchySample? = null
 +
@@ -12655,6 +12841,7 @@ index 0000000..b455b33
 +            val image = capture(config.commandTimeout).image
 +            useDisplaySize = query { device.displaySize(config.commandTimeout) } == (image.width to image.height)
 +            hierarchy()
++            connectedPixels = image.width to image.height
 +            opened = true
 +        } catch (error: Throwable) {
 +            device.disconnect()
@@ -12665,6 +12852,7 @@ index 0000000..b455b33
 +    @Synchronized
 +    override fun close() {
 +        opened = false
++        connectedPixels = null
 +        lastHierarchy = null
 +        lastDeviceInfo = null
 +        val current = recording
@@ -12849,7 +13037,12 @@ index 0000000..b455b33
 +    override fun contentDescriptor(excludeKeyboardElements: Boolean): TreeNode {
 +        requireOpen()
 +        if (excludeKeyboardElements) unsupported("excluding keyboard elements from the hierarchy")
-+        return query { device.hierarchy(config.commandTimeout).also { lastHierarchy = HierarchySample(it, System.nanoTime()) } }
++        return contentDescriptor(config.commandTimeout)
++    }
++
++    fun contentDescriptor(timeout: Duration): TreeNode {
++        requireOpen()
++        return query { device.hierarchy(minOf(timeout, config.commandTimeout)).also { lastHierarchy = HierarchySample(it, System.nanoTime()) } }
 +    }
 +
 +    override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> =
@@ -12922,6 +13115,14 @@ index 0000000..b455b33
 +        requireOpen()
 +        require(charactersToErase in 0..10000) { "eraseText requires a count between 0 and 10000" }
 +        repeat(charactersToErase) { pressKey(KeyCode.BACKSPACE) }
++    }
++
++    data class RecorderScreen(val png: ByteArray, val width: Int, val height: Int)
++
++    fun recorderScreen(timeout: Duration): RecorderScreen {
++        requireOpen()
++        val screen = capture(minOf(timeout, config.commandTimeout))
++        return RecorderScreen(screen.bytes, screen.image.width, screen.image.height)
 +    }
 +
 +    override fun takeScreenshot(out: Sink, compressed: Boolean) {

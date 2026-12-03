@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "branch": "fix/foreground-observation-timeout",
+  "branch": "fix/issues-52-53-integration",
   "repository": "https://github.com/GeorgeGcs/Maestro-fork.git",
   "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
-  "commit": "77bb57ef4ea4b7e7a2146d172a27f155df546e13"
+  "commit": "6fe6199f440a55a1580465f8b9f1916e8b61a011"
 }
