@@ -42,7 +42,7 @@ try {
   };
   if (values.output) {
     await fs.mkdir(path.dirname(path.resolve(values.output)), { recursive: true });
-    await fs.writeFile(values.output, JSON.stringify(result, null, 2) + '\n');
+    await fs.writeFile(values.output, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
   }
   process.stdout.write(JSON.stringify(result) + '\n');
 } finally {
