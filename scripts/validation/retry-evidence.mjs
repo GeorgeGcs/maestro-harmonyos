@@ -11,7 +11,7 @@ export function verifyTrace(summary, events, evidenceSteps, frozenSourceHashes) 
   requireValue(header?.event === 'traceStarted' && ['protocol', 'schemaVersion', 'runId', 'attemptId', 'flowExecutionId', 'flowPath', 'flowSha256']
     .every(field => header[field] === summary[field]), 'Retry header belongs to another execution.');
   const steps = new Map(), ids = new Set(), blocks = new Map(), counts = {}, coverage = {};
-  let lastTime = -1, retryUsed = false, optionalRetryUsed = false, ended = null;
+  let lastTime = 0, retryUsed = false, optionalRetryUsed = false, ended = null;
   function frames(value) {
     requireValue(Array.isArray(value), 'Missing retry context.');
     const used = new Set();

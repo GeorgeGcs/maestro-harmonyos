@@ -686,6 +686,9 @@ test('trace verifies attempt context, sequence, terminal state and unique v1 ste
   const evidence = new Map(fixture.entries.map(step => [step.stepId, step]));
   const hashes = new Set([identity.flowSha256]);
   assert.equal(verifyTrace(fixture.summary, fixture.events, evidence, hashes).retryUsed, true);
+  const negativeTime = structuredClone(fixture.events);
+  negativeTime[1].elapsedNanos = -1;
+  assert.throws(() => verifyTrace(fixture.summary, negativeTime, evidence, hashes), /event order/);
   const mutation = structuredClone(fixture.events); mutation.find(event => event.event === 'stepStarted' && event.retryContext.length).retryContext[0].tryNo = 2;
   assert.throws(() => verifyTrace(fixture.summary, mutation, evidence, hashes));
   const gap = structuredClone(fixture.events); gap[2].sequence++;
