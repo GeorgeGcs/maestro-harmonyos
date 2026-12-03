@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { AgentClient } from '../examples/agent-client/client.mjs';
 
 const usage = [
@@ -13,25 +14,42 @@ const usage = [
   'Add [--agent-sha256 <verified hash>] [--require-layout-rpc] -- <command> [arguments] to run a test with UITest RPC.',
 ].join('\n');
 
-const separator = process.argv.indexOf('--', 2);
-const { values } = parseArgs({
-  args: process.argv.slice(2, separator < 0 ? undefined : separator),
-  options: {
-    'cli-dir': { type: 'string' }, device: { type: 'string' }, 'agent-sha256': { type: 'string' },
-    'require-layout-rpc': { type: 'boolean' }, help: { type: 'boolean' },
-  },
-});
-const command = separator < 0 ? [] : process.argv.slice(separator + 1);
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { process.exitCode = await main(); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}
 
-try {
-  if (values.help) console.log(usage);
-  else process.exitCode = await main();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+export async function runLayoutCommand(command, env, signal, graceMs = 5000) {
+  const interruptedExit = () => signal.reason === 'SIGTERM' ? 143 : 130;
+  if (signal.aborted) return interruptedExit();
+  return new Promise((resolve, reject) => {
+    const child = spawn(command[0], command.slice(1), { env, shell: false, stdio: 'inherit' });
+    let escalation;
+    const interrupt = () => {
+      child.kill(signal.reason);
+      escalation = setTimeout(() => child.kill('SIGKILL'), graceMs);
+    };
+    const dispose = () => {
+      clearTimeout(escalation);
+      signal.removeEventListener('abort', interrupt);
+    };
+    signal.addEventListener('abort', interrupt, { once: true });
+    child.once('error', error => { dispose(); reject(error); });
+    child.once('close', exit => { dispose(); resolve(signal.aborted ? interruptedExit() : (exit ?? 1)); });
+  });
 }
 
 async function main() {
+  const separator = process.argv.indexOf('--', 2);
+  const { values } = parseArgs({
+    args: process.argv.slice(2, separator < 0 ? undefined : separator),
+    options: {
+      'cli-dir': { type: 'string' }, device: { type: 'string' }, 'agent-sha256': { type: 'string' },
+      'require-layout-rpc': { type: 'boolean' }, help: { type: 'boolean' },
+    },
+  });
+  const command = separator < 0 ? [] : process.argv.slice(separator + 1);
+  if (values.help) { console.log(usage); return 0; }
   const deviceId = values.device;
   if (!values['cli-dir'] || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(deviceId ?? '')) throw new Error(usage);
   const library = path.join(path.resolve(values['cli-dir']), 'lib');
@@ -89,12 +107,6 @@ async function main() {
   };
 
   const lock = data => data.checks.find(check => check.name === 'deviceLock')?.code;
-  const runCommand = () => new Promise((resolve, reject) => {
-    const child = spawn(command[0], command.slice(1), { env, shell: false, stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('close', exit => resolve(exit ?? 1));
-  });
-
   if (command.length === 0 && separator < 0) {
     const status = await preflight();
     const listener = status.checks.find(check => check.name === 'layoutRpcListener');
@@ -110,17 +122,28 @@ async function main() {
     if (error.code !== 'EEXIST') throw error;
     throw new Error(`Another RPC preparation is recorded for this device at ${preparationPath}.`);
   });
+  const cancellation = new AbortController();
+  const interrupt = () => cancellation.abort('SIGINT');
+  const terminate = () => cancellation.abort('SIGTERM');
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', terminate);
   try {
     const current = await preflight();
+    if (cancellation.signal.aborted) return cancellation.signal.reason === 'SIGTERM' ? 143 : 130;
     const state = current.checks.find(check => check.name === 'layoutRpcListener')?.code;
     if (lock(current) !== 'DEVICE_LOCK_AVAILABLE') throw new Error('The device is unavailable for an RPC test.');
-    if (state === 'UITEST_RPC_LISTENER_PRESENT') return await runCommand();
+    if (state === 'UITEST_RPC_LISTENER_PRESENT') return await runLayoutCommand(command, env, cancellation.signal);
     if (state !== 'UITEST_RPC_LISTENER_MISSING') throw new Error('The UITest listener state could not be verified.');
     if (!sha) throw new Error('No UITest listener. Provide --agent-sha256 for the installed, verified test agent.');
     return await withPreparedAgent();
   } finally {
-    await preparation.close();
-    await unlink(preparationPath);
+    try {
+      await preparation.close();
+      await unlink(preparationPath);
+    } finally {
+      process.off('SIGINT', interrupt);
+      process.off('SIGTERM', terminate);
+    }
   }
 
   async function withPreparedAgent() {
@@ -133,10 +156,6 @@ async function main() {
     const originalForwards = forwards();
     let owned;
     let code = 1;
-    let interrupted = false;
-    const interrupt = () => { interrupted = true; };
-    process.on('SIGINT', interrupt);
-    process.on('SIGTERM', interrupt);
     try {
       shell('/system/bin/uitest', 'start-daemon', 'singleness');
       for (let attempt = 0; attempt < 16; attempt++) {
@@ -149,10 +168,8 @@ async function main() {
         await pause(300);
       }
       if (!owned || !hasListener()) throw new Error('The test agent did not open an owned UITest listener.');
-      if (!interrupted) code = await runCommand();
+      code = await runLayoutCommand(command, env, cancellation.signal);
     } finally {
-      process.off('SIGINT', interrupt);
-      process.off('SIGTERM', interrupt);
       const stillOwned = () => owned && daemonRows().some(row => row.pid === owned.pid && row.args === owned.args)
         && identityOf(owned.pid) === owned.started;
       if (stillOwned()) {
@@ -169,6 +186,6 @@ async function main() {
       }
       console.error('UITest test daemon and HDC forward cleanup confirmed.');
     }
-    return interrupted ? 130 : code;
+    return cancellation.signal.aborted ? (cancellation.signal.reason === 'SIGTERM' ? 143 : 130) : code;
   }
 }
