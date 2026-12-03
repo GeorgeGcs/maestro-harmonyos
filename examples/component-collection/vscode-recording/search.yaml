@@ -1,0 +1,19 @@
+appId: "ohos.samples.componentcollection"
+---
+- tapOn:
+    text: "\\QSearch 搜索框\\E"
+    retryTapIfNoChange: false
+- tapOn:
+    id: "\\Q__SearchField__search_001\\E"
+    retryTapIfNoChange: false
+- inputText: "panel44Q"
+- assertVisible:
+    text: "\\QonChange:panel44Q\\E"
+- takeScreenshot: "issue44-recorded-input"
+- swipe:
+    direction: UP
+    duration: 600
+- back
+- tapOn:
+    id: "\\QbackBtn\\E"
+    retryTapIfNoChange: false

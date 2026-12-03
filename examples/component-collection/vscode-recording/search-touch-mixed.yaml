@@ -1,0 +1,12 @@
+appId: "ohos.samples.componentcollection"
+---
+- tapOn:
+    id: "__SearchField__search_001"
+    retryTapIfNoChange: false
+- inputText: "panel44Q"
+- assertVisible:
+    text: "\\QonChange:panel44Q\\E"
+- swipe:
+    start: "984,386"
+    end: "1164,386"
+    duration: 600
