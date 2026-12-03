@@ -1,4 +1,4 @@
-# Development candidate: run the whole scenario before freezing a repeated plan.
+# HMOS component suite. See README.md for starting state and the dated phone/tablet runs.
 appId: com.huawei.hmos.sample
 name: hmos-code-lab-component-suite
 ---

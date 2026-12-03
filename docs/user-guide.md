@@ -40,7 +40,7 @@ Maestro HarmonyOS 让电脑按照 YAML 测试脚本操作鸿蒙应用：启动�
 
 应用的 bundle 名称通常从 `AppScope/app.json5` 获取，入口 Ability 和 module 从应用的 `module.json5` 核对。以下示例中的 `org.example.demo`、`EntryAbility`、`entry`、页面文字及工具路径都需要换成自己的值。仓库不附带这个示例包名的可安装应用。
 
-还没有测试应用时，可以按 [HMOS 代码工坊说明](../examples/hmos-code-lab/README.md)获取固定版本的官方工程，用 DevEco 构建、为自己的设备签名并安装。该样例需要 API 24 SDK，兼容 API 23 及以上设备；本仓附带前台常亮补丁、单页 Flow 和串联输入、按钮、弹窗及导航的[完整套件](../examples/hmos-code-lab/flows/suite/README.md)，已测范围见[手机记录](progress/2026-11-05-hdc-cleanup.md)与[平板记录](progress/2026-11-05-tablet.md)。已有 ComponentCollection 应用时，可直接使用[对应场景](../examples/component-collection/README.md)。两组应用的包名、页面和控件不同，不能混用 Flow。
+还没有测试应用时，可以按 [HMOS 代码工坊说明](../examples/hmos-code-lab/README.md)获取固定版本的官方工程，用 DevEco 构建、为自己的设备签名并安装。该样例需要 API 24 SDK，兼容 API 23 及以上设备；本仓附带前台常亮补丁、单页 Flow 和串联输入、按钮、弹窗及导航的[完整套件](../examples/hmos-code-lab/flows/suite/README.md)，已测范围见[手机记录](progress/2026-11-05-hdc-cleanup.md)与[平板 20 轮记录](progress/2026-11-06-tablet-v012.md)。已有 ComponentCollection 应用时，可直接使用[对应场景](../examples/component-collection/README.md)。两组应用的包名、页面和控件不同，不能混用 Flow。
 
 ## 从源码构建 CLI
 
