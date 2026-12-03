@@ -16,13 +16,13 @@
 
 | Flow | 起始状态 | 检查内容 |
 |---|---|---|
-| [01-button.yaml](01-button.yaml) | Button 详情页，预览区“按钮示例”可见，operation 为默认 `Click` | 点击后断言“按钮被点击”；本次未读到该 Toast，结果为失败 |
+| [01-button.yaml](01-button.yaml) | Button 详情页，预览区“按钮示例”可见，operation 为默认 `Click` | 点击后立即断言“按钮被点击”。12 月 3 日 API 26 平板独立两次通过 |
 | [02-input.yaml](02-input.yaml) | TextInput 详情页，预览输入框为空，type 为默认 `Normal` | 断言输入焦点，输入 `maestro-hmos`，截图后清空本流程写入的 12 个字符 |
 | [03-alert-dialog.yaml](03-alert-dialog.yaml) | AlertDialog 详情页，“点击警告弹窗”可见，未打开弹窗 | 打开弹窗，断言标题、正文和两个按钮，截图后点击“按钮1”关闭 |
 | [04-button-style.yaml](04-button-style.yaml) | Button 详情页，“按钮示例”可见，样式为 `Emphasized` | 切换到 `Textual` 并断言，截图后恢复 `Emphasized`；手机单 Flow 20/20 轮通过 |
 | [05-list-preview.yaml](05-list-preview.yaml) | List 详情，默认第一组顶部，末组尾项尚未进入视野 | 从列表项起滑，确认第四组的 `item 16` 出现 |
 
-第一次真机核对建议从弹窗或输入用例开始。按钮提示在官方源码中设置为 2 秒，当前点击步骤结束前还会等待界面稳定，可能错过提示；两台设备的日志均不能确认提示是否出现，也不能直接判断点击没有生效。保留原断言和失败结果，后续需核对点击、布局采集与提示消失的时序。
+12 月 3 日用同一 v0.1.5 CLI、API 26 平板和按钮详情页对照。原 Flow 的点击步骤用时 12.52 秒，随后的 Toast 断言失败。直接点击后立即读取布局，从派发到取得布局共 1.809 秒，有两个节点的文字精确等于“按钮被点击”。只将这一步 `tapOn.waitToSettleTimeoutMs` 设为 `0`，保留原 `assertVisible` 正则，重新执行两次均为 1/1 通过、CLI 回报 13 秒，均已释放设备。此设置只适合需要立刻观察瞬时结果的点击。
 
 输入用例成功后会恢复空输入框并保留键盘。若它中途失败，重新执行前需手动清空输入框。弹窗用例中途失败时，也应先手动关闭残留弹窗再执行。
 
