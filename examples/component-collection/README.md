@@ -36,7 +36,7 @@ node scripts/ci/prepare-component-smoke.mjs D:/ci/component-collection.hap HAP_S
 
 单条通过后，`FlowPath` 可改为 `./examples/component-collection/flows` 批量执行，需按预跑耗时设置整个套件的超时。`common/` 是依赖目录，不单独执行；其参数由顶层 Flow 传入。用例没有添加失败自动重试，便于保留首次失败位置。
 
-同一会话批量执行时，把目录交给一次 CLI 调用；逐条启动 runner 会创建多个会话。四条场景的开发运行约需十分钟，可先为整批预留二十分钟：
+把 `flows/` 交给一次 CLI 调用，会在同一会话运行五条用例，包括 `05-hide-keyboard.yaml`。早期约十分钟的记录只覆盖前四条。下面的命令为整批预留二十分钟。
 
 ```powershell
 ./scripts/run-harmonyos.ps1 `
@@ -63,7 +63,9 @@ node scripts/ci/prepare-component-smoke.mjs D:/ci/component-collection.hap HAP_S
 
 这些示例用于开发验证。正式重复测试需另行固定应用版本、设备、场景和初始状态，并使用[验证计划](../../docs/validation-plan.md)记录首次与最终结果；不同构建的开发运行不能累加为同一批统计。
 
-四条顶层 Flow 和两个公共子 Flow 已用 Maestro YAML reader 完成静态解析。输入定位调整后，普通入口及录屏包装入口共八条 Flow 再次解析通过，录屏包装保留原场景全部步骤。解析检查本身不执行设备命令。
+2026-12-03 用锁定源码构建的 Maestro YAML reader 解析了 `flows/` 下五条顶层用例及其两个公共子 Flow。同日在 API 26 平板上单独执行收键盘用例，JUnit 1/1 通过，用时 75.929 秒，会话清理完成。前后截图分别显示浮动键盘打开和收起，输入框中的 `keyboard123` 保留，第二次收键盘后仍在 TextInput 页。
+
+早期调整输入框定位后，也用同一解析器检查过前四条普通 Flow 和相应的四条录屏包装 Flow。录屏包装保留了原场景的全部步骤。
 
 ## 单机开发预跑
 
