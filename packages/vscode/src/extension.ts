@@ -701,7 +701,7 @@ class Recorder implements vscode.Disposable {
       busy: this.busy, yaml: this.session.yaml(),
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
-      run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.status === '正在启动' || this.run.canStop,
+      run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.active,
         canPreview: this.run.canStop,
         release: this.run.releaseConfirmed, progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
         preview: this.run.previewEnabled, artifacts: !!this.run.attempt,

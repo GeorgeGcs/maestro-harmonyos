@@ -24,6 +24,8 @@ export class InteractiveRun {
   private monitor?: Promise<void>;
   private previewControl: Promise<void> = Promise.resolve();
   private timer?: NodeJS.Timeout;
+  private stopDeadline?: NodeJS.Timeout;
+  private spawned = false;
   private readonly startup = new AbortController();
 
   constructor(readonly request: RunRequest, private readonly change: () => void,
@@ -35,7 +37,10 @@ export class InteractiveRun {
     try {
       const { root, tools, connection, input } = this.request;
       const result = await runFlow(root, tools, connection, input, this.log, process => {
-        if (process && !this.stopping) this.status = '正在执行';
+        if (process) {
+          this.spawned = true;
+          if (!this.stopping) this.status = '正在执行';
+        }
         this.change();
       }, this.startup.signal, async attempt => {
         this.attempt = attempt;
@@ -62,11 +67,12 @@ export class InteractiveRun {
       else if (data.status === 'failed' || data.status === 'blocked') this.status = '失败';
       else this.status = '结果未确认';
     } catch (error) {
-      this.status = this.startup.signal.aborted ? '已停止' : '结果未确认';
-      this.releaseConfirmed = this.startup.signal.aborted;
+      this.status = this.startup.signal.aborted && !this.spawned ? '已停止' : '结果未确认';
+      this.releaseConfirmed = this.startup.signal.aborted && !this.spawned;
       this.log(`${error instanceof Error ? error.message : String(error)}\n`);
     } finally {
       if (this.timer) clearInterval(this.timer);
+      if (this.stopDeadline) clearTimeout(this.stopDeadline);
       this.canStop = false;
       await this.syncPreview().catch(() => undefined);
       this.change();
@@ -75,9 +81,15 @@ export class InteractiveRun {
 
   async stop(): Promise<void> {
     if (!this.active || this.stopping) return;
-    if (this.status !== '正在启动' && !this.canStop) return;
     if (this.status === '正在启动') this.startup.abort();
-    else if (this.attempt) await this.createControl('stop');
+    else if (this.attempt) {
+      await this.createControl('stop');
+      if (!this.active || this.stopping) return;
+      // A starting CLI may never advertise interactive control. Give it time to consume the stop file.
+      if (!this.canStop) this.stopDeadline = setTimeout(() => {
+        if (this.active && !this.canStop) this.startup.abort();
+      }, 5000);
+    }
     if (!this.active) return;
     this.stopping = true;
     this.status = '正在停止';
