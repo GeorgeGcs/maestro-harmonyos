@@ -8,7 +8,8 @@ import { buildEvidenceReport, exportRunEvidence } from '../export-run-evidence.m
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function fixture(t, { foreignTrace = false, traceVersion = 2 } = {}) {
+async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false,
+  resultFlowHash, manifestFlow = true, cleanupErrors = [] } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runId = randomUUID(), attemptId = randomUUID(), flowExecutionId = randomUUID();
@@ -24,7 +25,7 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2 } = {}) {
     return { path: relative, sha256: hash(bytes) };
   }
   const yaml = 'appId: demo.test\n---\n- assertVisible: missing\n';
-  const source = await write(`sources/${hash(yaml)}.yaml`, yaml);
+  const source = await write(recorder ? 'flow.yaml' : `sources/${hash(yaml)}.yaml`, yaml);
   const trace = await write('retry-trace.jsonl', [
     { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: traceVersion, event: 'traceStarted', runId,
       attemptId: foreignTrace ? randomUUID() : attemptId, flowExecutionId },
@@ -35,14 +36,17 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2 } = {}) {
   const entries = [];
   for (const [i, stepId] of ids.entries()) {
     const log = await write(`step-${i + 1}.log`, `log for ${stepId}`);
-    entries.push({ stepId, status: 'failed', source: { flow: source.path, commandName: 'AssertConditionCommand' },
-      error: { message: '<script>bad()</script>' },
-      evidence: [log, trace].map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
+    entries.push({ stepId, status: cleanupErrors.length ? 'passed' : 'failed',
+      source: { flow: source.path, commandName: 'AssertConditionCommand' },
+      error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
+      evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
   }
   const index = await write('evidence-index.json', json('evidenceIndex', { entries }));
-  const result = await write('result.json', json('runResult', { status: 'failed', cleanup: { state: 'unknown', errors: [] },
-    failedStepId: ids[1], artifacts: { baseDir: 'unavailable-on-this-host', evidenceIndexPath: index.path } }));
-  await write('agent-manifest.json', JSON.stringify({ schemaVersion: 1, ...identity, files: [index, result] }));
+  const result = await write('result.json', json('runResult', { status: cleanupErrors.length ? 'passed' : 'failed',
+    cleanup: { state: 'unknown', errors: cleanupErrors }, flow: recorder ? { path: source.path, sha256: resultFlowHash ?? source.sha256 } : null,
+    failedStepId: cleanupErrors.length ? null : ids[1], artifacts: { baseDir: 'unavailable-on-this-host', evidenceIndexPath: index.path } }));
+  const files = recorder && manifestFlow ? [index, result, source] : [index, result];
+  await write('agent-manifest.json', JSON.stringify({ schemaVersion: 1, ...identity, files }));
   return { attempt, ids };
 }
 
@@ -70,6 +74,35 @@ test('rejects altered attachment and foreign trace even when copied into the att
   await assert.rejects(buildEvidenceReport(attempt), /Evidence hash differs/);
   const foreign = await fixture(t, { foreignTrace: true });
   await assert.rejects(buildEvidenceReport(foreign.attempt), /trace.*for this attempt/);
+});
+
+test('recorder replay exports its registered flow.yaml without inventing a line number', async t => {
+  const { attempt, ids } = await fixture(t, { recorder: true });
+  const report = await buildEvidenceReport(attempt);
+  assert.match(report, /已核对源码快照，未取得可定位的行号/);
+  assert.doesNotMatch(report, /YAML 第/);
+  assert.ok(report.includes(`href="#${ids[1]}"`));
+  assert.ok(report.includes(`log for ${ids[1]}`));
+  const mismatch = await fixture(t, { recorder: true, resultFlowHash: '0'.repeat(64) });
+  await assert.rejects(buildEvidenceReport(mismatch.attempt), /flow.yaml/);
+  const missing = await fixture(t, { recorder: true, manifestFlow: false });
+  await assert.rejects(buildEvidenceReport(missing.attempt), /flow.yaml/);
+  await fs.appendFile(path.join(attempt, 'flow.yaml'), '\n# changed after capture');
+  await assert.rejects(buildEvidenceReport(attempt), /Evidence hash differs/);
+});
+
+test('a passed Flow with unconfirmed cleanup shows each recorded cause separately', async t => {
+  const { attempt } = await fixture(t, { cleanupErrors: [
+    { kind: 'environment', code: 'DEVICE_RECOVERY_REQUIRED', message: 'Session ended before cleanup.',
+      details: { deviceId: 'private-serial' } },
+    { kind: 'transport', code: 'DRIVER_CLOSE_FAILED', message: 'Close failed: <Timeout>' },
+  ] });
+  const report = await buildEvidenceReport(attempt);
+  assert.match(report, /执行结果 <strong>passed<\/strong>/);
+  assert.match(report, /设备清理 <strong>unknown<\/strong>/);
+  assert.match(report, /DEVICE_RECOVERY_REQUIRED.*Session ended before cleanup\./);
+  assert.match(report, /DRIVER_CLOSE_FAILED.*Close failed: &lt;Timeout&gt;/);
+  assert.doesNotMatch(report, /private-serial|跳到报告的失败步骤/);
 });
 
 test('exports retained v1 retry evidence and refuses unknown trace versions', async t => {

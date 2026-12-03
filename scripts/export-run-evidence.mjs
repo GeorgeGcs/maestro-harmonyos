@@ -113,7 +113,13 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
     const event = stepEvents.get(entry.stepId);
     let source = '';
     if (entry.source?.flow) {
-      const sourceHash = /^sources\/([a-f0-9]{64})\.yaml$/.exec(entry.source.flow)?.[1];
+      let sourceHash = /^sources\/([a-f0-9]{64})\.yaml$/.exec(entry.source.flow)?.[1];
+      if (entry.source.flow === 'flow.yaml') {
+        sourceHash = manifestRefs.get('flow.yaml');
+        if (!sourceHash || result.flow?.path !== 'flow.yaml' || result.flow.sha256 !== sourceHash) {
+          throw new Error('Recorder flow.yaml does not match the registered run and manifest.');
+        }
+      }
       const yaml = (await read(entry.source.flow, sourceHash)).toString('utf8');
       const offset = event?.sourceOffset;
       if (event?.sourcePath === entry.source.flow && event.sourceSha256 === sourceHash &&
@@ -182,8 +188,15 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   .attachments details{margin:10px 0} a{color:#a62335}</style>
   <header><h1>Maestro HarmonyOS 运行证据</h1>
   <div class="state"><p>执行结果 <strong>${escape(result.status)}</strong></p>
-  <p>设备清理 <strong>${escape(result.cleanup.state)}</strong></p></div>
-  <p class="id">运行 ${result.runId} · 尝试 ${result.attemptId}</p>
+  <p>设备清理 <strong>${escape(result.cleanup.state)}</strong></p></div>`);
+  if (result.cleanup.errors.length) {
+    append('<h2>清理错误</h2><ul>');
+    for (const error of result.cleanup.errors) {
+      append(`<li><code>${escape(error.code)}</code> ${escape(error.message)}</li>`);
+    }
+    append('</ul>');
+  }
+  append(`<p class="id">运行 ${result.runId} · 尝试 ${result.attemptId}</p>
   <p>${escape(result.message ?? result.error?.message)}</p>
   ${result.failedStepId ? `<a href="#${result.failedStepId}">跳到报告的失败步骤</a>` : ''}
   <p>归档时的只读记录。分享前请核对 YAML 片段、日志和截图中的测试数据。</p></header>
