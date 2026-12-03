@@ -49,3 +49,30 @@ test('live trace waits for a complete line and keeps repeated child calls separa
   assert.equal(after.current, undefined);
   assert.equal(trace.failureStep(callB), stepB);
 });
+
+test('new activity in an earlier discovered flow heads the recent list', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-suite-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runId = randomUUID(), attemptId = randomUUID();
+  const attempt = path.join(root, runId, attemptId);
+  const trace = new LiveTrace(attempt);
+  async function addFlow(name: string) {
+    const dir = path.join(attempt, 'flows', name);
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, 'retry-trace.jsonl'), flowExecutionId = randomUUID();
+    const header = { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted',
+      runId, attemptId, flowExecutionId, flowPath: name };
+    await fs.writeFile(file, JSON.stringify(header) + '\n');
+    let sequence = 0;
+    return async (commandName: string) => {
+      const start = { event: 'stepStarted', flowExecutionId, stepId: randomUUID(), executionSequence: sequence, sequence: sequence++, commandName };
+      await fs.appendFile(file, JSON.stringify(start) + '\n');
+    };
+  }
+  const one = await addFlow('first');
+  await one('before'); await trace.read();
+  const two = await addFlow('second');
+  await two('middle'); await trace.read();
+  await one('after');
+  assert.deepEqual((await trace.read()).steps.map(step => step.command), ['after', 'middle', 'before']);
+});

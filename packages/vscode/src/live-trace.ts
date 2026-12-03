@@ -57,6 +57,8 @@ export interface RunProgress {
 export class LiveTrace {
   private readonly files = new Map<string, TraceCursor>();
   private readonly flows = new Map<string, Flow>();
+  private readonly recent: LiveStep[] = [];
+  private readonly running = new Set<LiveStep>();
 
   constructor(private readonly attempt: string) {}
 
@@ -78,7 +80,12 @@ export class LiveTrace {
   }
 
   async read(): Promise<RunProgress> {
-    for (const file of await this.findTraces(path.join(this.attempt, 'flows'), 0)) {
+    const paths = await this.findTraces(path.join(this.attempt, 'flows'), 0);
+    // Several completed suite members can first appear in one poll, in directory-name order.
+    const newFiles = await Promise.all(paths.filter(file => !this.files.has(file)).map(async file =>
+      ({ file, created: (await fs.stat(file)).birthtimeMs })));
+    const ordered = paths.filter(file => this.files.has(file)).concat(newFiles.sort((a, b) => a.created - b.created).map(entry => entry.file));
+    for (const file of ordered) {
       const cursor: TraceCursor = this.files.get(file) ?? { offset: 0, partial: [], partialLength: 0 };
       if (cursor.invalid) continue;
       this.files.set(file, cursor);
@@ -104,18 +111,18 @@ export class LiveTrace {
       } finally { await handle.close(); }
     }
     const flows = [...this.flows.values()];
-    const steps = flows.flatMap(flow => [...flow.steps.values()].map(step => ({ ...step })));
-    const recent = steps.slice(-16).reverse();
+    const current = [...this.running].reverse().find(step => step.source);
     return {
       flows: flows.map(flow => ({ name: flow.name, state: flow.state,
         subflows: [...flow.steps.values()].filter(step => step.command === 'RunFlowCommand').slice(-12).map(step => ({ ...step })) })).slice(-8),
-      current: [...steps].reverse().find(step => step.state === '运行中' && step.source),
-      steps: recent,
+      current: current && { ...current },
+      steps: this.recent.map(step => ({ ...step })),
     };
   }
 
   private event(flow: Flow, event: Record<string, unknown>): void {
     if (event.event === 'flowFinished') {
+      for (const step of flow.steps.values()) this.running.delete(step);
       flow.state = event.success === true ? '通过' : event.success === false ? '失败' : '已结束';
       return;
     }
@@ -136,9 +143,13 @@ export class LiveTrace {
         owner.child ??= path.basename(source.identity);
       }
       flow.steps.set(sequence, step);
+      this.running.add(step);
+      this.recent.unshift(step);
+      if (this.recent.length > 16) this.recent.pop();
     } else {
       const step = flow.steps.get(sequence);
       if (step?.id !== id) return;
+      if (event.event === 'stepInterrupted' || event.event === 'stepFinished') this.running.delete(step);
       if (event.event === 'stepInterrupted') step.state = '已中断';
       if (event.event === 'stepFinished') {
         step.state = event.outcome === 'Failed' ? '失败' : event.outcome === 'Completed' ? '通过' : '跳过';
