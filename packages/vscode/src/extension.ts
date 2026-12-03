@@ -7,7 +7,7 @@ import { BridgeClient } from './bridge';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSettings } from './launcher';
 import { object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
-import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedYamlLine } from './replay-evidence';
+import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
 import { InteractiveRun, RunRequest } from './interactive-run';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
@@ -510,7 +510,7 @@ class Recorder implements vscode.Disposable {
     const [sourceBytes, images, logPreview] = await Promise.all([
       yaml ? boundedRead(yaml.file, 4 * 1024 * 1024).catch(() => undefined) : undefined,
       Promise.all([before, after].map(link => link && evidenceImage(link).catch(() => undefined))),
-      log ? logTail(log.file).catch(() => undefined) : undefined,
+      log ? logTail(log).catch(error => errorMessage(error)) : undefined,
     ]);
     if (request !== this.evidenceRequest || run !== this.run || (!run && legacy !== this.session.state.replayFailure) || this.busy) return;
     let source: string | undefined;
@@ -574,6 +574,12 @@ class Recorder implements vscode.Disposable {
     if (!picked || this.busy) return;
     const uri = vscode.Uri.file(picked.file);
     if (picked.offset === undefined) {
+      if (picked.sha256 && /\.(?:txt|log|json)$/i.test(picked.file)) {
+        const content = (await verifiedEvidenceBytes(picked)).toString('utf8');
+        const document = await vscode.workspace.openTextDocument({ language: picked.file.endsWith('.json') ? 'json' : 'log', content });
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        return;
+      }
       if (picked.sha256 && replayFileHash(await boundedRead(picked.file, 4 * 1024 * 1024)) !== picked.sha256) {
         throw new Error('运行产物已改变。');
       }
