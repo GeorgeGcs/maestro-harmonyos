@@ -87,7 +87,7 @@ class MaintenanceProducer {
                 throw new AssertionError("Missing proof was accepted");
             } catch (HdcException expected) { }
             if (retainedImages) {
-                    var adapter = new HdcHarmonyOSDevice(DEVICE, lost, null, null, null, null, false);
+                    var adapter = new HdcHarmonyOSDevice(DEVICE, lost, null, null, null, null, false, false);
                 try { adapter.hierarchy(Duration.ofSeconds(2)); throw new AssertionError("Missing layout proof accepted"); }
                 catch (RuntimeException expected) { }
                 try { adapter.screenshot(Duration.ofSeconds(2)); throw new AssertionError("Missing screenshot proof accepted"); }

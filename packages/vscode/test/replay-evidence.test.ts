@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { evidenceImage, replayEvidence, replayFileHash, verifiedYamlLine } from '../src/replay-evidence';
+import { evidenceImage, logTail, verifiedEvidenceBytes, replayEvidence, replayFileHash, verifiedYamlLine } from '../src/replay-evidence';
 
 test('jumps by the archived UTF-16 offset after VS Code normalizes mixed line endings', () => {
   const source = '\uFEFFappId: demo.target\r\n---\r\n- inputText: "🙂"\n- tapOn: "OK"\r\n';
@@ -46,10 +46,10 @@ test('opens evidence for the reported retry instance and positions its archived 
     writeDoc('result.json', 'runResult', { failedStepId: 'second' }),
     writeDoc('evidence-index.json', 'evidenceIndex', { entries: [
       { stepId: null, evidence: [{ kind: 'log', state: 'available', path: 'retry-trace.jsonl', sha256: replayFileHash(trace) }] },
-      { stepId: 'first', evidence: [{ kind: 'screenshot', state: 'available', phase: 'after', path: 'first.png' }] },
+      { stepId: 'first', evidence: [{ kind: 'screenshot', state: 'available', phase: 'after', path: 'first.png', sha256: replayFileHash(Buffer.from('first screenshot')) }] },
       { stepId: 'second', error: { message: 'No matching widget' }, evidence: [
         { kind: 'screenshot', state: 'available', phase: 'before', path: 'before.png', sha256: replayFileHash(png) },
-        { kind: 'screenshot', state: 'available', phase: 'failure', path: 'second.png' },
+        { kind: 'screenshot', state: 'available', phase: 'failure', path: 'second.png', sha256: replayFileHash(Buffer.from('second screenshot')) },
         { kind: 'log', state: 'available', path: 'retry-trace.jsonl', sha256: replayFileHash(trace) },
         { kind: 'log', state: 'available', path: '../../cli.log' }
       ] }
@@ -106,4 +106,24 @@ test('uses one verified fault report without attaching events to the wrong retry
   assert.match((await replayEvidence(replay)).faultSummaries?.[1] ?? '', /步骤未确认 · APP_FREEZE/);
   await fs.appendFile(file, '\n');
   assert.deepEqual((await replayEvidence(replay, 'first')).faultSummaries, []);
+});
+
+test('indexed logs use the same verified bytes for their preview and full text', async t => {
+  const artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'harmony-step-log-'));
+  t.after(() => fs.rm(artifactsDir, {recursive: true, force: true}));
+  const dir = path.join(artifactsDir, 'run', 'attempt');
+  await fs.mkdir(dir, {recursive: true});
+  const body = Buffer.from('可信日志');
+  const save = (file: string, kind: string, data: object) => fs.writeFile(path.join(dir, file), JSON.stringify({
+    protocol:'maestro.harmonyos.agent', schemaVersion:1, kind, data: {runId:'run', attemptId:'attempt', ...data} }));
+  await fs.writeFile(path.join(dir, 'step.log'), body);
+  await save('result.json', 'runResult', {failedStepId:'a'});
+  await save('evidence-index.json', 'evidenceIndex', {entries:[{stepId:'a',evidence:[
+    {kind:'log',state:'available',path:'step.log',sha256:replayFileHash(body)}, {kind:'log',state:'available',path:'step.log'}]}]});
+  const { links } = await replayEvidence({ artifactsDir, attemptDir: dir });
+  assert.equal(links.length, 1);
+  assert.equal(await logTail(links[0]), body.toString());
+  await fs.appendFile(links[0].file, ' changed');
+  await assert.rejects(verifiedEvidenceBytes(links[0]), /摘要/);
+  await assert.rejects(logTail(links[0]), /摘要/);
 });

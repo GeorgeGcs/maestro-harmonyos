@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { replayFlow } from '../src/launcher';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { replayFlow, runFlow } from '../src/launcher';
 const fs = require('node:fs/promises') as typeof import('node:fs/promises');
 const processes = require('node:child_process') as typeof import('node:child_process');
 
@@ -55,4 +57,25 @@ test('host recording follows the CLI environment unless the user explicitly sets
     context.mock.restoreAll();
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('failed replay log stops only the owned process tree and reports its observed exit', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-replay-log-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.mkdir(path.join(root,'lib')); await fs.writeFile(path.join(root,'lib','fixture.jar'), '');
+  const cli = Object.assign(new EventEmitter(), { pid: 12345, exitCode: null, signalCode: null,
+    stdout: new PassThrough(), stderr: new PassThrough(), kill() { setImmediate(() => cli.emit('close', 1, null)); return true; } });
+  let treeStops = 0;
+  t.mock.method(processes, 'spawn', (exe: string, args: string[]) => {
+    if (exe !== 'taskkill.exe') return cli;
+    assert.deepEqual(args, ['/PID', String(cli.pid), '/T', '/F']); treeStops++;
+    const killer = new EventEmitter();
+    setImmediate(() => { killer.emit('close', 0); cli.emit('close', 1, null); }); return killer;
+  });
+  const processStates: boolean[] = [];
+  await assert.rejects(runFlow(root, { cliDirectory: root, javaPath: process.execPath, hdcPath: '' },
+    { deviceId:'fixture',appId:'app',artifactsDir:root }, {yaml:'appId: app'}, () => {}, child => processStates.push(!!child), undefined,
+    async ({artifactsDir}) => { await fs.mkdir(path.join(artifactsDir, 'cli.log')); }), /cli.log 写入失败.*CLI 退出已确认/);
+  assert.deepEqual(processStates, [true,false]);
+  assert.equal(treeStops, process.platform === 'win32' ? 1 : 0);
 });

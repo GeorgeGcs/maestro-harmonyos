@@ -35,44 +35,56 @@ export async function packageBundle(options) {
   await noLinks(output);
   try { await fs.lstat(output); throw new Error('Output archive already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   await newDirectory(workDirectory);
-  const sourceArchive = path.resolve(workDirectory, 'source.zip'), staging = path.resolve(workDirectory, 'package');
-  await newDirectory(staging);
-  await gitRun(repository, ['archive', '--format=zip', '--output', sourceArchive, commit]);
-  const archiveHash = await hashFile(sourceArchive);
-  requireValue(record.projectArchive?.sha256 === archiveHash && record.projectArchive?.bytes === (await fs.stat(sourceArchive)).size, 'Committed source archive differs from the original build input.');
-  await zip('Extract', sourceArchive, path.join(staging, 'source'), pwsh);
-  const extracted = await filesUnder(path.join(staging, 'source'));
-  requireValue(extracted.length === tree.length, 'git archive omitted tracked files (for example export-ignore).');
-  const names = new Set(extracted.map(item => item.path));
-  for (const item of tree) requireValue(names.has(item.path) && await gitBlob(path.join(staging, 'source', item.path)) === item.blob, 'Archived source differs from the committed tree.');
-  const lock = await readMetadata(path.join(staging, 'source/upstream.lock.json'));
-  const patchHash = await hashFile(path.join(staging, 'source/patches/maestro/0001-harmonyos-host.patch'));
-  requireValue(lock.value.commit === record.upstreamCommit && commitPattern.test(record.upstreamCommit) && patchHash === record.patchSha256, 'Build upstream or patch differs from the requested commit.');
-  requireValue(samePath((await gitRun(upstreamDirectory, ['rev-parse', '--show-toplevel'])).stdout.trim(), upstreamDirectory), 'Upstream is not a Git root.');
-  const upstreamNames = (await gitRun(upstreamDirectory, ['ls-tree', '--name-only', record.upstreamCommit])).stdout.trim().split(/\r?\n/);
-  requireValue(upstreamNames.includes('LICENSE'), 'Pinned upstream has no root LICENSE.');
-  const licenses = path.join(staging, 'licenses/upstream'); await fs.mkdir(licenses, { recursive: true });
-  for (const name of ['LICENSE', 'NOTICE'].filter(name => upstreamNames.includes(name))) {
-    const bytes = (await gitRun(upstreamDirectory, ['show', `${record.upstreamCommit}:${name}`], { encoding: 'buffer' })).stdout;
-    await fs.writeFile(path.join(licenses, name), bytes, { flag: 'wx' });
+  const ownedPath = await fs.realpath(workDirectory);
+  const owner = await fs.lstat(ownedPath, { bigint: true });
+  try {
+    const sourceArchive = path.resolve(workDirectory, 'source.zip'), staging = path.resolve(workDirectory, 'package');
+    await newDirectory(staging);
+    await gitRun(repository, ['archive', '--format=zip', '--output', sourceArchive, commit]);
+    const archiveHash = await hashFile(sourceArchive);
+    requireValue(record.projectArchive?.sha256 === archiveHash && record.projectArchive?.bytes === (await fs.stat(sourceArchive)).size, 'Committed source archive differs from the original build input.');
+    await zip('Extract', sourceArchive, path.join(staging, 'source'), pwsh);
+    const extracted = await filesUnder(path.join(staging, 'source'));
+    requireValue(extracted.length === tree.length, 'git archive omitted tracked files (for example export-ignore).');
+    const names = new Set(extracted.map(item => item.path));
+    for (const item of tree) requireValue(names.has(item.path) && await gitBlob(path.join(staging, 'source', item.path)) === item.blob, 'Archived source differs from the committed tree.');
+    const lock = await readMetadata(path.join(staging, 'source/upstream.lock.json'));
+    const patchHash = await hashFile(path.join(staging, 'source/patches/maestro/0001-harmonyos-host.patch'));
+    requireValue(lock.value.commit === record.upstreamCommit && commitPattern.test(record.upstreamCommit) && patchHash === record.patchSha256, 'Build upstream or patch differs from the requested commit.');
+    requireValue(samePath((await gitRun(upstreamDirectory, ['rev-parse', '--show-toplevel'])).stdout.trim(), upstreamDirectory), 'Upstream is not a Git root.');
+    const upstreamNames = (await gitRun(upstreamDirectory, ['ls-tree', '--name-only', record.upstreamCommit])).stdout.trim().split(/\r?\n/);
+    requireValue(upstreamNames.includes('LICENSE'), 'Pinned upstream has no root LICENSE.');
+    const licenses = path.join(staging, 'licenses/upstream'); await fs.mkdir(licenses, { recursive: true });
+    for (const name of ['LICENSE', 'NOTICE'].filter(name => upstreamNames.includes(name))) {
+      const bytes = (await gitRun(upstreamDirectory, ['show', `${record.upstreamCommit}:${name}`], { encoding: 'buffer' })).stdout;
+      await fs.writeFile(path.join(licenses, name), bytes, { flag: 'wx' });
+    }
+    await fs.mkdir(path.join(staging, 'cli'));
+    for (const item of cli) {
+      const destination = path.join(staging, 'cli', item.path);
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      await fs.copyFile(path.join(cliDirectory, item.path), destination, fs.constants.COPYFILE_EXCL);
+    }
+    sameFiles(await filesUnder(path.join(staging, 'cli')), record.cliFiles, 'Copied CLI');
+    requireValue((await readMetadata(buildManifest)).sha256 === build.sha256, 'Build record changed during packaging.');
+    const manifest = { protocol: 'maestro.harmonyos.agent-bundle', schemaVersion: 1, sourceCommit: commit, upstreamCommit: record.upstreamCommit,
+      patchSha256: patchHash, sourceArchiveSha256: archiveHash,
+      build: { manifestSha256: build.sha256, trust: buildSha256 ? 'caller-supplied-sha256' : 'explicit-local-record', status: 'passed', cliBuildStatus: 'passed', cliVersionStatus: 'passed',
+        sourceToBinaryCorrespondence: 'reported-by-build-record', signedProvenance: false }, files: await filesUnder(staging) };
+    await fs.writeFile(path.join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+    const verification = await verifyDirectory(staging);
+    const archiveSha256 = await zip('Pack', output, staging, pwsh);
+    return { protocol: 'maestro.harmonyos.agent-bundle-package', schemaVersion: 1, status: 'passed', sourceCommit: commit,
+      files: verification.files, archiveSha256, manifestSha256: verification.manifestSha256, deviceCommands: 0 };
+  } catch (error) {
+    // Remove only the directory created by this attempt. Never adopt an existing or replaced path.
+    await noLinks(workDirectory);
+    const current = await fs.lstat(workDirectory, { bigint: true });
+    requireValue(samePath(await fs.realpath(workDirectory), ownedPath) && current.isDirectory() &&
+      current.dev === owner.dev && current.ino === owner.ino, 'Packaging work directory changed during cleanup.');
+    await fs.rm(ownedPath, { recursive: true });
+    throw error;
   }
-  await fs.mkdir(path.join(staging, 'cli'));
-  for (const item of cli) {
-    const destination = path.join(staging, 'cli', item.path);
-    await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.copyFile(path.join(cliDirectory, item.path), destination, fs.constants.COPYFILE_EXCL);
-  }
-  sameFiles(await filesUnder(path.join(staging, 'cli')), record.cliFiles, 'Copied CLI');
-  requireValue((await readMetadata(buildManifest)).sha256 === build.sha256, 'Build record changed during packaging.');
-  const manifest = { protocol: 'maestro.harmonyos.agent-bundle', schemaVersion: 1, sourceCommit: commit, upstreamCommit: record.upstreamCommit,
-    patchSha256: patchHash, sourceArchiveSha256: archiveHash,
-    build: { manifestSha256: build.sha256, trust: buildSha256 ? 'caller-supplied-sha256' : 'explicit-local-record', status: 'passed', cliBuildStatus: 'passed', cliVersionStatus: 'passed',
-      sourceToBinaryCorrespondence: 'reported-by-build-record', signedProvenance: false }, files: await filesUnder(staging) };
-  await fs.writeFile(path.join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
-  const verification = await verifyDirectory(staging);
-  await zip('Pack', output, staging, pwsh);
-  return { protocol: 'maestro.harmonyos.agent-bundle-package', schemaVersion: 1, status: 'passed', sourceCommit: commit,
-    files: verification.files, archiveSha256: await hashFile(output), manifestSha256: verification.manifestSha256, deviceCommands: 0 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

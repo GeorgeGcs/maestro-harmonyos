@@ -192,6 +192,18 @@ test('JVM migrated checkpoint preserves the old chain through Node verification 
   assert.equal(checkpoints.length, 2);
 });
 
+test('supplemental recovery retains exact process ticks above the JavaScript safe integer limit', async t => {
+  for (const ticks of ['9007199254740992', '9007199254740993']) await t.test(ticks, async t => {
+    const f = await withMaintenance(t);
+    const withTicks = (state, value) => JSON.stringify({ ...state, ownerProcess: { startTimeTicks: 'TICKS' } }).replace('"TICKS"', value);
+    await write(path.join(f.ci, 'ci-result.json'), withTicks(f.record, '9007199254740992'));
+    await write(f.recoveryStateRecord, withTicks(f.recovered, ticks));
+    const report = await f.collect(f.options);
+    assert.equal(report.status, ticks === '9007199254740992' ? 'complete' : 'incomplete', JSON.stringify(report.issues));
+    assert.equal(report.issues.some(item => item.code === 'supplemental_recovery_rejected'), ticks === '9007199254740993');
+  });
+});
+
 test('archives a completed maintenance chain beside the immutable failed CI result', async t => {
   const f = await withMaintenance(t), before = await fileHash(path.join(f.ci, 'ci-result.json'));
   // A newer owner, changed current journal and unrelated files must not influence historical collection.
@@ -447,6 +459,7 @@ test('bound receipt collects only its exact snapshot and all owned original vers
   if (mode === 'missing-first') await fs.unlink(path.join(owner, 'recording-originals', archives[0].name));
   if (mode === 'tampered-first') await write(path.join(owner, 'recording-originals', archives[0].name), 'different original A');
   const report = await f.collect(); assert.equal(report.status, mode === 'normal' ? 'complete' : 'incomplete', JSON.stringify(report.issues));
+  assert.equal(report.recoveryEvidence, mode === 'normal' ? 'receipt_snapshot_originals' : 'recording_evidence_incomplete');
   assert.equal(report.files.filter(file => file.path.startsWith('recovery/originals/')).length, 2);
   assert.equal(report.files.find(file => file.path.endsWith(archives[1].name)).status, 'copied');
   assert.equal(report.files.some(file => file.source.endsWith('unregistered.mp4')), false);

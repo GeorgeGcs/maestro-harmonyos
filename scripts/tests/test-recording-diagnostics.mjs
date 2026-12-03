@@ -505,6 +505,16 @@ for (const [name, uri] of [
   });
 }
 
+test('separate case-sensitive recording paths retain their own bindings', { skip: process.platform === 'win32' }, async () => {
+  const fixture = await makeFixture({ count: 2, edit(f) {
+    f.videos[1].relative = f.videos[0].relative.replace('video-', 'Video-');
+    f.bindings[1].outputPath = path.join(f.baseDir, f.videos[1].relative);
+  } });
+  const report = await collect(fixture);
+  assert.ok(report.recordings.every(value => value.video.state === 'available'));
+  assert.equal(report.recordings.length, 2);
+});
+
 test('two recording contexts bound to one output file make that video ambiguous', async () => {
   const fixture = await makeFixture({ count: 2, edit(f) {
     f.bindings[1].outputPath = f.bindings[0].outputPath; f.videos.pop();
@@ -513,6 +523,19 @@ test('two recording contexts bound to one output file make that video ambiguous'
   incomplete(report);
   assert.equal(report.recordings.length, 2);
   assert.ok(report.recordings.every(value => value.video.state === 'ambiguous'));
+});
+
+test('an abort after capture starts must account for the missing video', async () => {
+  const fixture = await makeFixture({ edit(f) {
+    f.videos = [];
+    f.events = f.events.filter(event => event.stage !== 'flush');
+    f.events.at(-1).stage = 'abort';
+    Object.assign(f.events.at(-1).fields, { result: 'failed', expectedEventCount: f.events.length });
+    f.events.at(-1).seq = f.events.length;
+  } });
+  const report = await collect(fixture);
+  assert.equal(report.status, 'incomplete');
+  assert.ok(report.issues.some(issue => issue.code === 'video_unavailable'));
 });
 
 test('an early failed start may have complete diagnostics without producing a video', async () => {

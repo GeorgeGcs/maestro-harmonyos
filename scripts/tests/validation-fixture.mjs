@@ -133,6 +133,9 @@ export function traceFixture(identity, source, mode = 'pass') {
     }
     emit('retryBlockFinished', { ...block, tryNo: null, outcome: 'completed', error: null }); finish(owner, 'Completed');
   } else finish(start('AssertConditionCommand', []), mode === 'fail' ? 'Failed' : mode === 'skip' ? 'Skipped' : 'Completed');
+  if (source.coverageIntent === 'interaction' && !['fail', 'skip', 'retry'].includes(mode)) {
+    finish(start(mode === 'assertion-as-action' ? 'AssertConditionCommand' : 'TapOnElementCommand', [], 1), 'Completed');
+  }
   const expectedEventCount = events.length - 1 + 2;
   emit('flowFinished', { success: mode !== 'fail', error: null, expectedEventCount, lastExecutionSequence: starts.length - 1 });
   emit('traceCompleted', { expectedEventCount });

@@ -95,10 +95,12 @@ export class RecorderSession {
       if (!object(result) || result.disconnected !== true) throw new Error('设备会话未确认释放，不能开始回放。');
     }
     operation.check();
+    const transport = this.transport;
     this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
     this.state.connected = false;
     this.state.snapshot = null;
     this.state.message = '设备已断开；录制步骤仍保留。';
+    await transport?.dispose();
   }
 
   async stop(): Promise<void> {

@@ -27,7 +27,7 @@ try {
     }
     $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
     $javaVersion = (& $java -version 2>&1 | ForEach-Object ToString) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "17\.') { throw 'The build requires JDK 17.' }
+    if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch '(?m)^(?:openjdk|java) version "17(?:[.+-][0-9A-Za-z.+-]+)?"') { throw 'The build requires JDK 17.' }
     $report.java = $javaVersion
     $report.node = (& node --version)
     if ($LASTEXITCODE -ne 0 -or [version]($report.node.TrimStart('v')) -lt [version]'22.12') { throw 'The build requires Node.js 22.12 or later.' }
@@ -104,15 +104,27 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report.finishedAt = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'host-job.json') -Encoding utf8NoBOM
-    foreach ($module in @('host-tests', '.upstream/maestro/maestro-client', '.upstream/maestro/maestro-orchestra',
-            '.upstream/maestro/maestro-test', '.upstream/maestro/maestro-cli')) {
-        $testResults = Join-Path $root "$module/build/test-results/test"
-        if (Test-Path -LiteralPath $testResults) {
-            $moduleName = Split-Path -Leaf $module
-            $junit = New-Item -ItemType Directory -Force -Path (Join-Path $output "junit/$moduleName")
-            Get-ChildItem -LiteralPath $testResults -Filter 'TEST-*.xml' -File | Copy-Item -Destination $junit.FullName
+    try {
+        foreach ($module in @('host-tests', '.upstream/maestro/maestro-client', '.upstream/maestro/maestro-orchestra',
+                '.upstream/maestro/maestro-test', '.upstream/maestro/maestro-cli')) {
+            $testResults = Join-Path $root "$module/build/test-results/test"
+            if (Test-Path -LiteralPath $testResults) {
+                $moduleName = Split-Path -Leaf $module
+                $junit = [IO.Directory]::CreateDirectory((Join-Path $output "junit/$moduleName"))
+                Get-ChildItem -LiteralPath $testResults -Filter 'TEST-*.xml' -File | Copy-Item -Destination $junit.FullName
+            }
         }
+    } catch {
+        $report.junitArchiveError = $_.Exception.Message
+        if ($report.status -eq 'passed') {
+            $report.status = 'failed'
+            $report.stage = 'junit-archive'
+            $report.error = $report.junitArchiveError
+            throw
+        }
+        Write-Warning ('JUnit archive failed: ' + $report.junitArchiveError)
+    } finally {
+        $report.finishedAt = [DateTime]::UtcNow.ToString('o')
+        $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'host-job.json') -Encoding utf8NoBOM
     }
 }

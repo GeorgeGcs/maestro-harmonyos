@@ -58,10 +58,22 @@ $env:MAESTRO_HARMONYOS_RECORDING_MAX_SECONDS = '600'
 
 可用[阶段诊断工具](../../../../docs/recording-diagnostics.md#收集阶段诊断)对照三段录屏的启停、导出和清理记录。保留原始 MP4 及失败报告，不以转码或合成结果替代原片核验。执行通过、清理完成、三段视频均有效是分别检查的结论。
 
+从一轮的 `result.json` 所在目录出发，也可以一次校验三份原片。脚本按这次尝试的证据索引检查输入、按钮、弹窗三个文件名和 SHA-256，再分别调用同一个 FFmpeg 完整解码。成功后输出的 `segments.json` 带有本轮 runId、attemptId 和三份审核报告引用。
+
+```powershell
+./examples/hmos-code-lab/verify-recorded-segments.ps1 `
+  -AttemptDirectory '<本轮 result.json 所在目录>' `
+  -FfmpegPath 'D:/tools/ffmpeg.exe' -OutputDirectory './artifacts/recorded-checks'
+```
+
+重复验证时先跑一轮，确认页面回到组件目录、会话释放且三段解码均通过。用同一入口冻结新计划，设置 `repeat=20`、`evidencePolicy.requireVideo=true` 和解码器摘要。每轮核对三个文件，将各自 `segments.json` 中的 `videoReports` 放进对应审核槽位。完整批次应能逐轮找回 **60 份**匹配原片的报告。出现失败仍保留现场和固定分母，首次通过与重试分别统计，人工干预按实际观察填写。[重复验证的审核字段](../../../../docs/validation-plan.md)
+
 ## 验证范围
 
 2026-11-04，本入口及 8 个静态 YAML 依赖通过原生 Maestro `--check-only` 检查；剔除录屏命令后，入口的动作与断言顺序和普通套件一致。
 
 随后使用源码 `728859cb` 独立构建的 CLI，在 API 26 手机上完成一次真机运行：Flow 耗时 12 分 55 秒，执行通过、未使用重试、清理完成。三段原片的阶段诊断和完整解码全部通过，分别解出 2,642、1,363、2,959 帧；核验前后文件哈希一致。原片约长 2 分 23 秒、3 分 7 秒和 6 分 33 秒，未合成视频，音轨未验证。完整结果及边界见[交付验证记录](../../../../docs/progress/2026-11-04-delivery.md)。
+
+2026-12-03，在 API 26 的 MRDI-W00 平板用 v0.1.5 发布 CLI 和加入按钮 Toast 的套件进行单轮预跑。原生 JUnit 为 1 项、0 失败，464.879 秒；全部清理完成。输入、按钮和弹窗原片分别为 7,777,705、6,506,714、18,356,742 字节；逐帧解码 550、635、999 帧，三份报告均通过。此单轮与 11 月两批关闭录屏的 20 轮各自登记。
 
 本入口与 `suite/01-components.yaml` 分开维护，复用其子 Flow。普通套件的既有单轮和 20 轮结果不能作为本分段录屏入口通过的证据；本入口的录屏开发轮也不计入普通套件的 20 轮统计。恢复重复验证时仍须按[重复验证计划](../../../../docs/validation-plan.md)重新冻结实际入口及完整依赖、获取 trace 并检查必测覆盖。

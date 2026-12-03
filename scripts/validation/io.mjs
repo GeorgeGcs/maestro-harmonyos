@@ -53,13 +53,16 @@ export async function artifact(base, relative) {
   return file;
 }
 export async function atomicJson(file, value, createOnly = false) {
+  return atomicText(file, JSON.stringify(value, null, 2) + '\n', createOnly);
+}
+export async function atomicText(file, text, createOnly = false) {
   await noLinks(file);
   await fs.mkdir(path.dirname(file), { recursive: true });
   if (createOnly) {
     // A fresh plan is never read or dispatched until this handle is flushed and closed.
     // A crash leaves an unusable snapshot that cannot be reused by another invocation.
     const handle = await fs.open(file, 'wx');
-    try { await handle.writeFile(JSON.stringify(value, null, 2) + '\n'); await handle.sync(); }
+    try { await handle.writeFile(text); await handle.sync(); }
     finally { await handle.close(); }
     return;
   }
@@ -67,7 +70,7 @@ export async function atomicJson(file, value, createOnly = false) {
   let handle;
   try {
     handle = await fs.open(temporary, 'wx');
-    await handle.writeFile(JSON.stringify(value, null, 2) + '\n'); await handle.sync(); await handle.close(); handle = null;
+    await handle.writeFile(text); await handle.sync(); await handle.close(); handle = null;
     await fs.rename(temporary, file);
   } finally { await handle?.close(); await fs.rm(temporary, { force: true }); }
 }

@@ -43,6 +43,7 @@
       "enum": [
         "running",
         "completed",
+        "stopped",
         "interrupted"
       ]
     },

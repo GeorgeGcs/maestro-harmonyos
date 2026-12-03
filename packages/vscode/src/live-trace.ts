@@ -15,6 +15,39 @@ interface Flow {
   id: string; name: string; state: string; nextEvent: number;
   steps: Map<number, LiveStep>;
 }
+interface TraceCursor {
+  offset: number; flow?: Flow; partial: Buffer[]; partialLength: number; invalid?: boolean;
+}
+
+async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor): AsyncGenerator<string> {
+  const end = (await handle.stat()).size;
+  while (cursor.offset < end) {
+    const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, end - cursor.offset));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, cursor.offset);
+    if (!bytesRead) return;
+    cursor.offset += bytesRead;
+    const data = chunk.subarray(0, bytesRead);
+    for (let start = 0; start < bytesRead;) {
+      const newline = data.indexOf(10, start);
+      const fragment = data.subarray(start, newline < 0 ? bytesRead : newline);
+      cursor.partialLength += fragment.length;
+      if (cursor.partialLength > 4 * 1024 * 1024) {
+        cursor.invalid = true;
+        cursor.partial = [];
+        if (cursor.flow) cursor.flow.state = '运行轨迹不完整';
+        throw new Error('运行轨迹单行超过 4 MiB。');
+      }
+      if (fragment.length) cursor.partial.push(fragment);
+      if (newline < 0) break;
+      const line = Buffer.concat(cursor.partial, cursor.partialLength).toString('utf8');
+      cursor.partial = [];
+      cursor.partialLength = 0;
+      yield line;
+      start = newline + 1;
+    }
+  }
+}
+
 export interface RunProgress {
   flows: { name: string; state: string; subflows: LiveStep[] }[];
   current?: LiveStep;
@@ -22,8 +55,10 @@ export interface RunProgress {
 }
 
 export class LiveTrace {
-  private readonly files = new Map<string, { offset: number; flow?: Flow }>();
+  private readonly files = new Map<string, TraceCursor>();
   private readonly flows = new Map<string, Flow>();
+  private readonly recent: LiveStep[] = [];
+  private readonly running = new Set<LiveStep>();
 
   constructor(private readonly attempt: string) {}
 
@@ -45,18 +80,18 @@ export class LiveTrace {
   }
 
   async read(): Promise<RunProgress> {
-    for (const file of await this.findTraces(path.join(this.attempt, 'flows'), 0)) {
-      const cursor = this.files.get(file) ?? { offset: 0 };
+    const paths = await this.findTraces(path.join(this.attempt, 'flows'), 0);
+    // Several completed suite members can first appear in one poll, in directory-name order.
+    const newFiles = await Promise.all(paths.filter(file => !this.files.has(file)).map(async file =>
+      ({ file, created: (await fs.stat(file)).birthtimeMs })));
+    const ordered = paths.filter(file => this.files.has(file)).concat(newFiles.sort((a, b) => a.created - b.created).map(entry => entry.file));
+    for (const file of ordered) {
+      const cursor: TraceCursor = this.files.get(file) ?? { offset: 0, partial: [], partialLength: 0 };
+      if (cursor.invalid) continue;
       this.files.set(file, cursor);
       const handle = await fs.open(file, 'r');
       try {
-        // CLI flushes complete JSON lines while the Flow runs. Leave a partial line for the next read.
-        const bytes = Buffer.alloc(256 * 1024);
-        const { bytesRead } = await handle.read(bytes, 0, bytes.length, cursor.offset);
-        const end = bytes.subarray(0, bytesRead).lastIndexOf(10);
-        if (end < 0) continue;
-        cursor.offset += end + 1;
-        for (const line of bytes.subarray(0, end).toString('utf8').split('\n')) {
+        for await (const line of traceLines(handle, cursor)) {
           try {
             const event: unknown = JSON.parse(line);
             if (!object(event)) continue;
@@ -76,18 +111,18 @@ export class LiveTrace {
       } finally { await handle.close(); }
     }
     const flows = [...this.flows.values()];
-    const steps = flows.flatMap(flow => [...flow.steps.values()].map(step => ({ ...step })));
-    const recent = steps.slice(-16).reverse();
+    const current = [...this.running].reverse().find(step => step.source);
     return {
       flows: flows.map(flow => ({ name: flow.name, state: flow.state,
         subflows: [...flow.steps.values()].filter(step => step.command === 'RunFlowCommand').slice(-12).map(step => ({ ...step })) })).slice(-8),
-      current: [...steps].reverse().find(step => step.state === '运行中' && step.source),
-      steps: recent,
+      current: current && { ...current },
+      steps: this.recent.map(step => ({ ...step })),
     };
   }
 
   private event(flow: Flow, event: Record<string, unknown>): void {
     if (event.event === 'flowFinished') {
+      for (const step of flow.steps.values()) this.running.delete(step);
       flow.state = event.success === true ? '通过' : event.success === false ? '失败' : '已结束';
       return;
     }
@@ -108,9 +143,13 @@ export class LiveTrace {
         owner.child ??= path.basename(source.identity);
       }
       flow.steps.set(sequence, step);
+      this.running.add(step);
+      this.recent.unshift(step);
+      if (this.recent.length > 16) this.recent.pop();
     } else {
       const step = flow.steps.get(sequence);
       if (step?.id !== id) return;
+      if (event.event === 'stepInterrupted' || event.event === 'stepFinished') this.running.delete(step);
       if (event.event === 'stepInterrupted') step.state = '已中断';
       if (event.event === 'stepFinished') {
         step.state = event.outcome === 'Failed' ? '失败' : event.outcome === 'Completed' ? '通过' : '跳过';

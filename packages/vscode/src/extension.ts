@@ -7,14 +7,14 @@ import { BridgeClient } from './bridge';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSettings } from './launcher';
 import { object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
-import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedYamlLine } from './replay-evidence';
+import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
 import { InteractiveRun, RunRequest } from './interactive-run';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
 import { syntaxLocation } from './syntax-location';
-import { registerMaestroCompletion } from './yaml-completion';
+import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
@@ -52,6 +52,8 @@ class Recorder implements vscode.Disposable {
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
   private highlightRequest = '';
+  private decorationRevision = 0;
+  private liveSource?: { attempt: string; snapshot: string; bytes: Promise<Buffer | undefined> };
   private readonly syntaxDiagnostics = vscode.languages.createDiagnosticCollection('maestro-syntax');
   private readonly syntaxChecks = new Map<string, AbortController>();
   private readonly editorListeners = [
@@ -64,7 +66,7 @@ class Recorder implements vscode.Disposable {
       if (!vscode.workspace.isTrusted || !root || document.uri.scheme !== 'file' ||
           !/\.ya?ml$/i.test(document.uri.fsPath) ||
           !vscode.workspace.getConfiguration('harmonyosRecorder', document.uri).get('checkSyntaxOnSave', false) ||
-          !/^appId[ \t]*:/m.test(document.getText())) return;
+          !hasFlowHeader(document.getText())) return;
       void this.validateSyntax(document, root.uri.fsPath).catch(error => this.output.appendLine(errorMessage(error)));
     }),
   ];
@@ -217,9 +219,13 @@ class Recorder implements vscode.Disposable {
     if (!result.recovered) return;
     this.touchStatus = savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
     this.render();
-    if (savedFile) void vscode.window.showInformationMessage(this.touchStatus, '打开记录').then(action => {
-      if (action === '打开记录') return vscode.commands.executeCommand('vscode.open', vscode.Uri.file(savedFile!));
-    });
+    if (savedFile) {
+      const uri = vscode.Uri.file(savedFile);
+      void this.handle(async () => {
+        const action = await vscode.window.showInformationMessage(this.touchStatus, '打开记录');
+        if (action === '打开记录') await vscode.commands.executeCommand('vscode.open', uri);
+      });
+    }
   }
   async pickTouchRecording(): Promise<void> {
     const files = await vscode.window.showOpenDialog({
@@ -405,6 +411,16 @@ class Recorder implements vscode.Disposable {
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
   }
+  private async checkSavedFlow(flowPath: string): Promise<void> {
+    const directory = (await fs.stat(flowPath)).isDirectory() ? flowPath : path.dirname(flowPath);
+    for (const document of vscode.workspace.textDocuments) {
+      if (document.uri.scheme !== 'file' || !document.isDirty || !/\.ya?ml$/i.test(document.uri.fsPath)) continue;
+      const relative = path.relative(directory, document.uri.fsPath);
+      if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
+        throw new Error('请先保存此次运行涉及的 YAML 文件：' + document.uri.fsPath);
+      }
+    }
+  }
   async pickFlow(): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
@@ -413,12 +429,7 @@ class Recorder implements vscode.Disposable {
       });
       if (selected?.[0]?.scheme !== 'file') return;
       const flowPath = selected[0].fsPath;
-      for (const document of vscode.workspace.textDocuments) {
-        const relation = path.relative(flowPath, document.uri.fsPath);
-        if (document.uri.scheme === 'file' && document.isDirty && (!relation || (!relation.startsWith('..') && !path.isAbsolute(relation)))) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件。');
-        }
-      }
+      await this.checkSavedFlow(flowPath);
       const tools = this.settings();
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const previous = this.session.state.connected ? this.session.replayConnection : undefined;
@@ -444,7 +455,10 @@ class Recorder implements vscode.Disposable {
   async rerun(): Promise<void> {
     if (!this.run?.releaseConfirmed) throw new Error('需要确认上一轮设备释放后才能重跑。');
     const request = this.run.request;
-    await this.prepare(async () => request);
+    await this.prepare(async () => {
+      if (request.input.flowPath) await this.checkSavedFlow(request.input.flowPath);
+      return request;
+    });
   }
   private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>): Promise<void> {
     if (this.busy) throw new Error('请等待当前操作完成。');
@@ -496,7 +510,7 @@ class Recorder implements vscode.Disposable {
     const [sourceBytes, images, logPreview] = await Promise.all([
       yaml ? boundedRead(yaml.file, 4 * 1024 * 1024).catch(() => undefined) : undefined,
       Promise.all([before, after].map(link => link && evidenceImage(link).catch(() => undefined))),
-      log ? logTail(log.file).catch(() => undefined) : undefined,
+      log ? logTail(log).catch(error => errorMessage(error)) : undefined,
     ]);
     if (request !== this.evidenceRequest || run !== this.run || (!run && legacy !== this.session.state.replayFailure) || this.busy) return;
     let source: string | undefined;
@@ -560,6 +574,12 @@ class Recorder implements vscode.Disposable {
     if (!picked || this.busy) return;
     const uri = vscode.Uri.file(picked.file);
     if (picked.offset === undefined) {
+      if (picked.sha256 && /\.(?:txt|log|json)$/i.test(picked.file)) {
+        const content = (await verifiedEvidenceBytes(picked)).toString('utf8');
+        const document = await vscode.workspace.openTextDocument({ language: picked.file.endsWith('.json') ? 'json' : 'log', content });
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        return;
+      }
       if (picked.sha256 && replayFileHash(await boundedRead(picked.file, 4 * 1024 * 1024)) !== picked.sha256) {
         throw new Error('运行产物已改变。');
       }
@@ -592,46 +612,62 @@ class Recorder implements vscode.Disposable {
   private matchesSource(file: string, source: string): boolean {
     return path.relative(source, file) === '';
   }
+  private sourceBytes(attempt: string, source: StepSource): Promise<Buffer | undefined> {
+    const cached = this.liveSource;
+    if (cached && cached.attempt === attempt && cached.snapshot === source.snapshot) return cached.bytes;
+    const bytes = sourceSnapshot(attempt, source).then(file => file ? boundedRead(file, 4 * 1024 * 1024) : undefined);
+    this.liveSource = { attempt, snapshot: source.snapshot, bytes };
+    // A just-started Flow can announce its source before the snapshot is visible.
+    const forget = () => { if (this.liveSource?.bytes === bytes) this.liveSource = undefined; };
+    void bytes.then(value => { if (!value) forget(); }, forget);
+    return bytes;
+  }
   private decorate(): void {
-    const step = this.run?.active ? this.run.progress.current : undefined;
+    void this.decorateCurrent(++this.decorationRevision).catch(error => this.output.appendLine(errorMessage(error)));
+  }
+  private async decorateCurrent(revision: number): Promise<void> {
+    const run = this.run, attempt = run?.attempt;
+    const step = run?.active ? run.progress.current : undefined;
     const source = step?.source;
+    const bytes = source && attempt ? await this.sourceBytes(attempt.attemptDir, source) : undefined;
+    if (this.disposed || revision !== this.decorationRevision) return;
+    let visible = false;
     for (const editor of vscode.window.visibleTextEditors) {
       const document = editor.document;
-      const snapshot = this.run?.attempt && source ? path.join(this.run.attempt.attemptDir, source.snapshot) : undefined;
+      const snapshot = attempt && source ? path.join(attempt.attemptDir, source.snapshot) : undefined;
       const match = source && document.uri.scheme === 'file' &&
-        (this.matchesSource(document.uri.fsPath, source.identity) || (snapshot && this.matchesSource(document.uri.fsPath, snapshot))) &&
-        replayFileHash(Buffer.from(document.getText(), 'utf8')) === source.sha256;
-      if (match) {
-        const line = document.lineAt(document.positionAt(source.offset).line).range;
+        (this.matchesSource(document.uri.fsPath, source.identity) || (snapshot && this.matchesSource(document.uri.fsPath, snapshot)));
+      const lineNo = match && bytes && source ? verifiedYamlLine(bytes, document.getText(), source.offset, source.sha256) : undefined;
+      if (step && lineNo !== undefined) {
+        visible = true;
+        const line = document.lineAt(lineNo).range;
         editor.setDecorations(this.activeLine, [line]);
         if (this.highlightRequest !== step.id) editor.revealRange(line, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
       } else editor.setDecorations(this.activeLine, []);
     }
-    if (source && this.highlightRequest !== step.id && this.panel?.visible) {
+    if (bytes && source && this.highlightRequest !== step.id && this.panel?.visible) {
       this.highlightRequest = step.id;
-      if (!vscode.window.visibleTextEditors.some(editor => this.matchesSource(editor.document.uri.fsPath, source.identity) &&
-          replayFileHash(Buffer.from(editor.document.getText(), 'utf8')) === source.sha256)) {
-        void this.showSource(source, true).catch(error => this.output.appendLine(errorMessage(error)));
-      }
+      if (!visible) await this.showSource(source, true);
     }
   }
   private async showSource(source: StepSource, follow = false): Promise<void> {
     const run = this.run, attempt = run?.attempt;
     if (!attempt) return;
-    let file: string | undefined = source.identity;
-    try {
-      const open = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'file' && this.matchesSource(document.uri.fsPath, source.identity));
-      const bytes = open ? Buffer.from(open.getText(), 'utf8') : await boundedRead(file, 4 * 1024 * 1024);
-      if (replayFileHash(bytes) !== source.sha256) file = undefined;
-    } catch { file = undefined; }
-    file ??= await sourceSnapshot(attempt.attemptDir, source);
-    if (!file || this.run !== run || (follow && (!run.active || run.progress.current?.source !== source))) return;
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    if (replayFileHash(Buffer.from(document.getText(), 'utf8')) !== source.sha256) return;
-    if (follow && (!run.active || run.progress.current?.source !== source)) return;
-    const line = document.lineAt(document.positionAt(source.offset).line).range;
-    await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: follow, preview: follow, selection: line });
-    this.decorate();
+    const bytes = await this.sourceBytes(attempt.attemptDir, source);
+    if (!bytes) return;
+    const current = () => this.run === run && (!follow || (run.active && run.progress.current?.source === source));
+    const snapshot = await sourceSnapshot(attempt.attemptDir, source);
+    for (const file of [source.identity, snapshot]) {
+      if (!current() || !file) return;
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then(value => value, () => undefined);
+      if (!document || !current()) continue;
+      const line = verifiedYamlLine(bytes, document.getText(), source.offset, source.sha256);
+      if (line === undefined) continue;
+      await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: follow,
+        preview: follow, selection: document.lineAt(line).range });
+      this.decorate();
+      return;
+    }
   }
   private async message(message: unknown): Promise<void> {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
@@ -701,7 +737,7 @@ class Recorder implements vscode.Disposable {
       busy: this.busy, yaml: this.session.yaml(),
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
-      run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.status === '正在启动' || this.run.canStop,
+      run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.active,
         canPreview: this.run.canStop,
         release: this.run.releaseConfirmed, progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
         preview: this.run.previewEnabled, artifacts: !!this.run.attempt,
@@ -732,7 +768,7 @@ class Recorder implements vscode.Disposable {
 <label for="input">输入文字（先点击输入框）</label><textarea id="input" rows="2" maxlength="8192" placeholder="要输入的文字"></textarea><button id="inputAction">输入并记录</button>
 <label for="assertText">可见文字断言</label><input id="assertText" maxlength="8192" placeholder="预期页面文字"><button id="assertTextAction">检查并记录</button>
 <div class="row"><label for="direction">滑动方向</label><select id="direction"><option value="UP">向上</option><option value="DOWN">向下</option><option value="LEFT">向左</option><option value="RIGHT">向右</option></select><button id="swipe">滑动</button></div>
-<div class="row"><input id="screenshotName" value="recorded-screen" aria-label="截图名称" maxlength="80"><button id="screenshot">保存截图步骤</button></div>
+<div class="row"><input id="screenshotName" value="recorded-screen" aria-label="截图名称" title="最多 80 位，以字母或数字开头，可使用字母、数字、下划线和短横线，无需扩展名。" maxlength="80"><button id="screenshot">保存截图步骤</button></div>
 <details><summary>控件树 <span id="nodeCount"></span></summary><div id="nodes" role="list"></div></details></section></div>
 <section class="flow"><div class="row"><h2>已录制流程 <span id="stepCount">0 步</span></h2><button id="save">保存 YAML</button><button id="replay">回放流程</button><button id="replayFailure" hidden>查看回放失败</button><button id="clear" class="secondary">新建流程</button><button id="artifacts" class="secondary">打开产物</button></div><textarea id="yaml" readonly rows="10" aria-label="录制的 YAML"></textarea></section><footer>仅记录通过本插件执行的操作。回放期间会释放录制会话；结束后可重新连接。录制不依赖系统视频录屏。</footer><script nonce="${nonce}" src="${geometry}"></script><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }

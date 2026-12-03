@@ -20,6 +20,8 @@ test('rejects stale, unknown, out-of-screen and injected actions before transpor
   assert.throws(() => validateAction({ type: 'tapOn', snapshotId: 'frame-1', nodeId: 'missing' }, snapshot), /无效/);
   assert.throws(() => validateAction({ type: 'tapOn', snapshotId: 'frame-1', point: { x: 1260, y: 0 } }, snapshot), /无效/);
   assert.throws(() => validateAction({ type: 'back', shell: 'anything' }, snapshot), /无效/);
+  assert.throws(() => validateAction({ type: 'takeScreenshot', name: 'screen.png' }, snapshot), /无效/);
+  assert.deepEqual(validateAction({ type: 'takeScreenshot', name: 'screen_1-home' }, snapshot), { type: 'takeScreenshot', name: 'screen_1-home' });
   assert.throws(() => validateAction({ type: 'takeScreenshot', name: '../outside' }, snapshot), /无效/);
   assert.throws(() => validateAction({ type: 'inputText', text: 'x\0y' }, snapshot), /无效/);
   assert.deepEqual(validateAction({ type: 'inputText', text: '熊猫 "测试"\n${literal} 🐼' }, snapshot), { type: 'inputText', text: '熊猫 "测试"\n${literal} 🐼' });

@@ -22,6 +22,7 @@ const integer = value => Number.isSafeInteger(value) && value >= 0;
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 class InputLimitError extends Error {}
 const same = (a, b) => path.relative(path.resolve(a), path.resolve(b)) === '';
+const recordingPathKey = file => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
 const within = (base, file) => { const relative = path.relative(base, file); return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
 function requireValue(condition, message) { if (!condition) throw new Error(message); }
 function relativeFile(value) {
@@ -309,7 +310,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
     }
     const pathContexts = new Map();
     for (const [contextId, values] of bindings) for (const binding of values) if (binding.pathAvailable && within(base, path.resolve(binding.outputPath))) {
-      const key = path.resolve(binding.outputPath).toLowerCase();
+      const key = recordingPathKey(binding.outputPath);
       const owners = pathContexts.get(key) ?? new Set(); owners.add(contextId); pathContexts.set(key, owners);
     }
     for (const group of groups.values()) {
@@ -343,7 +344,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
       if (binding?.pathAvailable) {
         const absolute = path.resolve(binding.outputPath), relative = path.relative(base, absolute).split(path.sep).join('/');
         video.path = relativeFile(relative);
-        if (pathContexts.get(absolute.toLowerCase())?.size > 1) {
+        if (pathContexts.get(recordingPathKey(absolute))?.size > 1) {
           video.state = 'ambiguous'; problem('output_reused', 'Multiple contexts bind the same output; the current video may overwrite an earlier recording.');
         } else if (videos.has(relative)) {
           const reference = originalFiles.get(absolute)?.reference;
@@ -351,7 +352,10 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
           Object.assign(video, { state: 'available', bytes: reference.bytes, sha256: reference.sha256 });
         } else {
           // A failed start deletes its empty output. A complete abort trace can describe that absence.
-          const earlyAbort = last?.stage === 'abort' && last.fields.result === 'failed' && !ordered.some(event => ['copy', 'flush'].includes(event.stage) && event.fields.result === 'returned');
+          const beforeCapture = ordered.every(({ stage, fields }) =>
+            ['created', 'service', 'processes', 'captures', 'query', 'abort'].includes(stage) ||
+            (stage === 'start' && ['begin', 'failed'].includes(fields.result)));
+          const earlyAbort = beforeCapture && last?.stage === 'abort' && last.fields.result === 'failed';
           const absent = await missingBoundOutput(base, absolute);
           if (!earlyAbort || !absent) { video.state = 'unindexed'; problem('video_unavailable', 'Bound video is not available in the verified evidence index.'); }
         }

@@ -1,0 +1,27 @@
+appId: ohos.samples.componentcollection
+---
+- tapOn:
+    id: tabBar0
+    retryTapIfNoChange: false
+- scrollUntilVisible:
+    element:
+      id: secondLevelMenu00
+    direction: UP
+    timeout: 20000
+- runFlow:
+    when:
+      notVisible: '^TextInput 文本输入$'
+    commands:
+      - tapOn:
+          id: secondLevelMenu00
+          retryTapIfNoChange: false
+- scrollUntilVisible:
+    element:
+      text: ${PAGE}
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: ${PAGE}
+    retryTapIfNoChange: false
+- assertVisible:
+    id: backBtn

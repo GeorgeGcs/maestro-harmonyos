@@ -283,6 +283,11 @@ Assert-Schema 'validation-plan-input' $bad $false 'v3 output does not introduce 
 $summary3=Copy-Value $summary2; $summary3.schemaVersion=3; $summary3.staticInspectionComplete=$false; $summary3.staticInspectionError=$null
 $summary3.groups[0].staticInspectionComplete=$false
 Assert-Schema 'validation-summary' $summary3 $true 'v3 summary records unverified static inspection explicitly'
+foreach ($source in @($summary, $summary2, $summary3)) {
+    $stopped = Copy-Value $source
+    $stopped.status = 'stopped'
+    Assert-Schema 'validation-summary' $stopped $true "operator stop v$($source.schemaVersion)"
+}
 $bad=Copy-Value $summary3; $null=$bad.Remove('staticInspectionComplete')
 Assert-Schema 'validation-summary' $bad $false 'v3 summary requires the overall static result'
 $bad=Copy-Value $summary3; $null=$bad.Remove('staticInspectionError')

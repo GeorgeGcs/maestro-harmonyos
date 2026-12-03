@@ -80,7 +80,7 @@ appId: ${APP_ID}
 
 静态检查不执行 JavaScript，记录为 `scriptsExecuted=false`；它不限制脚本内部的动态文件访问或网络请求，不是 JavaScript 运行时沙箱。也不能用它替代 Flow 的实际执行、必测步骤覆盖或设备证据核验。
 
-`requiredSteps` 标明本场景必须真正执行的动作和断言，每个顶层 Flow 至少包含一项 `assertion`。`commandIndex` 取 Maestro 的源码映射，简单 Flow 从零开始；嵌套命令、hooks 和子 Flow 应先用一次开发运行的 `retry-trace.jsonl` / `evidence-index.json` 核对索引。不要用执行顺序号代替源码索引。同一源码步骤重复执行会有不同的 `stepId` 和 `executionSequence`。
+`requiredSteps` 标明本场景必须真正执行的动作和断言，每个顶层 Flow 至少登记一项 `assertion`。正式交互场景还要在另一处登记实际点击、输入、滑动或其他已支持操作。只读检查请在对应 Flow 上写 `"coverageIntent": "read-only"`。所有 Flow 都只读时，汇总会单列实际通过率，正式交互验收资格为 false。`commandIndex` 取 Maestro 的源码映射，简单 Flow 从零开始；嵌套命令、hooks 和子 Flow 应先用一次开发运行的 `retry-trace.jsonl` / `evidence-index.json` 核对索引。不要用执行顺序号代替源码索引。同一源码步骤重复执行会有不同的 `stepId` 和 `executionSequence`。
 
 必测步骤只有原始 outcome 为 `Completed`，且自身、选择器及祖先流程均非 optional 时，才算覆盖。`Skipped` 和 `Warned` 不算覆盖；不能靠条件分支跳过必测断言来得到有效成功。
 
@@ -94,9 +94,11 @@ appId: ${APP_ID}
   "sourceRoot": "flows",
   "requiredTopLevelFlows": [
     { "path": "flows/account/login.yaml", "name": "login", "requiredSteps": [
+      { "path": "flows/account/login.yaml", "commandIndex": 0, "role": "action" },
       { "path": "flows/account/login.yaml", "commandIndex": 1, "role": "assertion" }
     ] },
     { "path": "flows/account/logout.yaml", "name": "logout", "requiredSteps": [
+      { "path": "flows/account/logout.yaml", "commandIndex": 1, "role": "action" },
       { "path": "flows/account/logout.yaml", "commandIndex": 2, "role": "assertion" }
     ] }
   ]

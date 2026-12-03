@@ -8,9 +8,9 @@ import { atomicJson, hash, hashFile, noLinks, readBytes, requireValue, samePath 
 const execute = promisify(execFile);
 export const coreRoles = ['maestro-cli', 'maestro-client', 'maestro-orchestra', 'maestro-orchestra-models'];
 
-export async function readMetadata(file) {
+export async function readMetadata(file, parse = JSON.parse) {
   const bytes = await readBytes(file, 4 * 1024 * 1024), text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  const value = JSON.parse(text), containers = [];
+  const value = parse(text), containers = [];
   // Scan already validated JSON tokens to reject duplicate decoded object keys.
   for (let cursor = 0; cursor < text.length; cursor++) {
     const char = text[cursor];

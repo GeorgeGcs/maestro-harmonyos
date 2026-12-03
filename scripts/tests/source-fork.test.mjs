@@ -40,6 +40,12 @@ test('source fork verification detects drift and preserves a dirty caller index'
     const verifier = fileURLToPath(new URL('../verify-source-fork.mjs', import.meta.url));
     const verify = () => run(process.execPath, [verifier, '--repository', root, '--project-root', root]);
     assert.equal(verify().status, 0);
+    const report = path.join(root, 'source-fork.json');
+    const writeReport = () => run(process.execPath, [verifier, '--repository', root, '--project-root', root, '--output', report]);
+    assert.equal(writeReport().status, 0);
+    await fs.writeFile(report, 'retained report');
+    assert.notEqual(writeReport().status, 0);
+    assert.equal(await fs.readFile(report, 'utf8'), 'retained report');
     assert.equal(git('write-tree'), staged);
     assert.equal(await fs.readFile(path.join(root, 'app.txt'), 'utf8'), 'local staged edit\n');
     await fs.writeFile(lock, JSON.stringify({ commit: upstream }));

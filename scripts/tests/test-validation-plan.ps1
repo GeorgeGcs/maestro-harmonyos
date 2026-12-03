@@ -66,13 +66,13 @@ param($FlowPath, $BundleId, $AbilityName, $Module, $DeviceIds, $Env, $Artifacts,
 $ErrorActionPreference = 'Stop'
 [IO.File]::AppendAllText((Join-Path $env:VALIDATION_FIXTURE_ROOT 'calls.txt'), "called`n")
 if ($env:VALIDATION_FIXTURE_MODE -eq 'hard-stop') { [Environment]::Exit(87) }
-$modes = switch ($env:VALIDATION_FIXTURE_MODE) { 'operator-stop' { @('pass', 'not-run') } 'cancel' { @('cancel', 'not-run') } 'fail' { @('fail', 'pass') } 'unknown-clean' { @('unknown-clean', 'not-run') } 'unconfirmed' { @('unknown-cleanup', 'not-run') } default { @('pass', 'pass') } }
+$modes = switch ($env:VALIDATION_FIXTURE_MODE) { 'operator-stop' { @('pass', 'not-run') } 'operator-stop-unknown' { @('unknown-clean', 'not-run') } 'cancel' { @('cancel', 'not-run') } 'fail' { @('fail', 'pass') } 'unknown-clean' { @('unknown-clean', 'not-run') } 'unconfirmed' { @('unknown-cleanup', 'not-run') } default { @('pass', 'pass') } }
 $request = Join-Path $Artifacts 'fixture-request.json'
 $value = @{ artifacts=$Artifacts; flowPath=$FlowPath; repeat=[int]$Repeat; deviceId=$DeviceIds[0]; pointerPath=$ReportPointerPath;
     controlDirectory=$ControlRecordDirectory; invocationId=$MatrixInvocationId; recoveryRoot=$env:VALIDATION_FIXTURE_RECOVERY; modes=@($modes) }
 [IO.File]::WriteAllText($request, ($value | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
 & node (Join-Path $PSScriptRoot 'tests/validation-fixture.mjs') $request
-if ($env:VALIDATION_FIXTURE_MODE -eq 'operator-stop') {
+if ($env:VALIDATION_FIXTURE_MODE -in @('operator-stop', 'operator-stop-unknown')) {
     . (Join-Path $PSScriptRoot 'test-stop-control.ps1')
     $control = Get-TestStopControl $StopControlPath
     $stop = Request-TestStop -ControlPath $StopControlPath -Reason 'Stop fixture after first round.'
@@ -99,6 +99,11 @@ exit $LASTEXITCODE
     Assert-Test ($result.summary.slots.Count -eq 4 -and $result.summary.groups[0].firstPassCount -eq 1 -and $result.summary.groups[0].notRun -eq 1 -and $result.summary.groups[1].notRun -eq 2) 'Stop did not retain original results and planned denominator.'
     Assert-Test ($result.reservation.state -eq 'released' -and $result.reservation.execution -eq 'failed') 'Cleanly stopped execution must release the device without reporting success.'
     $passed++; Write-Output 'PASS operator stop retains results, stops later units, and releases clean ownership'
+
+    $result = Invoke-Case 'operator-stop-unknown' 'operator-stop-unknown'
+    Assert-Test ($result.summary.status -eq 'stopped' -and $result.reservation.state -eq 'released' -and
+        $result.reservation.execution -eq 'unknown') 'Operator stop must preserve an unknown attempt after confirmed release.'
+    $passed++; Write-Output 'PASS operator stop preserves concurrent unknown execution'
 
     $result = Invoke-Case 'cancel' 'cancel'
     Assert-Test ($result.calls -eq 1 -and $result.summary.slots.Count -eq 4) ('Cancelled batch should stop the next unit: ' + $result.output)

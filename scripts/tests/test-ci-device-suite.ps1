@@ -130,8 +130,9 @@ await fs.writeFile(process.argv[3], JSON.stringify({protocol:'maestro.harmonyos.
 '@
     Write-TestFile (Join-Path $fixture 'scripts/ci/inspect-flows-fixture.mjs') $fakeInspectionNode
     $fakeRunner = @'
-param($FlowPath, $BundleId, $AbilityName, $DeviceId, $Env, $Artifacts, $AgentRoot, $RunId, $AttemptId, $RunTimeoutSeconds, $TerminationWaitSeconds, $OutputDrainSeconds, $ControlRecordPath, $Module)
+param($FlowPath, $BundleId, $AbilityName, $DeviceId, $Env, $Artifacts, $AgentRoot, $RunId, $AttemptId, $RunTimeoutSeconds, $TerminationWaitSeconds, $OutputDrainSeconds, $ControlRecordPath, $Module, [ref]$PreDispatchFailure)
 $ErrorActionPreference = 'Stop'
+if ($env:CI_FIXTURE_MODE -eq 'preflight-failed') { $PreDispatchFailure.Value = 'fixture encoding'; exit 1 }
 if ($env:CI_FIXTURE_MODE -eq 'before-control') { [Environment]::Exit(87) }
 $inputFile = Join-Path $env:CI_FIXTURE_ROOT ($DeviceId + '.input.json')
 $value = @{ deviceId=$DeviceId; artifacts=$Artifacts; agentRoot=$AgentRoot; runId=$RunId; attemptId=$AttemptId; controlPath=$ControlRecordPath; mode=$env:CI_FIXTURE_MODE
@@ -262,9 +263,24 @@ if(input.mode==='video-decoder-change') await fs.appendFile(path.join(root,'fixt
     Assert-Test ($success.State.resolution.reportSha256 -match '^[0-9a-f]{64}$') 'Release lacks a checked inner receipt.'
     Assert-Test ($success.State.quality.status -eq 'passed' -and $success.State.inputs.sha256 -match '^[0-9a-f]{64}$') 'Normal completion lacks checked fixed inputs and native scenarios.'
     $passed++
+    $blocked = Invoke-Fixture 'preflight-failed' 'fixture-preflight'
+    Assert-Test ($blocked.ExitCode -ne 0 -and $blocked.State.state -eq 'released' -and $blocked.State.execution -eq 'blocked' -and
+        $blocked.State.resolution.status -eq 'preflight_failed' -and $blocked.State.resolution.dispatched -eq $false) 'Preflight refusal retained a device lease.'
+    $again = Invoke-Fixture 'passed' 'fixture-preflight'
+    Assert-Test ($again.ExitCode -eq 0 -and $again.State.state -eq 'released') 'Cannot reuse device after an observed preflight refusal.'
+    $passed++
     $failure = Invoke-Fixture 'failed'
     Assert-Test ($failure.ExitCode -ne 0 -and $failure.State.state -eq 'released' -and $failure.State.execution -eq 'failed' -and $failure.State.wrapperExitCode -eq 7) 'An assertion failure was converted to success or lost its exit.'
     Assert-Test ($failure.State.quality.status -eq 'passed') ('The matching native ERROR testcase was rejected: ' + $failure.Output)
+    $passed++
+    foreach ($case in @($success, $failure)) {
+        $resultPath = Join-Path $case.State.artifactDirectory 'ci-result.json'
+        $report = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+        Assert-Test ($report.runId -ceq $case.State.runId -and $report.wrapperExitCode -eq $case.State.wrapperExitCode -and
+            $report.execution -eq $case.State.execution -and $report.state -eq 'released' -and
+            $report.resolution.releaseConfirmed -eq $true -and $report.quality.status -eq 'passed') (
+            'The returning runner did not persist the final CI result and release receipt: ' + $resultPath)
+    }
     $passed++
     $unknownClean = Invoke-Fixture 'unknown-clean' 'fixture-unknown-clean'
     Assert-Test ($unknownClean.ExitCode -ne 0 -and $unknownClean.State.state -eq 'released' -and

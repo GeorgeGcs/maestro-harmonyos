@@ -53,8 +53,8 @@ try {
 } finally {
     if (Test-Path -LiteralPath $testRoot) {
         $resolved = (Resolve-Path -LiteralPath $testRoot).Path
-        $prefix = [IO.Path]::GetFullPath((Join-Path $repository 'artifacts/simulator-cache-tests')).TrimEnd('\') + '\'
-        if (-not $resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Refusing cleanup outside the cache test directory.' }
+        $parent = [IO.Path]::GetFullPath((Join-Path $repository 'artifacts/simulator-cache-tests'))
+        if ([IO.Path]::GetDirectoryName($resolved) -cne $parent -or $resolved -cne [IO.Path]::GetFullPath($testRoot)) { throw 'Refusing cleanup outside the cache test directory.' }
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }

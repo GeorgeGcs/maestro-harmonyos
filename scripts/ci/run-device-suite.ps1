@@ -237,7 +237,9 @@ try {
         # The durable intent precedes Java launch. A platform hard stop can skip every finally below.
         Write-DeviceReservationState $reservation $state
         $ownedLaunch = $true
+        $preDispatchFailure = $null
         $arguments = @{
+            PreDispatchFailure = [ref]$preDispatchFailure
             FlowPath = $flow; BundleId = $profile.bundleId; AbilityName = $profile.abilityName; DeviceId = $DeviceId; Env = $variables
             Artifacts = $directory; AgentRoot = $state.agentRoot; RunId = $state.runId; AttemptId = $state.attemptId
             RunTimeoutSeconds = $RunTimeoutSeconds; TerminationWaitSeconds = $TerminationWaitSeconds; OutputDrainSeconds = $OutputDrainSeconds
@@ -254,6 +256,13 @@ try {
             }
             $state.wrapperExitCode = $LASTEXITCODE
         } finally { $log.Dispose() }
+        # Only the returning runner can attest that it never attempted to start the device process.
+        if ($preDispatchFailure -and $state.wrapperExitCode -ne 0) {
+            $state.execution = 'blocked'
+            $state.state = 'released'
+            $state.resolution = @{ status = 'preflight_failed'; dispatched = $false; reason = $preDispatchFailure }
+            throw ('Runner preflight failed before dispatch: ' + $preDispatchFailure)
+        }
         $verification = Invoke-StateVerification @{
             mode = 'completion'; deviceId = $DeviceId; runId = $state.runId; attemptId = $state.attemptId
             agentRoot = $state.agentRoot; recoveryRoot = $trustedRecoveryRoot; createdAt = $state.createdAt

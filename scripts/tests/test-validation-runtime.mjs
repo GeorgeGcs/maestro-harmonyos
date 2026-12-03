@@ -155,7 +155,7 @@ test('typed snapshot hashes and unique direct JAR paths are checked before compa
   }
 });
 
-test('native PowerShell PATH fallback follows Application and PATHEXT order without executing fake Java', async t => {
+test('native PowerShell PATH fallback follows Application and PATHEXT order without executing fake Java', { skip: process.platform !== 'win32' }, async t => {
   const f = await setup(t);
   const powershell = execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
   const binaries = path.join(f.root, 'path-bin'); await write(path.join(binaries, 'Java.cmd'), 'exit /b 99');

@@ -7,6 +7,7 @@ import { noLinks, samePath, inside, requireValue, key } from '../validation/io.m
 import { readMetadata } from './snapshot-build.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
 import { isDeepStrictEqual } from 'node:util';
+import { parseMaintenanceJson } from '../recovery/verify-maintenance.mjs';
 import { collectMaintenanceEvidence } from '../recovery/maintenance-archive.mjs';
 import { collectCleanupFenceEvidence } from '../recovery/cleanup-fence-archive.mjs';
 
@@ -159,14 +160,14 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     }
     await visit(root, prefix, 0);
   }
-  async function metadata(file, expected = null) {
+  async function metadata(file, expected = null, parse = JSON.parse) {
     const entry = copied.get(key(file));
     requireValue(entry?.status === 'copied', 'Required metadata was not collected: ' + file);
     if (expected !== null) {
       requireValue(digest(expected), 'Invalid expected metadata hash.'); entry.expectedSha256 = expected;
       requireValue(entry.copySha256 === expected, 'Metadata hash differs: ' + file);
     }
-    time(); const read = await readMetadata(relativeFile(output, entry.path));
+    time(); const read = await readMetadata(relativeFile(output, entry.path), parse);
     requireValue(read.sha256 === entry.copySha256, 'Archived metadata changed.');
     return read.value;
   }
@@ -361,6 +362,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       return;
     }
     if (receipt.schemaVersion === 1) { requireValue(!('recordingResources' in receipt), 'Unexpected v1 recording resources.'); return; }
+    report.recoveryEvidence = 'recording_evidence_incomplete';
     const resource = receipt.recordingResources, snapshotPath = path.join(owner, 'recoveries', recoveryId + '-recordings.json');
     requireValue(resource && samePath(resource.path, snapshotPath) && digest(resource.sha256), 'Invalid recording snapshot reference.');
     await copy(snapshotPath, 'recovery/recordings.json');
@@ -369,6 +371,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       uuid(snapshot.generation) && snapshot.remoteRoot === '/data/local/tmp/maestro-session-' + snapshot.generation && Array.isArray(snapshot.resources) &&
       snapshot.resources.length <= budget.files,
     'Recording snapshot belongs to another owner.');
+    let resourcesComplete = true;
     const ids = new Set();
     for (const recording of snapshot.resources) {
       try {
@@ -385,11 +388,11 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
             const file = path.join(owner, 'recording-originals', original.name), entry = await copy(file, 'recovery/originals/' + original.name);
             reference(path.join(owner, 'recording-originals'), { path: original.name, sha256: original.sha256 });
             requireValue(entry.bytes === original.size, 'Recording original size differs.');
-          } catch (error) { issue('recording_original_not_verified', error.message); }
+          } catch (error) { resourcesComplete = false; issue('recording_original_not_verified', error.message); }
         }
-      } catch (error) { issue('recording_resource_not_verified', error.message); }
+      } catch (error) { resourcesComplete = false; issue('recording_resource_not_verified', error.message); }
     }
-    if (unresolved.length === 0) report.recoveryEvidence = 'receipt_snapshot_originals';
+    if (resourcesComplete && unresolved.length === 0) report.recoveryEvidence = 'receipt_snapshot_originals';
   }
   try {
     // Capture the selected CI tree even when a malformed record prevents following external references.
@@ -462,9 +465,12 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
           requireValue(copied.has(key(ciResult)), 'Supplemental recovery requires an existing immutable CI result.');
           await copy(recoveryStateRecord, 'control/recovery-state.json');
           const recovered = await metadata(recoveryStateRecord);
+          // Compare the verified archive bytes losslessly. Keep the JSON manifest representation separate.
+          const originalIdentity = await metadata(ciResult, null, parseMaintenanceJson);
+          const recoveredIdentity = await metadata(recoveryStateRecord, null, parseMaintenanceJson);
           const originalFields = value => Object.fromEntries(Object.entries(value).filter(([name]) => !['state', 'updatedAt', 'resolution'].includes(name)));
           requireValue(record.state !== 'released' && recovered.state === 'released' && recovered.resolution?.mode === 'recovery' &&
-            recovered.resolution?.releaseConfirmed === true && isDeepStrictEqual(originalFields(record), originalFields(recovered)),
+            recovered.resolution?.releaseConfirmed === true && isDeepStrictEqual(originalFields(originalIdentity), originalFields(recoveredIdentity)),
           'Supplemental recovery state changed the original CI invocation or execution.');
           report.originals.recoveryState = recovered;
           resolution = recovered.resolution;
@@ -482,6 +488,9 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       entry.sourceSha256After = final.sha256;
     } catch (error) { entry.status = 'incomplete'; entry.error = error.message; issue('final_hash_check_failed', error.message, entry.source); }
   }
+  if (report.recoveryEvidence === 'receipt_snapshot_originals' && report.files.some(entry =>
+    (entry.path === 'recovery/receipt.json' || entry.path === 'recovery/recordings.json' || entry.path.startsWith('recovery/originals/')) &&
+    entry.status !== 'copied')) report.recoveryEvidence = 'recording_evidence_incomplete';
   report.finishedAt = new Date().toISOString();
   report.status = report.issues.length === 0 ? 'complete' : 'incomplete';
   await noLinks(output);

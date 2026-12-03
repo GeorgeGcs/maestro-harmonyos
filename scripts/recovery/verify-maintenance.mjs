@@ -2,14 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { readBytes } from '../validation/io.mjs';
+import { readBytes, samePath as same } from '../validation/io.mjs';
 import { parseObservation, restarted, sameBoot } from './windows-boot.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const requireValue = (value, message) => { if (!value) throw new Error(message); };
-const same = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const fields = (value, names) => requireValue(value && !Array.isArray(value) &&
   equal(Object.keys(value).sort(), names.split(' ').sort()), 'Unexpected maintenance document fields.');
 const phases = ['prepared', 'host_verified', 'phone_prepared', 'terminated', 'cleaning', 'cleaned', 'receipt_written', 'complete'];

@@ -16,7 +16,8 @@ param(
     [ValidateRange(0, 604800)][int]$RunTimeoutSeconds = 0,
     [ValidateRange(1, 300)][int]$TerminationWaitSeconds = 5,
     [ValidateRange(1, 300)][int]$OutputDrainSeconds = 5,
-    [string]$ControlRecordPath
+    [string]$ControlRecordPath,
+    [ref]$PreDispatchFailure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,7 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $originalLocation = Get-Location
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $runProcess = $null
+$dispatchAttempted = $false
 $runExitCode = 1
 $invocation = $null
 $control = $null
@@ -306,6 +308,7 @@ try {
     $runProcess.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
     $runProcess.StartInfo.CreateNoWindow = $true
     $runProcess.StartInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $dispatchAttempted = $true
     $null = $runProcess.Start()
     # MainModule can still be null immediately after Start. Check it against this launch target when terminating.
     $processIdentity = [ordered]@{ pid = $runProcess.Id; startTimeTicks = $runProcess.StartTime.ToUniversalTime().Ticks; executable = $control.executable }
@@ -357,6 +360,7 @@ try {
     if ($null -ne $processExitCode) { $runExitCode = $processExitCode }
     if ($control.stopReason -or -not $control.processExitObserved) { $runExitCode = 1 }
 } catch {
+    if (-not $dispatchAttempted -and $null -ne $PreDispatchFailure) { $PreDispatchFailure.Value = $_.Exception.Message }
     if ($null -ne $control) { $control.error = $_.Exception.Message }
     Write-Error -Message $_.Exception.Message -ErrorAction Continue
 } finally {

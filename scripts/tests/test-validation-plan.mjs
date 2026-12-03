@@ -3,11 +3,22 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import os from 'node:os';
+import { javaExecutable } from '../validation/static-flows.mjs';
 import { freezePlan, minimumCount, checkFrozen } from '../validation/plan.mjs';
 import { startBatch, importBatch, finishPlan, reviewPlan } from '../validation/main.mjs';
 import { verifyTrace } from '../validation/retry-evidence.mjs';
 import { hash, hashFile, readJson } from '../validation/io.mjs';
 import { fixturePlan, fixtureRuntime, fixturePreparation, writeMatrixFixture, traceFixture, json } from './validation-fixture.mjs';
+
+test('static Flow inspection resolves Java from the supplied Windows PATH', { skip: process.platform !== 'win32' }, async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-java-path-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const executable = path.join(directory, 'java.exe');
+  await fs.writeFile(executable, '');
+  const environment = { SystemRoot: process.env.SystemRoot, PATH: [directory, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter) };
+  assert.equal(await javaExecutable(environment), executable);
+});
 
 async function setup(t, options = {}, modify = () => {}) {
   const testRoot = path.resolve('artifacts/validation-unit-tests'); await fs.mkdir(testRoot, { recursive: true });
@@ -109,9 +120,16 @@ async function sourceIdentityScenario(t, { version = 2, actual = 'A', required =
 }
 
 const implementationRoles = ['maestro-cli', 'maestro-client', 'maestro-orchestra', 'maestro-orchestra-models'];
-async function formalFixture(t, versioned = false) {
+async function formalFixture(t, versioned = false, coverage = 'interaction') {
   return setup(t, { repeat: 1 }, async (plan, root, project) => {
     plan.schemaVersion = 2; plan.purpose = 'formal';
+    const flow = plan.units[0].requiredTopLevelFlows[0];
+    if (coverage === 'interaction') {
+      flow.requiredSteps.push({ path: flow.path, commandIndex: 1, role: 'action' });
+      await fs.appendFile(flow.path, '- tapOn: Continue\n');
+    } else if (coverage === 'read-only') {
+      flow.coverageIntent = 'read-only';
+    }
     const confirmationPath = path.join(root, 'confirmed-scope.txt'), applicationPath = path.join(root, 'fixture.hap');
     await fs.writeFile(confirmationPath, 'Synthetic scope confirmation for host tests only.');
     await fs.writeFile(applicationPath, 'Synthetic application fingerprint; never installed.');
@@ -126,13 +144,32 @@ async function formalFixture(t, versioned = false) {
   });
 }
 
-async function executeFormal(context, edit = jars => jars) {
-  return execute(context, [], 0, async generated => {
+async function executeFormal(context, edit = jars => jars, modes = []) {
+  return execute(context, modes, 0, async generated => {
     const jars = context.plan.buildFiles.map(file => ({ file: path.basename(file.path), sha256: file.sha256 }));
     generated.matrix.build.implementationJars = edit(jars);
     await json(path.join(generated.matrixRoot, 'matrix.json'), generated.matrix);
   });
 }
+
+test('formal interaction plans distinguish read-only Flows and verify the executed action role', async t => {
+  await assert.rejects(formalFixture(t, false, 'unmarked'), /requires an action and an assertion/);
+  const readOnly = await formalFixture(t, false, 'read-only');
+  await executeFormal(readOnly);
+  await review(readOnly);
+  await formalReview(readOnly);
+  const reviewedReadOnly = (await readJson(readOnly.summaryPath)).value;
+  assert.equal(reviewedReadOnly.qualified, true);
+  assert.equal(reviewedReadOnly.groups[0].runtimeComplete, true);
+  assert.equal(reviewedReadOnly.groups[0].preparationComplete, true);
+  assert.equal(reviewedReadOnly.formalEligible, false);
+  assert.equal(reviewedReadOnly.formalQualified, false);
+  const mislabeled = await formalFixture(t);
+  const observed = await executeFormal(mislabeled, jars => jars, ['assertion-as-action']);
+  assert.equal(observed.state.slots[0].coverageComplete, false);
+  await review(mislabeled);
+  assert.equal((await readJson(mislabeled.summaryPath)).value.formalQualified, false);
+});
 
 test('formal fingerprints accept all four runtime roles with actual mixed names and versioned names', async t => {
   for (const versioned of [false, true]) await t.test(versioned ? 'all versioned' : 'CLI versioned, other runtime JARs unversioned', async t => {
@@ -574,6 +611,40 @@ for (const mode of ['unknown-execution-cleanup', 'missing-receipt', 'zero-exit']
   });
 }
 
+test('a Markdown write failure preserves the completed JSON transition', async t => {
+  const context = await setup(t, { repeat: 1 });
+  const markdown = context.summaryPath.replace(/\.json$/, '.md');
+  await fs.unlink(markdown);
+  await fs.mkdir(markdown);
+  await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
+  assert.equal((await readJson(context.summaryPath)).value.status, 'interrupted');
+  assert.deepEqual(await fs.readdir(markdown), []);
+});
+
+test('unfinished batches preserve the frozen video requirement on recheck', async t => {
+  for (const required of [false, true]) {
+    const context = await setup(t, { repeat: 1 }, plan => { plan.evidencePolicy.requireVideo = required; });
+    await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
+    const state = (await readJson(context.summaryPath)).value;
+    assert.equal(state.slots[0].videoComplete, !required);
+    assert.equal(state.slots[0].evidenceComplete, false);
+  }
+});
+
+test('duplicate matrix sources cannot replace a frozen suite dependency', async t => {
+  const context = await setup(t, { repeat: 1, mode: 'suite' }, async plan => {
+    await fs.writeFile(path.join(plan.units[0].entry, 'helper.js'), 'output.fixture = true');
+  });
+  const result = await execute(context, [], 0, async generated => {
+    const files = generated.matrix.input.files;
+    assert.equal(files.length, 2);
+    files[1] = files[0];
+    await json(path.join(generated.matrixRoot, 'matrix.json'), generated.matrix);
+  });
+  assert.match(result.imported.error, /Matrix source hashes differ/);
+  assert.equal(result.imported.releaseConfirmed, false);
+});
+
 test('changed core evidence invalidates success and clean handoff', async t => {
   const context = await setup(t, { repeat: 1 });
   const result = await execute(context, [], 0, async generated => {
@@ -686,6 +757,9 @@ test('trace verifies attempt context, sequence, terminal state and unique v1 ste
   const evidence = new Map(fixture.entries.map(step => [step.stepId, step]));
   const hashes = new Set([identity.flowSha256]);
   assert.equal(verifyTrace(fixture.summary, fixture.events, evidence, hashes).retryUsed, true);
+  const negativeTime = structuredClone(fixture.events);
+  negativeTime[1].elapsedNanos = -1;
+  assert.throws(() => verifyTrace(fixture.summary, negativeTime, evidence, hashes), /event order/);
   const mutation = structuredClone(fixture.events); mutation.find(event => event.event === 'stepStarted' && event.retryContext.length).retryContext[0].tryNo = 2;
   assert.throws(() => verifyTrace(fixture.summary, mutation, evidence, hashes));
   const gap = structuredClone(fixture.events); gap[2].sequence++;

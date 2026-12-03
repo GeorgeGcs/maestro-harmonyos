@@ -13,7 +13,10 @@ function contained(base, target) {
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-export async function confinedFile(base, relative, maxBytes) {
+const metadataLimit = 16 * 1024 ** 2;
+const evidenceTotalLimit = 2 * 1024 ** 3;
+
+function confinedPath(base, relative) {
   if (typeof relative !== 'string' || !relative || /[\\:\x00-\x1f\x7f]/.test(relative) ||
       relative.startsWith('/') || relative.split('/').some(part => !part || part === '.' || part === '..')) {
     throw new Error('Invalid relative artifact path.');
@@ -21,11 +24,15 @@ export async function confinedFile(base, relative, maxBytes) {
   const root = realpathSync(base);
   const target = realpathSync(path.resolve(root, ...relative.split('/')));
   if (!contained(root, target)) throw new Error('Artifact escapes its attempt directory.');
-  const file = await fs.open(target, 'r');
+  return target;
+}
+
+export async function confinedFile(base, relative, maxBytes = metadataLimit) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('Invalid artifact read limit.');
+  const file = await fs.open(confinedPath(base, relative), 'r');
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error('Artifact is not a regular file.');
-    if (maxBytes === undefined) return await file.readFile();
     if (info.size > maxBytes) throw new Error('Artifact exceeds the read limit.');
     const bytes = Buffer.alloc(info.size + 1);
     let total = 0;
@@ -42,8 +49,31 @@ export async function confinedFile(base, relative, maxBytes) {
   } finally { await file.close(); }
 }
 
+/** Disk handoff metadata is produced by a separate CLI process. Bound its shape before parsing. */
+export async function readAttemptDocument(root, runId, attemptId, kind) {
+  const names = { runResult: 'result.json', evidenceIndex: 'evidence-index.json' };
+  if (!uuid.test(runId) || !uuid.test(attemptId) || !Object.hasOwn(names, kind)) throw new Error('Invalid attempt metadata identity.');
+  const bytes = await confinedFile(root, `runs/${runId}/${attemptId}/${names[kind]}`, metadataLimit);
+  let depth = 0, delimiters = 0, quoted = false, escaped = false;
+  for (const byte of bytes) {
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (byte === 92) escaped = true;
+      else if (byte === 34) quoted = false;
+    } else if (byte === 34) quoted = true;
+    else if (byte === 123 || byte === 91) { depth++; delimiters++; }
+    else if (byte === 125 || byte === 93) depth--;
+    else if (byte === 44 || byte === 58) delimiters++;
+    if (depth > 64 || delimiters > 250_000) throw new Error('Attempt metadata exceeds the structure limit.');
+  }
+  const document = validateDocument(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), kind);
+  if (document.data.runId !== runId || document.data.attemptId !== attemptId) throw new Error('Attempt metadata identifies another invocation.');
+  return document;
+}
+
 /** Validates concrete references, not just JSON shape. Uses only this attempt's declared output root. */
-export async function verifyEvidence(result, index, artifactsRoot) {
+export async function verifyEvidence(result, index, artifactsRoot, { maxTotalBytes = evidenceTotalLimit } = {}) {
+  if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0 || maxTotalBytes > evidenceTotalLimit) throw new Error('Invalid evidence budget.');
   validateDocument(result, 'runResult'); validateDocument(index, 'evidenceIndex');
   const data = result.data;
   if (!uuid.test(data.runId) || !uuid.test(data.attemptId) || !terminal.has(data.status) ||
@@ -57,10 +87,16 @@ export async function verifyEvidence(result, index, artifactsRoot) {
   const base = realpathSync(expected);
   if (!contained(root, base)) throw new Error('Attempt directory escapes the configured output root.');
   let checkedFiles = 0;
-  async function check(reference) {
+  let remaining = maxTotalBytes;
+  async function inspect(relative, limit) {
+    const file = await checkedRecordingFile(base, confinedPath(base, relative), Math.min(limit, remaining));
+    remaining -= file.size;
+    return file;
+  }
+  async function check(reference, limit = metadataLimit) {
     if (!reference || !hash.test(reference.sha256)) throw new Error('Invalid artifact hash.');
-    const bytes = await confinedFile(base, reference.path);
-    if (createHash('sha256').update(bytes).digest('hex') !== reference.sha256) throw new Error(`Artifact hash differs: ${reference.path}`);
+    const file = await inspect(reference.path, limit);
+    if (file.sha256 !== reference.sha256) throw new Error(`Artifact hash differs: ${reference.path}`);
     checkedFiles++;
   }
   await check(data.input);
@@ -74,7 +110,10 @@ export async function verifyEvidence(result, index, artifactsRoot) {
     }
     if (!Array.isArray(entry.evidence)) throw new Error('Step evidence must be an array.');
     for (const item of entry.evidence) {
-      if (item.state === 'available') await check(item);
+      if (item.state === 'available') {
+        const limit = item.kind === 'recording' || item.kind === 'video' ? 1024 ** 3 : 32 * 1024 ** 2;
+        await check(item, limit);
+      }
       else if (item.state === 'missing' || item.state === 'capture_failed') {
         if (item.path !== null || item.sha256 !== null) throw new Error('Unavailable evidence claims a file.');
         unavailable++;
@@ -83,9 +122,9 @@ export async function verifyEvidence(result, index, artifactsRoot) {
   }
   if (data.failedStepId !== null && !steps.has(data.failedStepId)) throw new Error('Failed step is absent from the evidence index.');
   if (!Array.isArray(data.artifacts.manifestPaths)) throw new Error('Missing manifest references.');
-  for (const reference of data.artifacts.manifestPaths) await confinedFile(base, reference);
-  if (data.artifacts.junitPath !== null) await confinedFile(base, data.artifacts.junitPath);
-  await confinedFile(base, data.artifacts.evidenceIndexPath);
+  for (const reference of data.artifacts.manifestPaths) await inspect(reference, metadataLimit);
+  if (data.artifacts.junitPath !== null) await inspect(data.artifacts.junitPath, metadataLimit);
+  await inspect(data.artifacts.evidenceIndexPath, metadataLimit);
   return { checkedFiles, unavailable, steps: steps.size };
 }
 

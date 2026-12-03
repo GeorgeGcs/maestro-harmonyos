@@ -19,8 +19,14 @@ function Read-ToolVersion {
         $outputTask = $versionProcess.StandardOutput.ReadToEndAsync()
         $errorTask = $versionProcess.StandardError.ReadToEndAsync()
         if (-not $versionProcess.WaitForExit(8000)) {
-            try { $versionProcess.Kill() } catch { }
-            return [pscustomobject]@{ Success = $false; Output = 'Version probe timed out after 8 seconds' }
+            try { if (-not $versionProcess.HasExited) { $versionProcess.Kill() } } catch { }
+            if (-not $versionProcess.WaitForExit(2000)) {
+                return [pscustomobject]@{ Success = $false; Output = ('Version probe timed out; exit not confirmed for PID ' + $versionProcess.Id) }
+            }
+            if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outputTask, $errorTask), 1000)) {
+                return [pscustomobject]@{ Success = $false; Output = 'Version probe timed out; process exited but output did not close' }
+            }
+            return [pscustomobject]@{ Success = $false; Output = 'Version probe timed out after 8 seconds; process exit confirmed' }
         }
         if (-not $outputTask.Wait(1000) -or -not $errorTask.Wait(1000)) {
             return [pscustomobject]@{ Success = $false; Output = 'Version output did not close in time' }

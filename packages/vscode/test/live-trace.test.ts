@@ -27,7 +27,7 @@ test('live trace waits for a complete line and keeps repeated child calls separa
       parentExecutionSequence: parent, flowScopeOwner: parent, sourcePath: `sources/${sha}.yaml`, sourceSha256: sha,
       sourceIdentity: path.join(root, file), sourceOffset: 3 });
   const finish = (stepId: string, executionSequence: number, outcome: string) =>
-    line({ event: 'stepFinished', stepId, executionSequence, outcome });
+    line({ event: 'stepFinished', stepId, executionSequence, outcome, error: outcome === 'Failed' ? '错'.repeat(105000) : undefined });
   const callA = randomUUID(), stepA = randomUUID(), callB = randomUUID(), stepB = randomUUID();
   await append(start(callA, 0, 'main.yaml'));
   const complete = start(stepA, 1, '子.yaml', 0);
@@ -45,6 +45,34 @@ test('live trace waits for a complete line and keeps repeated child calls separa
   const after = await trace.read();
   assert.deepEqual(after.flows[0].subflows.map(step => [step.id, step.state]), [[callA, '通过'], [callB, '失败']]);
   assert.equal(during.current.state, '运行中');
+  assert.equal(after.flows[0].state, '失败');
   assert.equal(after.current, undefined);
   assert.equal(trace.failureStep(callB), stepB);
+});
+
+test('new activity in an earlier discovered flow heads the recent list', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-suite-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runId = randomUUID(), attemptId = randomUUID();
+  const attempt = path.join(root, runId, attemptId);
+  const trace = new LiveTrace(attempt);
+  async function addFlow(name: string) {
+    const dir = path.join(attempt, 'flows', name);
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, 'retry-trace.jsonl'), flowExecutionId = randomUUID();
+    const header = { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted',
+      runId, attemptId, flowExecutionId, flowPath: name };
+    await fs.writeFile(file, JSON.stringify(header) + '\n');
+    let sequence = 0;
+    return async (commandName: string) => {
+      const start = { event: 'stepStarted', flowExecutionId, stepId: randomUUID(), executionSequence: sequence, sequence: sequence++, commandName };
+      await fs.appendFile(file, JSON.stringify(start) + '\n');
+    };
+  }
+  const one = await addFlow('first');
+  await one('before'); await trace.read();
+  const two = await addFlow('second');
+  await two('middle'); await trace.read();
+  await one('after');
+  assert.deepEqual((await trace.read()).steps.map(step => step.command), ['after', 'middle', 'before']);
 });

@@ -10,6 +10,7 @@ appId: com.huawei.hmos.sample
       text: '^组件$'
       selected: true
     retryTapIfNoChange: false
+- runFlow: ../../01-button.yaml
 - runFlow: ../../04-button-style.yaml
 - back
 - assertVisible:

@@ -1,0 +1,21 @@
+appId: ohos.samples.componentcollection
+name: issue42-textarea-erase-50
+---
+- runFlow: common/home-visible.yaml
+- runFlow:
+    file: common/open-input-page.yaml
+    env:
+      CATEGORY: 文本与输入
+      PAGE: TextArea 多行文本输入框
+- tapOn:
+    id: textarea_001
+    retryTapIfNoChange: false
+- inputText: keep42-01234567890123456789012345678901234567890123456789
+- assertVisible:
+    id: textarea_001
+    text: '^keep42-01234567890123456789012345678901234567890123456789$'
+- eraseText: 50
+- assertVisible:
+    id: textarea_001
+    text: '^keep42-$'
+- takeScreenshot: issue42-erase-50

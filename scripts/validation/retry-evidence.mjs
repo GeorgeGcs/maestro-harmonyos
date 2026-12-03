@@ -3,6 +3,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { verifyEvidence } from '../ci/verify-state.mjs';
 import { artifact, digestPattern, hash, hashFile, key, readBytes, readJson, requireValue, samePath, uuid } from './io.mjs';
 
+// Only dispatched device actions can satisfy formal interaction coverage.
+const interactionCommands = new Set([
+  'TapOnElementCommand', 'TapOnPointCommand', 'TapOnPointV2Command', 'ScrollCommand',
+  'SwipeCommand', 'InputTextCommand', 'InputRandomCommand', 'EraseTextCommand', 'PasteTextCommand',
+  'PressKeyCommand', 'BackPressCommand', 'HideKeyboardCommand', 'LaunchAppCommand', 'OpenLinkCommand',
+]);
+
 /** Replays observations only; it never executes or retries a command. */
 export function verifyTrace(summary, events, evidenceSteps, frozenSourceHashes) {
   requireValue(summary.protocol === 'maestro.harmonyos.retry-trace' && [1, 2].includes(summary.schemaVersion) && summary.state === 'complete' &&
@@ -11,7 +18,7 @@ export function verifyTrace(summary, events, evidenceSteps, frozenSourceHashes) 
   requireValue(header?.event === 'traceStarted' && ['protocol', 'schemaVersion', 'runId', 'attemptId', 'flowExecutionId', 'flowPath', 'flowSha256']
     .every(field => header[field] === summary[field]), 'Retry header belongs to another execution.');
   const steps = new Map(), ids = new Set(), blocks = new Map(), counts = {}, coverage = {};
-  let lastTime = -1, retryUsed = false, optionalRetryUsed = false, ended = null;
+  let lastTime = 0, retryUsed = false, optionalRetryUsed = false, ended = null;
   function frames(value) {
     requireValue(Array.isArray(value), 'Missing retry context.');
     const used = new Set();
@@ -194,7 +201,8 @@ export async function inspectAttempt(result, index, agentRoot, unit, profile, ve
       sourceIdentities.get(step.event.executionSequence) === key(required.sourcePath) &&
       step.event.sourceSha256 === required.sourceSha256 && step.event.commandIndex === required.commandIndex &&
       step.event.commandOptional === false && step.event.selectorOptional === false && step.event.optionalAncestorSequences.length === 0 &&
-      (required.role !== 'assertion' || /^Assert/.test(step.event.commandName))));
+      (required.role === 'assertion' ? /^Assert/.test(step.event.commandName) :
+        expected.coverageIntent !== 'interaction' || interactionCommands.has(step.event.commandName))));
     coverageComplete &&= covered; retryUsed ||= checked.retryUsed;
     observedFlows.push({ path: expected.path, sha256: expected.sha256, flowExecutionId: summary.flowExecutionId,
       success: checked.success, covered, retryUsed: checked.retryUsed, summaryPath: reference.path,

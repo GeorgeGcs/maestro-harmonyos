@@ -1,11 +1,13 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient, RequestTimeoutError } from '../client.mjs';
-import { confinedFile } from '../evidence.mjs';
+import { confinedFile, readAttemptDocument, verifyEvidence } from '../evidence.mjs';
 import { runWorkflow } from '../workflow.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./fake-bridge.mjs', import.meta.url));
@@ -272,4 +274,48 @@ test('evidence containment resolves directory links before reading', async t => 
   await fs.mkdir(base); await fs.mkdir(outside); await fs.writeFile(path.join(outside, 'secret'), 'not evidence');
   await fs.symlink(outside, path.join(base, 'link'), 'junction');
   await assert.rejects(confinedFile(base, 'link/secret'), /escapes/);
+});
+
+test('close is bounded when force termination receives no exit acknowledgement', { timeout: 2000 }, async () => {
+  const child = Object.assign(new EventEmitter(), { pid: 123, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kills: 0, detached: false, kill(signal) { assert.equal(signal, 'SIGKILL'); this.kills++; return false; }, unref() { this.detached = true; } });
+  const client = new AgentClient(child);
+  const [one, two] = await Promise.all([client.close(10), client.close(10)]);
+  assert.deepEqual(one, { code: null, signal: null, forced: true, exitUnknown: true, pid: child.pid });
+  assert.equal(one, two); assert.equal(child.kills, 1); assert.equal(child.detached, true);
+  child.emit('close', null, 'SIGKILL');
+  assert.deepEqual(await client.close(), { code: null, signal: 'SIGKILL', forced: true });
+});
+
+test('evidence byte budgets include references and secondary metadata', async t => {
+  const f = await fixture(t, 'pass');
+  const run = await runWorkflow(configuration(f));
+  const { result, evidence } = run.attempts[0];
+  const base = result.data.artifacts.baseDir;
+  const index = evidence || JSON.parse(await fs.readFile(path.join(base, result.data.artifacts.evidenceIndexPath), 'utf8'));
+  const root = path.join(f.root, 'artifacts', 'server');
+  const inputBytes = (await fs.stat(path.join(base, result.data.input.path))).size;
+  await assert.rejects(verifyEvidence(result, index, root, { maxTotalBytes: inputBytes }), /bounded|limit/);
+  await assert.rejects(confinedFile(base, result.data.input.path, inputBytes - 1), /read limit/);
+  assert.ok((await confinedFile(base, result.data.input.path)).length === inputBytes);
+});
+
+test('disk handoff metadata bounds apply before parsing and its identity is checked', async t => {
+  const f = await fixture(t, 'pass');
+  const summary = await runWorkflow(configuration(f));
+  const { data } = summary.attempts[0].result;
+  const root = path.join(f.root, 'artifacts', 'server');
+  const file = path.join(data.artifacts.baseDir, 'evidence-index.json');
+  const read = () => readAttemptDocument(root, data.runId, data.attemptId, 'evidenceIndex');
+  const valid = await read();
+  valid.data.note = '"[{},]:'.repeat(20);
+  await fs.writeFile(file, JSON.stringify(valid));
+  assert.deepEqual(await read(), valid);
+  valid.data.runId = randomUUID();
+  await fs.writeFile(file, JSON.stringify(valid));
+  await assert.rejects(read(), /another invocation/);
+  await fs.writeFile(file, '['.repeat(65) + ']'.repeat(65));
+  await assert.rejects(read(), /structure limit/);
+  await fs.truncate(file, 16 * 1024 ** 2 + 1);
+  await assert.rejects(read(), /read limit/);
 });

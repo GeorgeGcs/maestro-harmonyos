@@ -65,7 +65,18 @@ export async function boundedRead(file: string, limit: number): Promise<Buffer> 
   } finally { await handle.close(); }
 }
 
-export async function logTail(file: string): Promise<string> {
+export async function verifiedEvidenceBytes(link: ReplayEvidenceLink): Promise<Buffer> {
+  const bytes = await boundedRead(link.file, link.screenshotPhase ? 4 * 1024 * 1024 : 32 * 1024 * 1024);
+  if (!link.sha256 || replayFileHash(bytes) !== link.sha256) throw new Error('运行证据与索引摘要不符，文件可能已改变。');
+  return bytes;
+}
+
+export async function logTail(link: ReplayEvidenceLink): Promise<string> {
+  if (link.sha256) {
+    const bytes = await verifiedEvidenceBytes(link);
+    return bytes.subarray(-16384).toString('utf8').trimEnd().split(/\r?\n/).slice(-12).join('\n').slice(-6000);
+  }
+  const file = link.file;
   const handle = await fs.open(file, 'r');
   try {
     const size = (await handle.stat()).size;
@@ -119,13 +130,14 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       const file = await localFile(root, item.path);
       if (!file) continue;
       const name = path.basename(file);
+      if (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) continue;
+      const sha256 = item.sha256;
       if (item.kind === 'screenshot' && /\.(png|jpe?g)$/i.test(name)) {
         const screenshotPhase = item.phase === 'before' || item.phase === 'failure' ? item.phase : 'after';
-        const sha256 = typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256) ? item.sha256 : undefined;
         links.push({ label: `步骤截图（${screenshotPhase === 'failure' ? '失败时' : screenshotPhase === 'before' ? '执行前' : '执行后'}）`,
           file, screenshotPhase, sha256 });
       } else if (item.kind === 'log' && /\.(log|txt)$/i.test(name) && name !== 'retry-trace.jsonl') {
-        links.push({ label: `日志 · ${name}`, file });
+        links.push({ label: `日志 · ${name}`, file, sha256 });
       }
     }
     const traces = [...evidence, ...flowEvidence].filter(item => object(item) && item.kind === 'log' && item.state === 'available' &&
@@ -226,7 +238,7 @@ async function faultEvidence(root: string, result: Record<string, unknown>, item
 
 export async function evidenceImage(link: ReplayEvidenceLink): Promise<{ label: string; image: string } | undefined> {
   const bytes = await boundedRead(link.file, 4 * 1024 * 1024);
-  if (link.sha256 && replayFileHash(bytes) !== link.sha256) return;
+  if (!link.sha256 || replayFileHash(bytes) !== link.sha256) return;
   const prefix = bytes.subarray(0, 8).toString('hex');
   const mime = prefix === '89504e470d0a1a0a' ? 'png' : prefix.startsWith('ffd8ff') ? 'jpeg' : undefined;
   if (mime) return { label: link.label, image: `data:image/${mime};base64,${bytes.toString('base64')}` };

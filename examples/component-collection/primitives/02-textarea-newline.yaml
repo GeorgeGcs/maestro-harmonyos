@@ -1,0 +1,22 @@
+appId: ohos.samples.componentcollection
+name: issue42-textarea-newline
+---
+- runFlow: common/home-visible.yaml
+- runFlow:
+    file: common/open-input-page.yaml
+    env:
+      CATEGORY: 文本与输入
+      PAGE: TextArea 多行文本输入框
+- tapOn:
+    id: textarea_001
+    retryTapIfNoChange: false
+- assertVisible:
+    id: textarea_001
+    focused: true
+- inputText: |-
+    m42-first
+    m42-second
+- assertVisible:
+    id: textarea_001
+    text: '^m42-first\nm42-second$'
+- takeScreenshot: issue42-textarea-newline

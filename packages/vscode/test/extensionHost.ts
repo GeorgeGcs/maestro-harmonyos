@@ -35,17 +35,21 @@ export async function run(): Promise<void> {
       assert.equal(await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), flow)), true);
     };
     const problems = () => vscode.languages.getDiagnostics(uri).filter(item => item.source === 'Maestro');
-    await replace('appId: org.example.app\n---\n- unknownMaestroCommand\n');
+    await replace('---\n"appId": org.example.app\n---\n- unknownMaestroCommand\n');
     assert.equal(await document.save(), true);
     const deadline = Date.now() + 30000;
     while (!problems().length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(problems()[0]?.range.start.line, 2);
+    assert.equal(problems()[0]?.range.start.line, 3);
     assert.match(problems()[0].message, /unknownMaestroCommand/);
 
     await replace('appId: org.example.app\n---\n- tap');
     assert.equal(problems().length, 0);
     let items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 5));
     assert.ok(items?.items.some(item => item.label === 'tapOn'));
+    await replace('appId: org.example.app\n---\n  - launchApp\n  - ta');
+    items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(3, 6));
+    assert.ok(items?.items.some(item => item.label === 'tapOn' && item.detail === 'Maestro'));
+    assert.ok(items?.items.some(item => item.label === 'takeScreenshot' && item.detail === 'Maestro'));
     await replace('appId: org.example.app\n---\n- hide');
     items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 6));
     assert.ok(items?.items.some(item => item.label === 'hideKeyboard' && item.insertText === 'hideKeyboard'));

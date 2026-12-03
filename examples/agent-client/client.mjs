@@ -154,14 +154,29 @@ export class AgentClient {
     if (terminate && !this.ended) this.child.kill(); // Only this client's child, never HDC or another session.
   }
 
-  async close(timeoutMs = 5_000) {
-    if (!this.ended) this.child.stdin.end();
-    let timer;
-    const exited = await Promise.race([this.exit, new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); })]);
-    clearTimeout(timer);
-    if (exited) return exited;
+  close(timeoutMs = 5_000) {
+    if (this.ended) return this.exit;
+    return this.closing ??= this.closeWithin(timeoutMs);
+  }
+
+  async closeWithin(timeoutMs) {
+    const waitForExit = async () => {
+      let timer;
+      try {
+        return await Promise.race([this.exit, new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })]);
+      } finally { clearTimeout(timer); }
+    };
+    this.child.stdin.end();
+    const graceful = await waitForExit();
+    if (graceful) return graceful;
     this.forced = true;
-    this.child.kill();
-    return this.exit; // A killed bridge is not evidence of remote resource cleanup.
+    let killError;
+    try { this.child.kill('SIGKILL'); } catch (error) { killError = error.message; }
+    const forced = await waitForExit();
+    if (forced) return forced;
+    this.fail(new Error('Bridge exit remains unconfirmed after forced shutdown.'), false);
+    for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) stream.destroy();
+    this.child.unref();
+    return { code: null, signal: null, forced: true, exitUnknown: true, pid: this.child.pid ?? null, ...(killError && { killError }) };
   }
 }

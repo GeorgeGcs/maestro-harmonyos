@@ -19,9 +19,25 @@ async function checkedFile(file) {
     if (info.isSymbolicLink()) throw new Error(`Metadata cannot follow a link: ${item}`);
     if (path.dirname(item) === item) break;
   }
-  const info = await fs.stat(absolute);
-  if (!info.isFile() || info.size > 4 * 1024 * 1024) throw new Error('Expected a bounded metadata file.');
-  const bytes = await fs.readFile(absolute);
+  const limit = 4 * 1024 * 1024;
+  const handle = await fs.open(absolute, 'r');
+  let bytes;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > limit) throw new Error('Expected a bounded metadata file.');
+    // Read at most one byte beyond the observed size, including when the file was initially empty.
+    const buffer = Buffer.allocUnsafe(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) throw new Error('Metadata size changed during verification.');
+    bytes = buffer.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
   return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), sha256: sha256(bytes), path: absolute };
 }
 

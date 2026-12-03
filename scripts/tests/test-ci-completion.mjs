@@ -97,6 +97,24 @@ for (const [name, mutate] of [
   await assert.rejects(verifyState(f.input), /clean release|trusted cleanup/);
 });
 
+test('a gate growing after the size check cannot authorize release', async t => {
+  const f = await fixture(t);
+  const open = fs.open.bind(fs);
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    const handle = await open(file, ...args);
+    if (file === f.gatePath && args[0] === 'r') {
+      const stat = handle.stat.bind(handle);
+      t.mock.method(handle, 'stat', async () => {
+        const observed = await stat();
+        await fs.appendFile(file, ' ');
+        return observed;
+      });
+    }
+    return handle;
+  });
+  await assert.rejects(verifyState(f.input), /Metadata size changed/);
+});
+
 test('unknown completion rejects stale receipts even with a matching gate digest', async t => {
   const f = await fixture(t), receipt = (await readJson(f.gate.reportPath)).value;
   receipt.observedAt = new Date(Date.parse(f.input.createdAt) - 1000).toISOString();
