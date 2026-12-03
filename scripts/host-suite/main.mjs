@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { atomicJson } from '../validation/io.mjs';
 import { randomUUID } from 'node:crypto';
 import { preflight, plans, runStep, platformExclusionsFor } from './suite.mjs';
 
@@ -14,7 +15,7 @@ await fs.mkdir(output); // Never overwrite a previous run.
 const summaryPath = path.join(output, 'summary.json');
 const summary = { protocol: 'maestro.harmonyos.host-suite', schemaVersion: 1, status: 'preflight',
   startedAt: new Date().toISOString(), deviceCommands: false, selectedGroups: values.group ?? ['All'], platformExclusions: [], steps: [], error: null };
-async function save() { await fs.writeFile(summaryPath, JSON.stringify(summary, null, 2) + '\n'); }
+const save = () => atomicJson(summaryPath, summary);
 await save();
 try {
   const config = await preflight({ project: values.project, powershell: values.powershell, groups: values.group,
