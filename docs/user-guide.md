@@ -329,7 +329,7 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 
 ## 当前支持范围
 
-手机完整 HMOS 场景套件和 HarmonyOS 7 平板的 v0.1.2 完整套件各有独立的 20/20 首次通过记录。平板此前停止的失败批次保留在历史记录中。v0.1.3 的最终修复在 API 22 模拟器完成回归，设备、API 和版本按各自批次登记。独立 OpenHarmony 真机仍待验证。详见[平台范围](platform-compatibility.md)、[手机记录](progress/2026-11-05-hdc-cleanup.md)和[平板记录](progress/2026-11-06-tablet-v012.md)。
+手机完整 HMOS 场景套件和 HarmonyOS 7 平板的 v0.1.2 完整套件各有独立的 20/20 首次通过记录。平板此前停止的失败批次保留在历史记录中。[v0.1.5 的 API 22 模拟器回归](releases/0.1.5.md)覆盖按钮、弹窗、输入、滚动和收键盘，真机批次单独登记。独立 OpenHarmony 真机仍待验证。详见[平台范围](platform-compatibility.md)、[手机记录](progress/2026-11-05-hdc-cleanup.md)和[平板记录](progress/2026-11-06-tablet-v012.md)。
 
 | 功能或命令 | 当前实现与验证情况 | 使用限制 |
 | --- | --- | --- |
@@ -348,7 +348,7 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 | `addMedia` | 实验性；API 22 模拟器已验证 PNG 导入、回读 SHA-256 一致和同名拒绝 | 设备需提供 HDC 文件传输与 `mediatool`。允许 PNG、JPEG、GIF、WebP、HEIC、MP4、MOV，最多 32 个文件、合计 128 MiB。文件名使用 ASCII 字母、数字、点、下划线或连字符，并以字母或数字开头。已确认导入的文件会留在图库。 |
 | `setOrientation` | 实验性；API 26 手机用标准 YAML 完成竖屏 → 横屏 → 竖屏，截图尺寸随之变化 | 需已运行的 UITest RPC 后端和支持旋转的前台页面。Flow 可在结束前显式恢复原方向。 |
 | `clearState`、`launchApp.clearState` | 实验性；API 22 模拟器的普通 Stage 应用已验证清除文件和 Preferences | 仅执行包信息确认用户数据可清除的普通应用。原子化服务会被拒绝。请在测试应用重启后断言预期的初始状态。 |
-| `hideKeyboard` | 11 月 19 日源码新增；API 22 模拟器已验证键盘收起、输入保留和重复调用 | 先启动目标应用；键盘已隐藏时直接返回，未知窗口格式明确报错。现有 v0.1.3 下载包不含此功能。 |
+| `hideKeyboard` | [v0.1.4](releases/0.1.4.md) 起可用，[v0.1.5](releases/0.1.5.md) 已在 API 22 模拟器通过[收键盘用例](../examples/component-collection/flows/05-hide-keyboard.yaml) | 先启动目标应用。已隐藏时直接返回，未知窗口格式会报错。 |
 | HAP 安装 | 新增源码构建的准备入口见[签名 HAP](#准备签名-hap) | Flow 外执行。设备需接受 HAP 的签名和分发类型。 |
 | `setPermissions`、`launchApp.permissions` | 新增源码构建支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限。 |
 | 位置及代理设置 | 当前不支持 | 可按测试环境能力在独立准备步骤处理。 |

@@ -202,7 +202,7 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
 | 视频录屏 | 可选 Huawei 系统录屏后端；显式开启，按本次唯一文件导出和清理 |
 | 深链接 | `openLink` 由系统解析 URI。API 22 模拟器已验证自定义 URI 及查询参数。 |
 | 实验性 | `addMedia` 需要图库和 `mediatool`。`setOrientation` 需要提供旋转接口的 UITest RPC。`clearState` 和 `launchApp.clearState` 需要普通应用且包信息确认用户数据可清除。详见[命令支持范围](user-guide.md#当前支持范围)。 |
-| `hideKeyboard` | 11 月 19 日源码新增；先识别键盘窗口，单次返回后核对键盘隐藏且应用保留焦点；API 22 模拟器已验证。现有 v0.1.3 下载包不含此功能。 |
+| `hideKeyboard` | 从 [v0.1.4](releases/0.1.4.md) 起随 CLI 发布。先识别键盘窗口，单次返回后核对键盘隐藏且应用保留焦点。[v0.1.5](releases/0.1.5.md) 在 API 22 模拟器回归通过。 |
 | 签名 HAP | v0.1.5 需先用 DevEco Studio 或 HDC 安装应用。当前 `main` 构建的 CLI 可在 Flow 外运行 `harmonyos-prepare-app`，指定设备、预期包名和 HAP 的 SHA-256。覆盖同名包需显式传入 `--replace`。[命令及安装回执示例](user-guide.md#准备签名-hap) |
 | 应用权限 | v0.1.5 保留应用已有权限。当前 `main` 的 `setPermissions`、`launchApp.permissions` 需要 API 26 及以上、设备提供 `atm`，且调试签名的应用已声明目标 `user_grant` 权限。每次指定一个权限名及 `allow` 或 `deny`。API 26 真机在 `launchApp` 时授予相机权限，进入样例首页后用 `setPermissions` 撤销，前后状态均已读回核对。 |
 | 尚未支持 | Flow 内安装 HAP、位置及代理设置 |
