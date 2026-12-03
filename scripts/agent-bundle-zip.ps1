@@ -29,6 +29,7 @@ if ($Mode -eq 'Pack') {
 }
 if (Test-Path -LiteralPath $directoryPath) { throw 'Extraction destination must not exist.' }
 if ((Get-Item -LiteralPath $archivePath).Length -gt 2GB) { throw 'ZIP exceeds 2 GiB.' }
+$ownedStaging = $false
 $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
 try {
     $members = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -57,16 +58,22 @@ try {
             if ($members.ContainsKey($parent) -and -not $members[$parent]) { throw 'ZIP file/directory path conflict.' }
         }
     }
-    [IO.Directory]::CreateDirectory($directoryPath) | Out-Null
+    $destinationParent = [IO.Path]::GetDirectoryName($directoryPath)
+    [IO.Directory]::CreateDirectory($destinationParent) | Out-Null
+    $stagingName = '.maestro-extract-' + [Guid]::NewGuid().ToString('N')
+    $staging = [IO.Path]::Combine($destinationParent, $stagingName)
+    New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
+    $ownedStaging = $true
     foreach ($entry in $zip.Entries) {
-        $target = [IO.Path]::GetFullPath((Join-Path $directoryPath $entry.FullName))
-        $relativeTarget = [IO.Path]::GetRelativePath($directoryPath, $target)
+        $target = [IO.Path]::GetFullPath((Join-Path $staging $entry.FullName))
+        $relativeTarget = [IO.Path]::GetRelativePath($staging, $target)
         if ($relativeTarget -eq '..' -or $relativeTarget.StartsWith('..' + [IO.Path]::DirectorySeparatorChar) -or [IO.Path]::IsPathRooted($relativeTarget)) { throw 'ZIP path escaped extraction root.' }
         if ($entry.FullName.EndsWith('/')) { [IO.Directory]::CreateDirectory($target) | Out-Null; continue }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         $inputStream = $entry.Open()
-        $outputStream = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $outputStream = $null
         try {
+            $outputStream = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
             $buffer = [byte[]]::new(65536)
             [long]$copied = 0
             while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
@@ -75,6 +82,18 @@ try {
                 $outputStream.Write($buffer, 0, $count)
             }
             if ($copied -ne $entry.Length) { throw 'Truncated ZIP member.' }
-        } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+        } finally { if ($outputStream) { $outputStream.Dispose() }; $inputStream.Dispose() }
     }
-} finally { $zip.Dispose() }
+    [IO.Directory]::Move($staging, $directoryPath)
+    $ownedStaging = $false
+} finally {
+    $zip.Dispose()
+    if ($ownedStaging) {
+        Assert-NoLink $staging
+        $resolved = (Get-Item -LiteralPath $staging -Force).FullName
+        if ([IO.Path]::GetDirectoryName($resolved) -ne $destinationParent -or [IO.Path]::GetFileName($resolved) -ne $stagingName) {
+            throw 'Unexpected extraction staging directory during cleanup.'
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
