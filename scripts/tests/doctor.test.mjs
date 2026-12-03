@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { AgentClient, RemoteError } from '../../examples/agent-client/client.mjs';
+import { inspect } from '../doctor.mjs';
 
 const doctor = fileURLToPath(new URL('../doctor.mjs', import.meta.url));
 
@@ -12,4 +17,54 @@ test('an empty CI device argument cannot select host-only preflight', () => {
     assert.match(result.stderr, /nonempty device ID/);
     assert.equal(result.stdout, '');
   }
+});
+
+test('a device-scoped flag cannot silently select host checks when its value is empty', () => {
+  for (const option of ['--app=', '--ability=', '--module=']) {
+    const result = spawnSync(process.execPath, [doctor, option, '--json'], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /require --device/);
+    assert.equal(result.stdout, '');
+  }
+});
+
+test('another installed executable that accepts -v is rejected as HDC', async t => {
+  const empty = await mkdtemp(path.join(tmpdir(), 'doctor-wrong-tool-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [doctor, '--hdc', process.execPath, '--java', path.join(empty, 'missing-java'),
+    '--cli-dir', empty, '--json'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).checks.find(check => check.name === 'hdc').code, 'HDC_REQUIRED');
+});
+
+test('preflight distinguishes rejected input from a transport failure', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'doctor-preflight-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'lib'));
+  await writeFile(path.join(root, 'lib', 'fixture.jar'), '');
+  const execTool = async (tool, [flag]) => {
+    if (tool === 'fixture-java' && flag === '-version') return { stdout: '', stderr: 'openjdk version "17.0.10"' };
+    if (tool === 'fixture-hdc' && flag === '-v') return { stdout: '', stderr: 'Ver: 3.2.0d' };
+    if (tool === 'fixture-hdc' && flag === '-h') return { stdout: '', stderr: ' list targets [-v]   - List all devices status' };
+    assert.fail(`Unexpected host probe: ${tool} ${flag}`);
+  };
+  let error = new RemoteError({ kind: 'invalid_input', code: 'INVALID_PARAMS', message: 'commands cannot contain duplicates.' });
+  t.mock.method(AgentClient, 'spawn', () => ({
+    async request(method) {
+      if (method === 'agent.describe') return { data: { methods: ['agent.preflight'] } };
+      assert.equal(method, 'agent.preflight');
+      throw error;
+    },
+    async close() {},
+  }));
+  const options = { device: 'test', command: ['tapOn', 'tapOn'], java: 'fixture-java', hdc: 'fixture-hdc', 'cli-dir': root };
+  const blocked = await inspect(options, execTool);
+  assert.equal(blocked.readiness, 'blocked');
+  assert.equal(blocked.checks.find(check => check.name === 'hdc').code, 'HDC_READY');
+  assert.equal(blocked.checks.find(check => check.name === 'preflight').code, 'INVALID_PARAMS');
+
+  error = new Error('Bridge exited.');
+  const unknown = await inspect(options, execTool);
+  assert.equal(unknown.readiness, 'unknown');
+  assert.equal(unknown.checks.find(check => check.name === 'preflight').code, 'PREFLIGHT_UNCONFIRMED');
 });

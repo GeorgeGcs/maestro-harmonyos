@@ -298,10 +298,10 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 ```powershell
 node scripts/doctor.mjs --cli-dir ../cli --hdc 'D:\SDK\toolchains\hdc.exe' `
-  --device YOUR_DEVICE_ID --app ohos.samples.componentcollection --json
+  --device YOUR_DEVICE_ID --app ohos.samples.componentcollection --ability MainAbility --module entry --json
 ```
 
-省略设备时只检查 Java、HDC 和可用的适配 CLI。提供设备后会调用 `agent.preflight` 检查设备连接、会话占用、UITest、应用和启动 Ability。可传 `--ability`、`--module`，或多次传 `--command` 指定检查范围。预检只读，返回码为 `0`（所选范围就绪）、`1`（有必需项阻塞）或 `2`（有必需项未确认）。例如发现了设备和应用，但只读接口无法确认是否锁屏时，仍返回 `unknown`。
+省略设备时只检查 Java、HDC 和适配 CLI。提供设备后，`agent.preflight` 会检查设备连接、会话占用、UITest、应用和启动 Ability。默认检查包含 `launchApp`，需要填写目标应用的 `--app` 和 `--ability`。多模块应用可用 `--module` 指定模块。也可以多次传 `--command` 选择要检查的命令。预检只读，返回码为 `0`（所选范围就绪）、`1`（输入无效或有必需项阻塞）或 `2`（有必需项未确认）。例如发现了设备和应用，但只读接口无法确认是否锁屏时，仍返回 `unknown`。
 
 VS Code 中用 **HarmonyOS: 检查运行环境** 运行同一协议的设备检查。鸿测和其他调用方可直接使用已有 [`agent.preflight`](agent-protocol.md#3-能力与环境)。
 

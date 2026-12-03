@@ -1,16 +1,16 @@
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { AgentClient } from '../examples/agent-client/client.mjs';
+import { AgentClient, RemoteError } from '../examples/agent-client/client.mjs';
 
 const exec = promisify(execFile);
 const defaultCli = fileURLToPath(new URL('../.upstream/maestro/maestro-cli/build/install/maestro', import.meta.url));
-const help = `Usage: node scripts/doctor.mjs --cli-dir <distribution> [--device <id> --app <bundle>]
+const help = `Usage: node scripts/doctor.mjs --cli-dir <distribution> [--device <id> --app <bundle> --ability <name>]
   --java <executable>   Java launcher (default: JAVA_HOME or PATH)
   --hdc <executable>    HDC launcher (default: MAESTRO_HARMONYOS_HDC or PATH)
-  --ability <name>      Optional explicit launch Ability
+  --ability <name>      Required when checking launchApp on a device
   --module <name>       Optional launch module
   --command <name>      Repeatable; defaults to launchApp, tapOn and assertVisible
   --json                Print structured results
@@ -18,7 +18,7 @@ Without --device, only the host tools and CLI are checked.
 Exit status: 0 ready for the requested scope, 1 blocked, 2 unknown.
 `;
 
-async function inspect(options) {
+export async function inspect(options, execTool = exec) {
   const checks = [];
   const add = (name, status, code, message) => checks.push({ name, required: true, status, code, message });
   const java = options.java ?? (process.env.JAVA_HOME
@@ -27,16 +27,25 @@ async function inspect(options) {
   const library = path.resolve(options['cli-dir'] ?? defaultCli, 'lib');
   const env = { ...process.env, MAESTRO_HARMONYOS_HDC: hdc, MAESTRO_CLI_NO_ANALYTICS: '1',
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true' };
-  const run = (tool, args) => exec(tool, args, { env, timeout: 8_000, maxBuffer: 128 * 1024, windowsHide: true });
+  const run = (tool, args) => execTool(tool, args, { env, timeout: 8_000, maxBuffer: 128 * 1024, windowsHide: true });
 
-  const versions = await Promise.allSettled([run(java, ['-version']), run(hdc, ['-v']), readdir(library)]);
+  async function hdcVersion() {
+    const version = await run(hdc, ['-v']);
+    const versionText = (version.stdout + '\n' + version.stderr).trim();
+    const usage = await run(hdc, ['-h']);
+    if (!versionText || !/^\s*list targets\b/im.test(usage.stdout + '\n' + usage.stderr)) {
+      throw new Error('The executable did not identify the HDC list targets command.');
+    }
+    return versionText;
+  }
+  const versions = await Promise.allSettled([run(java, ['-version']), hdcVersion(), readdir(library)]);
   const [javaProbe, hdcProbe, cliFiles] = versions;
   const javaVersion = javaProbe.status === 'fulfilled'
     ? /version\s+"(?:1\.)?(\d+)/.exec(javaProbe.value.stdout + javaProbe.value.stderr) : null;
   if (javaVersion && Number(javaVersion[1]) >= 17) add('java', 'passed', 'JAVA_READY', `Java ${javaVersion[1]}.`);
   else add('java', 'failed', 'JAVA_REQUIRED', 'Set JAVA_HOME or --java to a working Java 17+ launcher.');
 
-  if (hdcProbe.status === 'fulfilled') add('hdc', 'passed', 'HDC_READY', (hdcProbe.value.stdout || hdcProbe.value.stderr).trim());
+  if (hdcProbe.status === 'fulfilled') add('hdc', 'passed', 'HDC_READY', hdcProbe.value);
   else add('hdc', 'failed', 'HDC_REQUIRED', 'Set --hdc to the native HDC executable in DevEco SDK toolchains.');
 
   if (cliFiles.status !== 'fulfilled' || !cliFiles.value.some(file => file.endsWith('.jar'))) {
@@ -63,8 +72,12 @@ async function inspect(options) {
         checks.push(...data.checks);
       }
     } catch (error) {
-      add(bridgeConfirmed ? 'preflight' : 'cli', 'unknown', bridgeConfirmed ? 'PREFLIGHT_UNCONFIRMED' : 'CLI_UNCONFIRMED',
-        `${error.message} Check the CLI version and local tool configuration.`);
+      if (bridgeConfirmed && error instanceof RemoteError && error.kind === 'invalid_input') {
+        add('preflight', 'failed', error.code, error.message);
+      } else {
+        add(bridgeConfirmed ? 'preflight' : 'cli', 'unknown', bridgeConfirmed ? 'PREFLIGHT_UNCONFIRMED' : 'CLI_UNCONFIRMED',
+          `${error.message} Check the CLI version and local tool configuration.`);
+      }
     } finally { await client.close(); }
   }
   const readiness = checks.some(check => check.required && check.status === 'failed') ? 'blocked'
@@ -72,7 +85,7 @@ async function inspect(options) {
   return { schemaVersion: 1, scope: options.device ? 'device' : 'host', readiness, checks };
 }
 
-try {
+async function main() {
   const { values } = parseArgs({ options: {
     'cli-dir': { type: 'string' }, java: { type: 'string' }, hdc: { type: 'string' }, device: { type: 'string' },
     app: { type: 'string' }, ability: { type: 'string' }, module: { type: 'string' },
@@ -83,7 +96,7 @@ try {
     if (values.device !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(values.device)) {
       throw new Error('--device requires a nonempty device ID.');
     }
-    if ((values.app || values.ability || values.module || values.command) && !values.device) {
+    if (['app', 'ability', 'module', 'command'].some(key => Object.hasOwn(values, key)) && !values.device) {
       throw new Error('--app, --ability, --module and --command require --device.');
     }
     const result = await inspect(values);
@@ -94,7 +107,11 @@ try {
     }
     process.exitCode = { ready: 0, blocked: 1, unknown: 2 }[result.readiness];
   }
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }
