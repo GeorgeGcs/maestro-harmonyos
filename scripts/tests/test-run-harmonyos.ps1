@@ -39,7 +39,8 @@ try {
     }
 
     $unicodeText = -join ([char[]]@(0x718A, 0x732B, 0x6D4B, 0x8BD5))
-    $fixtureRoot = Join-Path $testRoot ('fixture space ' + $unicodeText)
+    # javac and jar must build the fixture even when the launcher cannot encode a Chinese path.
+    $fixtureRoot = Join-Path $testRoot 'fixture with spaces'
     $fixtureScripts = Join-Path $fixtureRoot 'scripts'
     $distribution = Join-Path $fixtureRoot '.upstream/maestro/maestro-cli/build/install/maestro'
     $libraryDirectory = Join-Path $distribution 'lib'
@@ -101,7 +102,7 @@ $env:MAESTRO_HARMONYOS_MODULE = 'config-module'
 $env:RUNNER_CONFIG_MARKER = 'loaded'
 '@
     Write-TestFile -Path (Join-Path $fixtureRoot 'config.local.ps1') -Text $configText
-    $flowPath = Join-Path $fixtureRoot ('flow with spaces ' + $unicodeText + '.yaml')
+    $flowPath = Join-Path $fixtureRoot 'flow with spaces.yaml'
     Write-TestFile -Path $flowPath -Text "appId: test.fixture`n---`n- launchApp`n"
     $capturePath = Join-Path $fixtureRoot 'capture.txt'
     $env:RUNNER_CAPTURE_FILE = $capturePath
@@ -110,7 +111,7 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
     $env:MAESTRO_HARMONYOS_MODULE = 'caller-module'
     Remove-Item -LiteralPath Env:RUNNER_CONFIG_MARKER -ErrorAction SilentlyContinue
     $emojiText = -join ([char[]]@(0xD83D, 0xDC3C))
-    $argumentValue = $unicodeText + ' O''Reilly "quoted" C:\folder with spaces\tail\ # & | < > % ! = @file'
+    $argumentValue = 'O''Reilly "quoted" C:\folder with spaces\tail\ # & | < > % ! = @file'
     $multilineValue = "line one`nline two`ttab`rreturn"
     $parameters = @{
         FlowPath = $flowPath
@@ -119,7 +120,7 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
         Module = 'entry'
         DeviceId = 'fixture-device'
         Env = @{ INPUT_TEXT = $argumentValue; MULTILINE = $multilineValue; EMPTY = '' }
-        Artifacts = (Join-Path $fixtureRoot ('output space ' + $unicodeText))
+        Artifacts = (Join-Path $fixtureRoot 'output with spaces')
     }
     & $fixtureRunner @parameters | Out-Null
     $firstExit = $LASTEXITCODE
@@ -236,28 +237,39 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
     Assert-Test ($directoryCapture[7].StartsWith((Join-Path $fixtureRoot 'artifacts'), [StringComparison]::OrdinalIgnoreCase)) 'The default artifact root was not used.'
     $passed++
 
-    Remove-Item -LiteralPath $capturePath -Force
     $charsetName = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'launcher-charset.txt'), $utf8)
     $nativeEncoding = [Text.Encoding]::GetEncoding($charsetName, [Text.EncoderExceptionFallback]::new(), [Text.DecoderExceptionFallback]::new())
-    $emojiRepresentable = $false
-    try { $emojiRepresentable = $nativeEncoding.GetString($nativeEncoding.GetBytes($emojiText)) -ceq $emojiText } catch [Text.EncoderFallbackException] { }
-    $parameters.Env = @{ INPUT_TEXT = $emojiText }
-    $savedPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $emojiOutput = @(& $fixtureRunner @parameters 2>&1)
-        $emojiExit = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $savedPreference }
-    if ($emojiRepresentable) {
-        Assert-Test ($emojiExit -eq 0) 'Representable emoji was rejected.'
-        Assert-Test ((Read-Capture $capturePath) -ccontains ('INPUT_TEXT=' + $emojiText)) 'Emoji changed in a Unicode-capable launcher.'
-    } else {
-        Assert-Test ($emojiExit -eq 1) 'Unrepresentable emoji was not rejected.'
-        Assert-Test (($emojiOutput | Out-String) -match 'UTF-8 YAML') 'The rejection did not explain the UTF-8 YAML alternative.'
-        Assert-Test (-not (Test-Path -LiteralPath $capturePath)) 'Unrepresentable input still started Maestro.'
+    $chineseFlow = Join-Path $fixtureRoot ($unicodeText + '.yaml')
+    Copy-Item -LiteralPath $flowPath -Destination $chineseFlow
+    foreach ($case in @(
+        @{ Name = 'Chinese Flow path'; Text = $unicodeText; Flow = $chineseFlow; Input = $argumentValue }
+        @{ Name = 'Chinese input'; Text = $unicodeText; Flow = $flowPath; Input = $unicodeText }
+        @{ Name = 'Emoji input'; Text = $emojiText; Flow = $flowPath; Input = $emojiText }
+    )) {
+        if (Test-Path -LiteralPath $capturePath) { Remove-Item -LiteralPath $capturePath -Force }
+        $representable = $false
+        try { $representable = $nativeEncoding.GetString($nativeEncoding.GetBytes($case.Text)) -ceq $case.Text }
+        catch [Text.EncoderFallbackException] { }
+        $parameters.FlowPath = $case.Flow
+        $parameters.Env = @{ INPUT_TEXT = $case.Input }
+        $savedPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $unicodeOutput = @(& $fixtureRunner @parameters 2>&1)
+            $unicodeExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $savedPreference }
+        if ($representable) {
+            Assert-Test ($unicodeExit -eq 0) "$($case.Name) was rejected on $charsetName."
+            $capture = Read-Capture $capturePath
+            Assert-Test ($capture[-1] -ceq $case.Flow -and $capture -ccontains ('INPUT_TEXT=' + $case.Input)) "$($case.Name) changed during dispatch."
+        } else {
+            Assert-Test ($unicodeExit -eq 1) "$($case.Name) was not rejected on $charsetName."
+            Assert-Test (($unicodeOutput | Out-String) -match 'UTF-8 YAML') 'The rejection did not explain the UTF-8 YAML alternative.'
+            Assert-Test (-not (Test-Path -LiteralPath $capturePath)) 'Unrepresentable input still started Maestro.'
+        }
+        Assert-Test ($env:MAESTRO_HARMONYOS_ABILITY -ceq 'caller-ability') 'The launcher did not restore the caller environment.'
+        $passed++
     }
-    Assert-Test ($env:MAESTRO_HARMONYOS_ABILITY -ceq 'caller-ability') 'Rejected input did not restore the environment.'
-    $passed++
 
     if (Test-Path -LiteralPath $capturePath) { Remove-Item -LiteralPath $capturePath -Force }
     $parameters.Env = @{ APP_ID = 'must-not-override' }
