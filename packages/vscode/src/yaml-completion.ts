@@ -14,6 +14,13 @@ const parameters: Record<string, readonly string[]> = {
   runFlow: ['file', 'when', 'env'],
 };
 
+export function hasFlowHeader(source: string): boolean {
+  const [first, second] = source.replace(/^\uFEFF/, '').split(/^---[ \t]*(?:#.*)?\r?$/m, 2);
+  const preamble = first.split(/\r?\n/).every(line => !line.trim() || /^[#%]/.test(line.trimStart()));
+  const header = preamble ? second ?? '' : first;
+  return /^(?:appId|"appId"|'appId')[ \t]*:/m.test(header);
+}
+
 export function registerMaestroCompletion(): vscode.Disposable {
   return vscode.languages.registerCompletionItemProvider({ language: 'yaml', scheme: 'file' }, {
     provideCompletionItems(document, position) {
@@ -23,8 +30,9 @@ export function registerMaestroCompletion(): vscode.Disposable {
       const parameter = /^( {2,})([A-Za-z]*)$/.exec(prefix);
       if ((!command && !parameter) || line.slice(position.character).trim()) return;
       const source = document.getText(new vscode.Range(0, 0, position.line, 0));
-      const separator = /^---[ \t]*(?:#.*)?\r?$/m.exec(source);
-      if (!separator || !/^appId[ \t]*:/m.test(source.slice(0, separator.index))) return;
+      const separator = [...source.matchAll(/^---[ \t]*(?:#.*)?\r?$/gm)]
+        .find(marker => hasFlowHeader(source.slice(0, marker.index)));
+      if (!separator) return;
 
       const word = command?.[1] ?? parameter?.[2] ?? '';
       const range = new vscode.Range(position.translate(0, -word.length), position);

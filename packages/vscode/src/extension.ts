@@ -14,7 +14,7 @@ import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
 import { syntaxLocation } from './syntax-location';
-import { registerMaestroCompletion } from './yaml-completion';
+import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
@@ -64,7 +64,7 @@ class Recorder implements vscode.Disposable {
       if (!vscode.workspace.isTrusted || !root || document.uri.scheme !== 'file' ||
           !/\.ya?ml$/i.test(document.uri.fsPath) ||
           !vscode.workspace.getConfiguration('harmonyosRecorder', document.uri).get('checkSyntaxOnSave', false) ||
-          !/^appId[ \t]*:/m.test(document.getText())) return;
+          !hasFlowHeader(document.getText())) return;
       void this.validateSyntax(document, root.uri.fsPath).catch(error => this.output.appendLine(errorMessage(error)));
     }),
   ];
