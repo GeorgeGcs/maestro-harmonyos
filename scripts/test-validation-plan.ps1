@@ -141,9 +141,7 @@ try {
             }
             $batchState.wrapperExitCode = [int]$matrixCode
             $batchState.agentRoot = $result.agentRoot
-            $batchState.execution = if ($result.status -eq 'completed' -and $result.releaseConfirmed -eq $true -and ($result.stopDevice -eq $false -or $null -ne $result.stopRequest)) {
-                if ($matrixCode -eq 0) { 'passed' } else { 'failed' }
-            } else { 'unknown' }
+            $batchState.execution = $result.reservationExecution
             $batchState.state = if ($result.releaseConfirmed) { 'released' } else { 'needs_inspection' }
             $batchState.resolution = $result.release
             $batchState.error = $result.error

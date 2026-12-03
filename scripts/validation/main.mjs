@@ -263,7 +263,10 @@ export async function importBatch(input, recheck = null) {
   }
   if (!batch.releaseConfirmed) batch.stopDevice = true;
   if (!recheck) { batch.endedAt = new Date().toISOString(); await saveSummary(input.summaryPath, state, plan); }
-  return batch;
+  const uncertain = selected.some(slot => ['unknown', 'cancelled'].includes(slot.status) ||
+    (slot.status !== 'not-run' && slot.reason));
+  const known = batch.status === 'completed' && batch.releaseConfirmed && !uncertain && (!batch.stopDevice || batch.stopRequest);
+  return { ...batch, reservationExecution: known ? (input.matrixExitCode === 0 ? 'passed' : 'failed') : 'unknown' };
 }
 
 async function recheckResults(state, plan) {
