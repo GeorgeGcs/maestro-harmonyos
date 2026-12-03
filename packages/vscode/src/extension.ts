@@ -409,6 +409,16 @@ class Recorder implements vscode.Disposable {
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
   }
+  private async checkSavedFlow(flowPath: string): Promise<void> {
+    const directory = (await fs.stat(flowPath)).isDirectory() ? flowPath : path.dirname(flowPath);
+    for (const document of vscode.workspace.textDocuments) {
+      if (document.uri.scheme !== 'file' || !document.isDirty || !/\.ya?ml$/i.test(document.uri.fsPath)) continue;
+      const relative = path.relative(directory, document.uri.fsPath);
+      if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
+        throw new Error('请先保存此次运行涉及的 YAML 文件：' + document.uri.fsPath);
+      }
+    }
+  }
   async pickFlow(): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
@@ -417,12 +427,7 @@ class Recorder implements vscode.Disposable {
       });
       if (selected?.[0]?.scheme !== 'file') return;
       const flowPath = selected[0].fsPath;
-      for (const document of vscode.workspace.textDocuments) {
-        const relation = path.relative(flowPath, document.uri.fsPath);
-        if (document.uri.scheme === 'file' && document.isDirty && (!relation || (!relation.startsWith('..') && !path.isAbsolute(relation)))) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件。');
-        }
-      }
+      await this.checkSavedFlow(flowPath);
       const tools = this.settings();
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const previous = this.session.state.connected ? this.session.replayConnection : undefined;
