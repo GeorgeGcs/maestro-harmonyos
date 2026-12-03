@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "branch": "fix/issues-52-53-integration",
+  "branch": "harmonyos/stable",
   "repository": "https://github.com/GeorgeGcs/Maestro-fork.git",
   "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
-  "commit": "6fe6199f440a55a1580465f8b9f1916e8b61a011"
+  "commit": "e9ca35db1812dd9c4a4c3454bab0b7ce1c08883c"
 }
