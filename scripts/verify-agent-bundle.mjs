@@ -18,12 +18,23 @@ export function selfTestPlan(directory, java, artifacts) {
       '--env', 'START_TEXT=Ready', '--env', 'BUTTON_ID=example.button', '--env', 'RESULT_TEXT=Done', '--artifacts', path.join(artifacts, 'handoff')] },
   ];
 }
-async function runCommand(command, env, directory) {
+export async function runCommand(command, env, directory, timeoutMs = 120_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command.executable, command.args, { cwd: directory, env, windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe'] });
     const output = [], errors = []; let bytes = 0, timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, 120_000);
-    const collect = target => chunk => { bytes += chunk.length; if (bytes > 8 * 1024 * 1024) { timedOut = true; child.kill(); } else target.push(chunk); };
+    const abort = () => {
+      if (timedOut) return;
+      timedOut = true;
+      child.kill('SIGKILL');
+      // Descendants may inherit pipes and keep them open after the direct child exits.
+      for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();
+    };
+    const timer = setTimeout(abort, timeoutMs);
+    const collect = target => chunk => {
+      bytes += chunk.length;
+      if (bytes > 8 * 1024 * 1024) abort();
+      else target.push(chunk);
+    };
     child.stdout.on('data', collect(output)); child.stderr.on('data', collect(errors));
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.stdin.on('error', () => {});
