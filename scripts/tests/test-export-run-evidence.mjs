@@ -83,3 +83,18 @@ test('exporting from the recorder writes a new offline report and preserves an e
   assert.equal(await fs.readFile(output, 'utf8'), 'existing report');
   assert.ok(!(await fs.readdir(directory)).some(name => name.startsWith('.maestro-run-report-')));
 });
+
+test('publication failure leaves the final name free and a retry publishes a complete report', async t => {
+  const { attempt } = await fixture(t);
+  const output = path.join(path.dirname(attempt), 'retry.html');
+  const fail = t.mock.method(fs, 'link', async (prepared, destination) => {
+    assert.equal(destination, output);
+    assert.match(await fs.readFile(prepared, 'utf8'), /<\/html>$/);
+    throw Object.assign(new Error('fixture I/O failure'), { code: 'EIO' });
+  });
+  await assert.rejects(exportRunEvidence(attempt, output), { code: 'EIO' });
+  await assert.rejects(fs.stat(output), { code: 'ENOENT' });
+  fail.mock.restore();
+  await exportRunEvidence(attempt, output);
+  assert.equal(await fs.readFile(output, 'utf8'), await buildEvidenceReport(attempt));
+});

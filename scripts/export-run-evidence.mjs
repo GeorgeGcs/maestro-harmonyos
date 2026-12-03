@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import { constants } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -196,7 +195,10 @@ export async function exportRunEvidence(attempt, destination) {
       await promisify(execFile)('pwsh', ['-NoProfile', '-File', packScript, '-Mode', 'Pack', '-Archive', prepared,
         '-Directory', content], { windowsHide: true, timeout: 60_000 });
     }
-    await fs.copyFile(prepared, output, constants.COPYFILE_EXCL);
+    const file = await fs.open(prepared, 'r+');
+    try { await file.sync(); } finally { await file.close(); }
+    // The scratch file is on the destination volume. Publish the complete inode without overwriting a racing export.
+    await fs.link(prepared, output);
   } finally {
     // Delete only the fresh scratch tree allocated by mkdtemp above.
     await fs.rm(folder, { recursive: true, force: true });
