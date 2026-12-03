@@ -80,6 +80,9 @@ try {
   } });
   if (values.help) process.stdout.write(help);
   else {
+    if (values.device !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(values.device)) {
+      throw new Error('--device requires a nonempty device ID.');
+    }
     if ((values.app || values.ability || values.module || values.command) && !values.device) {
       throw new Error('--app, --ability, --module and --command require --device.');
     }
