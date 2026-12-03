@@ -1,0 +1,804 @@
+{
+  "planSha256": "5aac89ea33e3dbe848f2c3091a2ff8774e12a319d4d026c6c01c66f2546c9ad2",
+  "summarySha256": "1de3e44cfeda3ab18d7f1de02d18c6248ccc7f8fa911a4c65c65ae0e0de20aa9",
+  "reviewSha256": "c25aac56a528d440c5695d1e81dbe191d56cd49ea5633102ea5caebef47d98d4",
+  "purpose": "development",
+  "manualPolicy": "review-required",
+  "batches": [
+    {
+      "releaseConfirmed": true,
+      "status": "completed",
+      "startedAt": "2026-12-03T04:55:38.170Z",
+      "endedAt": "2026-12-03T07:34:22.315Z"
+    }
+  ],
+  "denominator": 20,
+  "nativePassed": 20,
+  "allMandatorySteps": 20,
+  "roundsWithThreeDecoded": 20,
+  "decodedFiles": 60,
+  "finalQualified": false,
+  "formalQualified": false,
+  "rounds": [
+    {
+      "round": 1,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 451.872,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5539860,
+          "frames": 465,
+          "sha256": "67da27332600aca3222aa55bb8bbd9a0225bc446164b451c03502e63dcc469ef",
+          "reportSha256": "ee2d2e53f30f2ef92eef60f3745877bbccb5b5d6fec750b930a5fcd68cc29f7f"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6507138,
+          "frames": 639,
+          "sha256": "b1e5b4d9274d829871825202fb710cba8273273354abdec0dc90f9dede8e9869",
+          "reportSha256": "139b457d8fd58ffcf7f5a7b6cdd3b83a10fe00dd9410c2cb57c712b02df976cd"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18435447,
+          "frames": 993,
+          "sha256": "5571cb7ccec32211a7c2dfce3d4f19b0dfec8598b02455c92278bd22f0a39122",
+          "reportSha256": "cd01c4e7de9e8ef54f0cba03cddcd9e1d81ae736f7b3f7317d1d51308d772d6d"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 2,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 453.065,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5579500,
+          "frames": 455,
+          "sha256": "5f6cc214d8a58f4fbc5105864117dfe1808efc24d7787956dd2cafb7074f8b0a",
+          "reportSha256": "020385907d470322fc14785b49bfbfc82ceda3a5c2b537bab74f1d4358583b67"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6497673,
+          "frames": 632,
+          "sha256": "72a2a8c1ad5ab5a26947ef2a7ee406ea7a548484b928f292bef38bb7d7632a61",
+          "reportSha256": "177e93838983c0ea5e5eeaf82cc10d8d7180bd92798eed31a990e46c8bbab65d"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18408832,
+          "frames": 1014,
+          "sha256": "a5d42c5fc4a4f63614bf6f709768b167a509ea13d2d8498e69c99eb66dd26ff2",
+          "reportSha256": "aa3c6e53c96c7d221dbd1aa8d698ef32b9b56b24c472cadf2eebcbfa24f6d5ec"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 3,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 453.624,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5488922,
+          "frames": 449,
+          "sha256": "60fa7e37f12d504073ba6dad5ae61d775827c38f3cb535e69e0ce0dbdccfc986",
+          "reportSha256": "5a37db1b46ac52a494d44084b6ccd0c447ea61dd8aec35953cc9f7b556198e31"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6531274,
+          "frames": 637,
+          "sha256": "383d26e8d10cd6eb2c37ab0171a3c9d0fa088e85ff4f944e2c894d8854c40d2d",
+          "reportSha256": "257d1bcf4979f6cb3857d6c3280e9ebe38e50b1835bdc0c6a182d45b58b83603"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18242206,
+          "frames": 1011,
+          "sha256": "900a25f04c6072165f0290b2ed25c790f9c442448ecf9b4d69735bfaa0a6c741",
+          "reportSha256": "46faedd06f323cde1c9ac3dde0460187fa4db520e848bcddbad67815c973a1c4"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 4,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 449.442,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5442619,
+          "frames": 448,
+          "sha256": "fef9acfd8bd8849663872930665a53eff78f9d6d289f863464f7f50585b07b2c",
+          "reportSha256": "ac2e5ef3042068ee00443e4de35aeae49b6090928baae4cd664660e2c770df8f"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6522752,
+          "frames": 636,
+          "sha256": "1e94292b716e1525be129dafd2f32c180d3b9b5a1768cb5091aecafc98f8de59",
+          "reportSha256": "473159ac885cc7d8afd63e1222b3a8e23c261b03be56fe126b0425d4eaa52bab"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18235766,
+          "frames": 1003,
+          "sha256": "90e770b5c037ca53c6d0f8bb34e73cfc68618d4d51d0c2cf1f7f8c0986b2bded",
+          "reportSha256": "7cdfcbb958c280dc09a1bd5888acaf1905ab084ff91d29631dc9520cc70d91ca"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 5,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 451.672,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5587648,
+          "frames": 450,
+          "sha256": "e8a93598cadcfc55679d8b62dc4dd5eb1c225016b7ffc9f998475e2b258d905d",
+          "reportSha256": "0b254e503b576cc1a9b865137140fecc2a76a7a4a930b4b08a4be8183d1486c4"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6506608,
+          "frames": 639,
+          "sha256": "bb3be77bbc8a893c2ddcd8c2e97dd1190a2bd229baac21e01bb1a50de415b32c",
+          "reportSha256": "e5300944f8d71dd1a08a54b8b8fcc2107c49ebe4e2c6376f001fb12def35b376"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18162120,
+          "frames": 1002,
+          "sha256": "6cac230bc5b4bccb16494fd27430576d7b2bc79df5ef48a248e2bed93efaeefe",
+          "reportSha256": "b5e936f14476c9c577e8e7887258eb3a7cd85a91b802b6d7f3b092e98f7c2c1a"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 6,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 456.415,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5560216,
+          "frames": 453,
+          "sha256": "b22bb5e15a9df608979bc833954aae56e691ddf52139946e95f47b91037221f2",
+          "reportSha256": "0280a5a250aace5e7fca9e88e1fa7aca5d17134e0854afe4340b02525b4b8cde"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6493567,
+          "frames": 642,
+          "sha256": "6e71873f463135ee1f2813dd5139e850f2398cd0a67055f2b0bf092e8203f665",
+          "reportSha256": "bc46b761c8258082bf876fe41e4f30693d35cf5a931330b5910fc97ba36c1647"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18194202,
+          "frames": 1009,
+          "sha256": "81b42b6410386ede05e334dcadc88b364f4be4f5594d1eacc606e358973006ae",
+          "reportSha256": "c127e1bd673485f1f76c53a2e45e6f50e878bf66da7abee3ca6158d1db1056c0"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 7,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 445.241,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5535523,
+          "frames": 457,
+          "sha256": "c98a4eae724c6601ad6996c6f63382566045923aeee47d07b7e9f7b284f676cc",
+          "reportSha256": "0b0908e1c6acb877ed509f0784e9bc2bb3896257564641146bbd335fea5e5193"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6514353,
+          "frames": 631,
+          "sha256": "5853222c511ced34b8161cf466483e66842c56d47484408a5e0049759fb0e8ef",
+          "reportSha256": "5f8c6efa1ac457d263ddb3efc36caa1154a3afd0db85b31c113bec57bb346bb3"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18352361,
+          "frames": 992,
+          "sha256": "c6682a71371e7e680fbed59e99bde5c4641d6fec6e22d7213f948a026ba4153a",
+          "reportSha256": "8b2190c993e9a6db942f8d05882335fc74c9fbe2c9ae9d53c5b9351082b072d2"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 8,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 453.868,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5610107,
+          "frames": 436,
+          "sha256": "481aad6826b77111e0df87404aaf290f558e740c72811f943fac163616f64b08",
+          "reportSha256": "ae5ba6c2c7f671cbcb61c2ff1276476ae45231036f98d364e0964526e2dafce5"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6557263,
+          "frames": 630,
+          "sha256": "2003a8082eec0c94d0a58c688de082e46142c80f37abb46b763dba54f54d090e",
+          "reportSha256": "358d7d3ebe7e42798726e71e01637dfdec1fabb5261ebc36d96b8937f1afefec"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18254865,
+          "frames": 999,
+          "sha256": "0faf62ec05f242c449b1fd26f1e8389ccefd8c28b03cd25b850a4901c9c6ba4c",
+          "reportSha256": "7910ed2c096741d264b3e0af0f061a93659b4a8971d7b942cd38003b8fb0fb87"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 9,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 450.845,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5552429,
+          "frames": 458,
+          "sha256": "ec74d9c2b7ac5efd8a19d9873404552762481c9dbccd7096773b2873c21cae97",
+          "reportSha256": "7290569eaafd975a6c708ae7e849801615eca8cbd6b55b7ba2719ef69c966ff4"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6476047,
+          "frames": 628,
+          "sha256": "e08f15c7f15ff9a340bc0e06ad630ee2d2612638329111a1e4752f3688240515",
+          "reportSha256": "9d1cf50a0856c7906961de032fda33fc6fedc23ed098fa6de89983a64ae30bee"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18341846,
+          "frames": 1013,
+          "sha256": "701620ec01e10643fc035ada9dc46047fd4257227fb7360424d59adab5355e4f",
+          "reportSha256": "b07bc9b948f47509c08be16f1f7ba74042c30ca8a6f24defb5046237b2c07f32"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 10,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 458.945,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5595466,
+          "frames": 462,
+          "sha256": "e87baebf7d606fb5659fbbbc48977e2090a4d04b96ac9e070b6e55ab6875e397",
+          "reportSha256": "1a384872bcab1757e1055704390fe04d6b485fb60cb95dc5c5850ae130ca3a78"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6587771,
+          "frames": 644,
+          "sha256": "4c6ea8cc0f2ceded940038c688f465b4352aaa7b5030dd0861ec147f8f68103e",
+          "reportSha256": "5e5bcf79afd27c22b1f63e660c987ca49ad1d38ec0f2da14806c7f3182712240"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18094984,
+          "frames": 1005,
+          "sha256": "de0667669bedf9857472ec420961108e61243e3a68aef872b87a99803c6c2b52",
+          "reportSha256": "e2d210de960952b0caae26e06c116ff18ba6109e1349d6f3921b426c64a1a33c"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 11,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 469.272,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5539082,
+          "frames": 458,
+          "sha256": "ad84acc7cc4d5336905b09f3f9e0778bee356d008cb225e03ec693cea388fcb8",
+          "reportSha256": "37b4ca0b909802f06b4cbaa51d15118c6e73e3ee8c9d549ff477cda999f2bee9"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6677722,
+          "frames": 654,
+          "sha256": "ca46eb7160ed40b387385f0573557a99483ce4552611f5f8c10cb8d2c8d9ca6b",
+          "reportSha256": "6c3246b58aa0f2abaa2a35674a5fad6180a34229c561d258230ecbc6e0a8d3ae"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18476511,
+          "frames": 998,
+          "sha256": "051b6acba67db08ec37f950b9300eac9288160feff1c1b90c9b21426a708f7ea",
+          "reportSha256": "c713f848855fa0f704c0a690654f70459ba79faa72f1da3eec48d18e6139be76"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 12,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 445.514,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5482364,
+          "frames": 446,
+          "sha256": "391b34049702882ad5a39f31f6192414dbec43ccb2e183f8a450d77447ff674b",
+          "reportSha256": "9452ed5705e7aec622d94b399d9a965f952b2acb04c155b42d84feeb73b40bd1"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6568777,
+          "frames": 625,
+          "sha256": "443307d1dc0538c1538457cc82415ccded2a7b5411f93df09c77850920382d7f",
+          "reportSha256": "3e9b84ec330e80a27938bdbbe82e154f4625470c97035cdfb445dbbd49d2931e"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18217970,
+          "frames": 978,
+          "sha256": "c35fe4a603ff56a8e7e42b5bdba4f73559e2153e6a0c5e95f928aaf2c6be39df",
+          "reportSha256": "73d595b3346d260cee29d9fd259368e361d9ace433ae1196971dfa690cfd0f6f"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 13,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 452.822,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5574009,
+          "frames": 459,
+          "sha256": "c75ef3630ec3ba11156fb3358e6237ee7d6c4d1ad0909213467292f55684f2fd",
+          "reportSha256": "0c01faf4efd7391db53f18388d69cce6021797a964d9b6b616f1bc1a195f54b1"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6465946,
+          "frames": 632,
+          "sha256": "91da5178b8c12f9ddd5186e47a7063e56d1773b30ec6acd3bedda6bb2fa5134b",
+          "reportSha256": "61e4e9c45af5ac362d8f7a4af9dcd73d711efa2dd0a8b44d4a47a657222bbf50"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18438239,
+          "frames": 1001,
+          "sha256": "39c633ca11c04733a6e039a650a7a183306fc79483f38874a74ff7c8fd0148d4",
+          "reportSha256": "1c9fb7ed4e748908a034638ec5178d6fb1970f67ed210439c98ccf15e4d538a9"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 14,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 454.222,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5585639,
+          "frames": 456,
+          "sha256": "7f4fe11d9b9d1a2236d07a90c04e8de15aa5d40498fdf43395668fd36caa71e5",
+          "reportSha256": "ba7f9ab106f3b27dc6c76d43d7368dad71f8a799cb128e668f70b497cf015d8a"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6473086,
+          "frames": 637,
+          "sha256": "7e780d793b6131eb1eba70c1f40fe7dfbc7df2944f70ad92d77e424f37df989a",
+          "reportSha256": "b089b4482d103529a6a73bdcac1a7b4d80d98983b5ce0a7301d9b0edfe7089a2"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18060518,
+          "frames": 1015,
+          "sha256": "a8410d74230deb8a4ad68a49a357b222db9d485e1bb6ba2400013691fbac5105",
+          "reportSha256": "4f7f911cd58f166dff1d55fb34aea062b38cc1d99917d1dc93e2c5f96fdfcb71"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 15,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 455.516,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5584782,
+          "frames": 470,
+          "sha256": "6e3e5ee17c2b026372e5ec1eb149d68f4af28091f33a8f7e6fb4aba010803ce1",
+          "reportSha256": "b00d591fc7898e21fb71a2038e655a4906d696ade20dfe8e8b8ff8b7d7167ff4"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6487319,
+          "frames": 639,
+          "sha256": "89739c6c438d6c66d7f54eab11cbb6603f0eafef7bf6d5339c8a00f307994663",
+          "reportSha256": "7f33b2fc664e0f028d1b6321aee7d6f31b2682f9cd25b0082dbb86107a7d135b"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18517386,
+          "frames": 991,
+          "sha256": "90a9eb557467b9f5cd25a1ecfe0af6ba2e428de7bf0e78b491aeda4da60456bf",
+          "reportSha256": "285e2fecfd87191b979c358104eb3ddf1a235b6be14e3c9b28773168ab90d378"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 16,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 458.104,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5544351,
+          "frames": 461,
+          "sha256": "2007a5198783878898c6e6ab07b3b97483082baecc6e2acc24977341611f70eb",
+          "reportSha256": "eb2da0ab1ee4e7254f8382d5cfe20ef0d5dabcf3d44aac083e404db1076fce39"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6485613,
+          "frames": 634,
+          "sha256": "7a0a8eb923125d1c93780b86299c61ed96b9dfe8f2b5486b14c0a571fe772f04",
+          "reportSha256": "e7ed7d088326cdc3508f4f15b504a8f56f057d70a1c9776ae9cc751b18a19971"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18859510,
+          "frames": 1021,
+          "sha256": "b0f0b4194c987fefd93c804a1d3ea399e8b8bf0ba5b0eee75cbb5a440e5e7b42",
+          "reportSha256": "75a624a3bc0481e47a4b1d35bd9b9cbcd6846da48c370810584eb02dad492163"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 17,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 453.852,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5575460,
+          "frames": 456,
+          "sha256": "4a60a67b068d3a09a8c6990f7600bfcfcbbeb11dd8c17cb406cf3500a94e807d",
+          "reportSha256": "8855c928a162008edceadfd64ac86b3416cd2c174c3cc3b7dfd4326fc1079d14"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6614055,
+          "frames": 619,
+          "sha256": "54f4fc7063f53f00efad45b8c92061c32f52d7cb462e0213004b9afed8412438",
+          "reportSha256": "eb5bb964b38a3f69c6b621e6ee07b60a7055d6afc979e37de31374dc85a8746d"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18227380,
+          "frames": 1013,
+          "sha256": "f65a4c0955ddcef297d9b714665747aece363d3288f3b3f8d9e35035e2353db9",
+          "reportSha256": "e0eed7beb9d12700941ae789f08daf2475642d80b4c6399c4a7f92ff36d22783"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 18,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 443.926,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5560230,
+          "frames": 461,
+          "sha256": "1fcc0bc83a084b5239b5879defc0d32fd7e0e48b0cf221d341ab9d12d43373cd",
+          "reportSha256": "37837208cf5c0229f8e0c299f0182adc726c0b515f40ad4511813b3220f832e4"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6544056,
+          "frames": 626,
+          "sha256": "fbf1fe7cd3847dcb837cb1cfd12e3853f521b111704ed6c6be84385966da3f8d",
+          "reportSha256": "8b340b5fad3bb239498ee2b52eefd01894f572d9fd6bff00ffcc6a8eb1d57d17"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18296345,
+          "frames": 986,
+          "sha256": "04753678ae592e8387623ff00e2beabcf9dda5ae42317345bd3c0519a6ad7302",
+          "reportSha256": "47be10db85ac8b193601bc216d4924c0d1572ff3707b3daf81b4e68005f6ac75"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 19,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 452.556,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5589175,
+          "frames": 463,
+          "sha256": "b34304a272de6a22e8d174e69d88eec031c527dc851d9a7739214cde9ecfbbd9",
+          "reportSha256": "bca60476d9a0ec465254e979ccc3f975d0356f38ddf02c515d64346ba8de64db"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6560660,
+          "frames": 643,
+          "sha256": "b600bfc9349f7591b9a6de3c2841d129ae3ee34a89345797d350e67a1be6964c",
+          "reportSha256": "8b572d9156cb02f5ef51bacea52530604bbb8a94004bf3817f1e2d3bf804bc04"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18442920,
+          "frames": 1005,
+          "sha256": "6e7262847824bac0df7da45ab2a1a799f7912f4efd6e2367c5811b985d159231",
+          "reportSha256": "3c4ced3f3bef57c710f8dade837800e1d4184386589d3af5db2f4544625c4ed3"
+        }
+      ],
+      "whyUnavailable": null
+    },
+    {
+      "round": 20,
+      "physical": {
+        "status": "passed",
+        "cleanup": "complete",
+        "errors": []
+      },
+      "firstPassStatus": "passed",
+      "finalPass": true,
+      "retryUsed": false,
+      "intervention": "unknown",
+      "required": 73,
+      "stepsCovered": 73,
+      "junitSeconds": 451.464,
+      "videos": [
+        {
+          "name": "hmos-components-01-input.mp4",
+          "bytes": 5548941,
+          "frames": 460,
+          "sha256": "28ebaa020fd02d1391e08ce141d69c9d57df792e99bf9538a1b0985183ef13f2",
+          "reportSha256": "063d3759554054969892349c66ac3d0334b7aafeacd7d6dac84680eefa42bc9c"
+        },
+        {
+          "name": "hmos-components-02-button.mp4",
+          "bytes": 6524987,
+          "frames": 638,
+          "sha256": "b9235ede0598df2b5dc440323e119ba9d581ecf9a1746aefd3e9f0b9798b0f0c",
+          "reportSha256": "589e4693087ccd88072a8a17c04cd2a82878d755165825f5f29904ea9c9f5c82"
+        },
+        {
+          "name": "hmos-components-03-dialog.mp4",
+          "bytes": 18385522,
+          "frames": 998,
+          "sha256": "6b30ba19de0b990e36b43456f8c08214deca1cd7e25fa8f255bebe1795b6fd90",
+          "reportSha256": "9192400def9a0053eaf2ba6a94e99b70914e01b2472276e463e5714f3710f071"
+        }
+      ],
+      "whyUnavailable": null
+    }
+  ]
+}
