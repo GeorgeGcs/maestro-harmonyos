@@ -24,7 +24,18 @@ if ($Mode -eq 'Pack') {
     foreach ($item in Get-ChildItem -LiteralPath $directoryPath -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Package includes a link.' }
     }
-    [IO.Compression.ZipFile]::CreateFromDirectory($directoryPath, $archivePath, [IO.Compression.CompressionLevel]::Fastest, $false)
+    $temporaryDirectory = [IO.Path]::Combine([IO.Path]::GetDirectoryName($archivePath), '.maestro-pack-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temporaryDirectory -ErrorAction Stop | Out-Null
+    $partial = [IO.Path]::Combine($temporaryDirectory, 'archive.zip')
+    try {
+        [IO.Compression.ZipFile]::CreateFromDirectory($directoryPath, $partial, [IO.Compression.CompressionLevel]::Fastest, $false)
+        $digest = (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::Move($partial, $archivePath)
+        Write-Output $digest
+    } finally {
+        if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
+        [IO.Directory]::Delete($temporaryDirectory)
+    }
     exit 0
 }
 if (Test-Path -LiteralPath $directoryPath) { throw 'Extraction destination must not exist.' }

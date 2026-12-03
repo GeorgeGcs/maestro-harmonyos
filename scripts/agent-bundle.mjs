@@ -71,8 +71,9 @@ export async function newDirectory(directory) {
   await fs.mkdir(directory); // Deliberately fails for an existing destination.
 }
 export async function zip(mode, archive, directory, pwsh = 'pwsh') {
-  await execute(pwsh, ['-NoProfile', '-NonInteractive', '-File', zipHelper, '-Mode', mode, '-Archive', path.resolve(archive), '-Directory', path.resolve(directory)],
+  const { stdout } = await execute(pwsh, ['-NoProfile', '-NonInteractive', '-File', zipHelper, '-Mode', mode, '-Archive', path.resolve(archive), '-Directory', path.resolve(directory)],
     { windowsHide: true, timeout: 300_000, maxBuffer: 1024 * 1024 });
+  if (mode === 'Pack') return stdout.trim();
 }
 export async function gitBlob(file) {
   const handle = await fs.open(file, 'r');

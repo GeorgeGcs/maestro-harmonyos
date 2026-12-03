@@ -67,6 +67,17 @@ test('portable bundle binds committed source, full CLI distribution and safe ZIP
   const options = () => { const id = ++sequence; return { repository: source, commit: sourceCommit, cliDirectory: cli, upstreamDirectory: upstream,
     buildManifest: build, output: path.join(root, `out-${id}.zip`), workDirectory: path.join(root, `work-${id}`), git, pwsh }; };
   const successful = options(); let result;
+  await t.test('retry packaging with the same work directory after a tool failure', async () => {
+    const retry = options();
+    await assert.rejects(packageBundle({ ...retry, pwsh: path.join(root, 'missing-powershell') }), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(retry.workDirectory), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(retry.output), { code: 'ENOENT' });
+    const result = await packageBundle(retry);
+    assert.equal(result.archiveSha256, await hashFile(retry.output));
+    const occupied = { ...options(), workDirectory: retry.workDirectory };
+    await assert.rejects(packageBundle(occupied), { code: 'EEXIST' });
+    assert.ok((await fs.stat(path.join(retry.workDirectory, 'package/manifest.json'))).isFile());
+  });
   await t.test('complete committed-source bundle; ignores untracked and dirty working files', async () => {
     result = await packageBundle({ ...successful, buildSha256: await hashFile(build) });
     assert.equal(result.status, 'passed'); assert.equal(result.deviceCommands, 0);
