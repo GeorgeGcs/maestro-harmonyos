@@ -20,10 +20,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $reportDir = [IO.Path]::GetFullPath($ReportDirectory, $root)
-$null = New-Item -ItemType Directory -Path $reportDir
 $report = [ordered]@{ commit = $null; status = 'failed'; stage = 'preflight'; execution = 'unknown'; deviceRelease = 'unconfirmed'; quality = 'unknown' }
 $jobExit = 1
 try {
+    $null = [IO.Directory]::CreateDirectory($reportDir)
     if (!$IsWindows) { throw 'This device job requires a Windows runner.' }
     $report.commit = (& git -C $root rev-parse HEAD)
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the source commit.' }
