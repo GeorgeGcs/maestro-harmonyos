@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -272,4 +274,15 @@ test('evidence containment resolves directory links before reading', async t => 
   await fs.mkdir(base); await fs.mkdir(outside); await fs.writeFile(path.join(outside, 'secret'), 'not evidence');
   await fs.symlink(outside, path.join(base, 'link'), 'junction');
   await assert.rejects(confinedFile(base, 'link/secret'), /escapes/);
+});
+
+test('close is bounded when force termination receives no exit acknowledgement', { timeout: 2000 }, async () => {
+  const child = Object.assign(new EventEmitter(), { pid: 123, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kills: 0, detached: false, kill(signal) { assert.equal(signal, 'SIGKILL'); this.kills++; return false; }, unref() { this.detached = true; } });
+  const client = new AgentClient(child);
+  const [one, two] = await Promise.all([client.close(10), client.close(10)]);
+  assert.deepEqual(one, { code: null, signal: null, forced: true, exitUnknown: true, pid: child.pid });
+  assert.equal(one, two); assert.equal(child.kills, 1); assert.equal(child.detached, true);
+  child.emit('close', null, 'SIGKILL');
+  assert.deepEqual(await client.close(), { code: null, signal: 'SIGKILL', forced: true });
 });
