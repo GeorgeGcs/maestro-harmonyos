@@ -58,3 +58,29 @@ test('a real bridge timeout clears session state, retains steps and permits dire
     assert.deepEqual(session.state.steps, ['- back']);
   } finally { await session.stop(); await client.dispose(); await replacement.dispose(); }
 });
+
+test('concurrent disposals wait for the same bridge shutdown', async () => {
+  const client = bridge();
+  await client.request('echo', { ready: true });
+  const order: string[] = [];
+  const first = client.dispose().then(() => { order.push('first'); });
+  const second = client.dispose().then(() => { order.push('second'); });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['first', 'second']);
+});
+
+test('a bridge that stays alive after stdin closes is gone when disposal finishes', async () => {
+  const program = `
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      process.stdout.write(JSON.stringify({ id: JSON.parse(line).id, result: process.pid }) + '\\n');
+    });
+    setInterval(() => {}, 1000);
+  `;
+  const client = new BridgeClient({ executable: process.execPath, args: ['-e', program], cwd: process.cwd(), env: process.env }, () => {});
+  try {
+    const pid = await client.request('pid');
+    assert.equal(typeof pid, 'number');
+    await Promise.all([client.dispose(), client.dispose()]);
+    assert.throws(() => process.kill(Number(pid), 0), (error: NodeJS.ErrnoException) => error.code === 'ESRCH');
+  } finally { await client.dispose(); }
+});

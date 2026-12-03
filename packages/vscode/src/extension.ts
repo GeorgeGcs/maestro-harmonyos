@@ -491,8 +491,7 @@ class Recorder implements vscode.Disposable {
     if (this.preparingRun) { this.preparationCancelled = true; return; }
     ++this.connectionAttempt; this.connecting = false;
     const bridge = this.bridge; this.bridge = undefined;
-    const closingSession = this.session.stop();
-    await Promise.all([closingSession, bridge?.dispose()]);
+    await this.session.stop(bridge);
   }
   private async showReplayFailure(stepId?: string): Promise<void> {
     const run = this.run;

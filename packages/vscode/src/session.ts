@@ -16,6 +16,7 @@ export class RecorderSession {
   private unsubscribe: (() => void) | undefined;
   private generation = 0;
   private cancellation: AbortController | undefined;
+  private stopping?: Promise<void>;
   constructor(private readonly changed: (state: SessionState) => void) {}
 
   async connect(transport: Transport, connection: Connection): Promise<void> {
@@ -96,23 +97,41 @@ export class RecorderSession {
     }
     operation.check();
     const transport = this.transport;
-    this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
+    this.unsubscribe?.(); this.unsubscribe = undefined;
     this.state.connected = false;
     this.state.snapshot = null;
     this.state.message = '设备已断开；录制步骤仍保留。';
-    await transport?.dispose();
+    try { await transport?.dispose(); }
+    finally { if (this.transport === transport) this.transport = undefined; }
   }
 
-  async stop(): Promise<void> {
+  stop(discovery?: Transport): Promise<void> {
+    if (this.stopping) return this.stopping;
     ++this.generation;
     this.cancellation?.abort(new OperationStopped());
     this.cancellation = undefined;
     const transport = this.transport;
     this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
-    this.state.connected = false; this.state.busy = false; this.state.snapshot = null;
-    this.state.message = '任务已停止，录制步骤已保留。未返回结果的操作需检查手机确认。';
+    this.state.connected = false; this.state.busy = true; this.state.snapshot = null;
+    this.state.message = '正在停止录制会话。';
+    // The device picker can already own a bridge before connect hands it to the session.
+    const stopping = this.stopping = Promise.resolve().then(async () => {
+      try {
+        const results = await Promise.allSettled([transport?.dispose(), discovery !== transport ? discovery?.dispose() : undefined]);
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed?.status === 'rejected') throw failed.reason;
+        this.state.message = '任务已停止，录制步骤已保留。未返回结果的操作需检查手机确认。';
+      } catch (error) {
+        this.state.message = '录制会话关闭未确认。' + errorMessage(error);
+        throw error;
+      } finally {
+        this.stopping = undefined;
+        this.state.busy = false;
+        this.changed(this.state);
+      }
+    });
     this.changed(this.state);
-    await transport?.dispose();
+    return stopping;
   }
 
   private terminated(transport: Transport, error: Error): void {

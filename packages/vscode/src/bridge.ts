@@ -18,7 +18,7 @@ export class BridgeClient implements Transport {
   private nextId = 1;
   private pending: Pending | undefined;
   private failed: Error | undefined;
-  private closed = false;
+  private closing?: Promise<void>;
   private readonly exited: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly terminalListeners = new Set<(error: Error) => void>();
@@ -46,7 +46,7 @@ export class BridgeClient implements Transport {
   }
 
   private send(method: string, params: object): Promise<unknown> {
-    if (this.closed) return Promise.reject(new Error('本地会话已关闭。'));
+    if (this.closing) return Promise.reject(new Error('本地会话已关闭。'));
     if (this.failed) return Promise.reject(this.failed);
     const id = this.nextId++;
     const line = JSON.stringify({ id, method, params }) + '\n';
@@ -98,14 +98,23 @@ export class BridgeClient implements Transport {
     if (firstFailure) for (const listener of this.terminalListeners) listener(error);
   }
 
-  async dispose(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
+  dispose(): Promise<void> {
+    return this.closing ??= Promise.resolve().then(() => this.close());
+  }
+
+  private async close(): Promise<void> {
     this.fail(new Error('会话已停止；未返回结果的操作可能已在设备执行，请检查手机。'));
     this.child.stdin.end();
+    if (await this.waitForExit()) return;
+    await stopOwnProcess(this.child);
+    if (!await this.waitForExit()) throw new Error('本地桥接进程退出未确认，请检查会话日志。');
+  }
+
+  private async waitForExit(): Promise<boolean> {
     let timeout: NodeJS.Timeout | undefined;
-    await Promise.race([this.exited, new Promise<void>(resolve => { timeout = setTimeout(resolve, 2500); })]);
-    if (timeout) clearTimeout(timeout);
-    if (this.child.exitCode === null) await stopOwnProcess(this.child);
+    try {
+      return await Promise.race([this.exited.then(() => true),
+        new Promise<boolean>(resolve => { timeout = setTimeout(() => resolve(false), 2500); })]);
+    } finally { clearTimeout(timeout); }
   }
 }
