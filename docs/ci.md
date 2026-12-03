@@ -31,6 +31,20 @@ node scripts/verify-source-fork.mjs --repository ./path/to/source-fork --output 
 
 2026 年 11 月 19 日，上述完整入口已在 [Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/44493655610)通过。实现、测试范围和模拟器结果见[本轮记录](progress/2026-11-19-reliability-usability.md)。
 
+### 复核 HAP 准备检查返回后的构建步骤
+
+使用当前源码构建的 CLI，先在 Windows 上的 PowerShell 7 中配置 JDK 17 的 `JAVA_HOME`，再从仓库根目录运行以下命令。三个用例分别提供错误的 HAP 摘要、不同的包名和缺失的 HDC，逐一核对失败回执。最后一条命令在调用脚本返回后执行，用来确认外层构建还能继续。
+
+```powershell
+$cli = '.upstream/maestro/maestro-cli/build/install/maestro'
+$env:MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED = 'true'
+& ./scripts/tests/test-hap-preparation.ps1 -CliDir $cli
+if ($LASTEXITCODE -ne 0) { throw "HAP 检查退出码为 $LASTEXITCODE" }
+Write-Output '已返回外层构建'
+```
+
+预期依次看到 `3 CLI failure receipts verified.` 和 `已返回外层构建`。完整构建还会运行 `build-snapshot`、打包扩展和 CLI。核对 `artifacts/ci-host/host-job.json` 中的 `status` 为 `passed`，并按同目录的 `SHA256SUMS` 校验 CLI ZIP 和 VSIX。
+
 ## 在 GitHub Actions 上运行
 
 [Windows 主机构建](../.github/workflows/windows-build.yml)已在 GitHub 托管 runner 上通过。作业执行 JVM 和插件测试，从固定 Maestro 上游构建 CLI 和 VSIX，并上传日志、JUnit 和校验值。该次作业的 CLI 与 VSIX 下载后已在本机平板通过冒烟，验证了失败 YAML 行、截图与控制台日志的跳转，以及设备释放。[构建记录](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/43389838412)
