@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient, RequestTimeoutError } from '../client.mjs';
-import { confinedFile } from '../evidence.mjs';
+import { confinedFile, verifyEvidence } from '../evidence.mjs';
 import { runWorkflow } from '../workflow.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./fake-bridge.mjs', import.meta.url));
@@ -285,4 +285,17 @@ test('close is bounded when force termination receives no exit acknowledgement',
   assert.equal(one, two); assert.equal(child.kills, 1); assert.equal(child.detached, true);
   child.emit('close', null, 'SIGKILL');
   assert.deepEqual(await client.close(), { code: null, signal: 'SIGKILL', forced: true });
+});
+
+test('evidence byte budgets include references and secondary metadata', async t => {
+  const f = await fixture(t, 'pass');
+  const run = await runWorkflow(configuration(f));
+  const { result, evidence } = run.attempts[0];
+  const base = result.data.artifacts.baseDir;
+  const index = evidence || JSON.parse(await fs.readFile(path.join(base, result.data.artifacts.evidenceIndexPath), 'utf8'));
+  const root = path.join(f.root, 'artifacts', 'server');
+  const inputBytes = (await fs.stat(path.join(base, result.data.input.path))).size;
+  await assert.rejects(verifyEvidence(result, index, root, { maxTotalBytes: inputBytes }), /bounded|limit/);
+  await assert.rejects(confinedFile(base, result.data.input.path, inputBytes - 1), /read limit/);
+  assert.ok((await confinedFile(base, result.data.input.path)).length === inputBytes);
 });
