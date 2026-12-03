@@ -68,6 +68,19 @@ JVM 回归沿用现有 Windows 测试入口，其中一项仅限 Linux/macOS 的
 
 总执行耗时约 4 小时 17 分钟；每轮含进程收尾约 12 分 31 秒～13 分 22 秒。批次原退出码为 1，原因是执行结束时尚待人工复核；审核只更新派生汇总，不改原退出码。原结果、控制记录、证据索引、计划和结束记录共 62 份文件审核前后哈希一致。
 
+### 手机批次使用的代码和 CLI
+
+批次启动记录的 HEAD 是 `7e1496f314df8746efa60c5ecd5434a3e538893b`，当时带有尚未提交的修复。冻结补丁的 SHA-256 为 `29be6d90d7f119bef108cf45905d21f2efd786db009cacf06723148c4549bd7a`，与随后提交 [e06b5a2](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/commit/e06b5a24cb2c21f0c50419f6ca3308eb2e0297f1) 中的补丁逐字节一致。以下是冻结计划记录的运行时 JAR，可直接对照当场用过的文件：
+
+| JAR | SHA-256 |
+| --- | --- |
+| `maestro-cli-2.12.0.jar` | `0af33fb0b981f1cce2384b1d753c3f52b21640bcd457a3f3f7fe0b2a83b189f4` |
+| `maestro-client.jar` | `9cde804c770953a3736aa2aa9535ff5844e6795322ba4d8179ac2579ba1d2a6d` |
+| `maestro-orchestra.jar` | `10861257caf26d7db08d215930ea57dc97ddba0333c06297e16027100394da4e` |
+| `maestro-orchestra-models.jar` | `b28cf7b596d15e3de2f946be283c174e7282457b1ce8b2cae765f587436deaa2` |
+
+200 个分发文件逐项校验后的清单 SHA-256 为 `6552adff7fe2275b25a5ddfa6959e9672ce2364ae7c7e008f825ea601b6d1db6`（对有序路径和文件摘要数组的 UTF-8 JSON 取哈希）。之后 [v0.1.1 独立构建](../releases/0.1.1.md)另做了类文件比对。这里的 20/20 只对应上述冻结输入；v0.1.5 发行包有自己的[设备记录](../releases/0.1.5.md)。
+
 20 份 HDC 日志均完整收集并核对摘要，共 23,114 次调用、436,450 条事件。388 次调用级失败全部为 `DUMP_LAYOUT / WAIT_EXIT` 的短预算超时，预算 331～1,052 毫秒，耗时 433～1,164 毫秒，没有造成 Flow 失败。最长调用为 4,733 毫秒的 `SHELL_SCRIPT`，预算 21,492 毫秒，正常退出；未发现其他失败类别或阶段，未复现此前约 4,994 毫秒的 HDC 超时故障。
 
 该结果说明本批完整套件达到重复稳定性指标；仍不能由“未复现”推定历史 HDC 延迟的底层原因已经消除。录屏继续按独立记录核验，当前 CLI 尚未重新打成交付包。
