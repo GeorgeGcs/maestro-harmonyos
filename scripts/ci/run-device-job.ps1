@@ -20,22 +20,27 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $reportDir = [IO.Path]::GetFullPath($ReportDirectory, $root)
-$report = [ordered]@{ commit = $null; status = 'failed'; stage = 'preflight'; execution = 'unknown'; deviceRelease = 'unconfirmed'; quality = 'unknown' }
+$report = [ordered]@{ commit = $null; status = 'failed'; stage = 'preflight'; execution = 'unknown'; deviceRelease = 'unconfirmed'; quality = 'unknown'; error = $null }
 $jobExit = 1
+function Stop-DeviceJob([string]$Reason) {
+    # These messages are supplied by the job itself and contain no runner paths or suite content.
+    $report.error = @{ message = $Reason; stage = $report.stage }
+    throw $Reason
+}
 try {
     $null = [IO.Directory]::CreateDirectory($reportDir)
-    if (!$IsWindows) { throw 'This device job requires a Windows runner.' }
+    if (!$IsWindows) { Stop-DeviceJob 'This device job requires a Windows runner.' }
     $report.commit = (& git -C $root rev-parse HEAD)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the source commit.' }
+    if ($LASTEXITCODE -ne 0) { Stop-DeviceJob 'Could not read the source commit.' }
     if (!$SuiteTemplate -or ([bool]$DeviceId -eq [bool]$DeviceInventory) -or !$DeviceStateDirectory -or !$RawArtifactsRoot -or !$env:MAESTRO_HARMONYOS_HDC) {
-        throw 'Configure the runner with suite, exactly one of device ID or inventory, state, raw artifact and HDC settings.'
+        Stop-DeviceJob 'Configure the runner with suite, exactly one of device ID or inventory, state, raw artifact and HDC settings.'
     }
-    if (!(Test-Path -LiteralPath $env:MAESTRO_HARMONYOS_HDC -PathType Leaf)) { throw 'The configured HDC executable is missing.' }
+    if (!(Test-Path -LiteralPath $env:MAESTRO_HARMONYOS_HDC -PathType Leaf)) { Stop-DeviceJob 'The configured HDC executable is missing.' }
     foreach ($directory in @($DeviceStateDirectory, $RawArtifactsRoot)) {
-        if (![IO.Path]::IsPathFullyQualified($directory)) { throw 'Runner state and raw artifact paths must be absolute.' }
+        if (![IO.Path]::IsPathFullyQualified($directory)) { Stop-DeviceJob 'Runner state and raw artifact paths must be absolute.' }
         $full = [IO.Path]::GetFullPath($directory).TrimEnd('\', '/')
         if ($full -eq $root -or $full.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Keep runner state and raw artifacts outside the checkout.'
+            Stop-DeviceJob 'Keep runner state and raw artifacts outside the checkout.'
         }
     }
     $rawRoot = [IO.Path]::GetFullPath($RawArtifactsRoot).TrimEnd('\', '/')
@@ -43,7 +48,7 @@ try {
     $separator = [IO.Path]::DirectorySeparatorChar
     if ($rawRoot -eq $stateRoot -or $rawRoot.StartsWith($stateRoot + $separator, [StringComparison]::OrdinalIgnoreCase) -or
         $stateRoot.StartsWith($rawRoot + $separator, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Keep the device state and raw artifact directories separate.'
+        Stop-DeviceJob 'Keep the device state and raw artifact directories separate.'
     }
     $runKey = [guid]::NewGuid().ToString()
     $report.localRunKey = $runKey
@@ -52,7 +57,7 @@ try {
     $template = [IO.Path]::GetFullPath($SuiteTemplate, $root)
     $templateDirectory = Split-Path -Parent $template
     $suite = Get-Content -LiteralPath $template -Raw | ConvertFrom-Json -AsHashtable
-    if ($suite.schemaVersion -ne 2) { throw 'A v2 suite template is required.' }
+    if ($suite.schemaVersion -ne 2) { Stop-DeviceJob 'A v2 suite template is required.' }
     $suite.flowPath = [IO.Path]::GetFullPath($suite.flowPath, $templateDirectory)
     $suite.sourceRoot = [IO.Path]::GetFullPath($suite.sourceRoot, $templateDirectory)
     foreach ($flow in $suite.expectedFlows) { $flow.path = [IO.Path]::GetFullPath($flow.path, $templateDirectory) }
@@ -64,7 +69,7 @@ try {
     $report.stage = 'snapshot'
     $snapshot = Join-Path $privateRun 'build-observed.json'
     & node (Join-Path $root 'scripts/ci/snapshot-build.mjs') $snapshot $root *> (Join-Path $privateRun 'snapshot.log')
-    if ($LASTEXITCODE -ne 0) { throw 'Could not record the installed CLI. See the runner-local snapshot log.' }
+    if ($LASTEXITCODE -ne 0) { Stop-DeviceJob 'Could not record the installed CLI. See the runner-local snapshot log.' }
     $suite.buildManifest = @{ path = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash.ToLowerInvariant() }
     $manifest = Join-Path $privateRun 'suite.json'
     $suite | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
@@ -101,11 +106,27 @@ try {
         $report.status = 'passed'
     } elseif ($jobExit -eq 0) { $jobExit = 1 }
 } catch {
-    Write-Host ('Device CI failed at stage: ' + $report.stage)
+    if (!$report.error) {
+        # PowerShell and JSON exception messages may contain private paths or pieces of the input.
+        $report.error = @{ stage = $report.stage; type = $_.Exception.GetType().Name; code = $_.CategoryInfo.Category.ToString()
+            message = ('Device job ' + $report.stage + ' failed during ' + $_.CategoryInfo.Activity + '.') }
+        if ($privateRun) {
+            try { $_.Exception.Message | Set-Content -LiteralPath (Join-Path $privateRun 'job-error.log') -Encoding utf8NoBOM }
+            catch { Write-Warning 'Could not preserve the detailed error in the private run directory.' }
+        }
+    }
+    Write-Host ('Device CI failed: ' + $report.error.message)
     $jobExit = 1
 } finally {
     $report.exitCode = $jobExit
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $reportDir 'device-job.json') -Encoding utf8NoBOM
+    if ($jobExit -ne 0 -and !$report.error) {
+        $report.error = @{ stage = $report.stage; message = 'Device execution or its result verification failed. See the runner-local device-suite.log.' }
+    }
+    try { $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $reportDir 'device-job.json') -Encoding utf8NoBOM }
+    catch {
+        Write-Error -ErrorAction Continue ('Could not write device-job.json (' + $_.Exception.GetType().Name + '). Job stage: ' + $report.stage)
+        $jobExit = 1
+    }
     Write-Host ("Device CI: {0}; execution: {1}; release: {2}; local run: {3}" -f $report.status, $report.execution, $report.deviceRelease, $report.localRunKey)
 }
 exit $jobExit
