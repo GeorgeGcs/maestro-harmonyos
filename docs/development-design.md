@@ -103,7 +103,7 @@ CLI 可通过常驻的只读 UITest RPC 查询布局和物理屏幕尺寸。没�
 
 此前版本的同机对照为 620.52 秒和 377.72 秒，耗时缩短 39.13%，RPC 轮少执行一条起始状态分支。两组数据分别使用各自固定的 CLI，结论适用于所测设备和套件。
 
-测试结束后已移除本次创建的 HDC 转发和临时文件。测试时平板拒绝 shell 停止 UITest 守护进程，最终复核时该套接字已消失。设备端守护进程的启停仍由测试环境管理。设备工具及请求格式参考 [DevEco CLI](https://gitcode.com/openharmony-sig/deveco-cli/tree/c7513935017d75a8e42f0cfd81a232eccf4b30be)。
+测试结束后已移除本次创建的 HDC 转发和临时文件。测试时平板拒绝 shell 停止 UITest 守护进程，最终复核时该套接字已消失。设备端守护进程的启停仍由测试环境管理。设备工具及请求格式参考 [DevEco CLI](https://atomgit.com/openharmony-sig/deveco-cli/tree/c7513935017d75a8e42f0cfd81a232eccf4b30be)。
 
 下表中以 `maestro-` 开头的源码路径均相对本地 `.upstream/maestro/`。这些文件通过上面的版本化补丁交付，浏览本仓网页时应查看补丁；直接点击忽略目录不会获得源文件。
 

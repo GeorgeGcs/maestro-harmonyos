@@ -19,6 +19,6 @@ maestro --platform harmonyos test ./examples/component-collection/ci-smoke.yaml
 | VS Code 失败定位与重跑 | 在面板选择运行 YAML。将冒烟用例最后一条断言改成页面不存在的文字，打开失败行、截图和日志。重跑时点「停止」，确认设备已释放，修正断言再运行。 [插件说明](../packages/vscode/README.md) |
 | 录制选择器与预览 | 连接设备，录制或点选一个具有唯一 ID 的控件，查看匹配数及生成的 YAML。开启预览和主机录屏，回放后查看 MP4 和设备释放回执。 [录制说明](user-guide.md) |
 | ArkWeb 多页面 | 在包含两个 WebView 的调试样例上分别指定页面。交叉配置 ID 与 URL 时，检查原生树回退结果。 [ArkWeb 样例](../examples/arkweb-probe/README.md) |
-| 批量执行与鸿测接入 | 查看 JUnit、截图和会话状态。用同一设备状态目录配置 CI 与鸿测 Worker，核对占用期间的拒绝以及释放后的接续执行。 [通用 CI](ci.md) · [鸿测 Agent](https://gitcode.com/HarmonyPandaWorkshop/hongce-agent) |
+| 批量执行与鸿测接入 | 查看 JUnit、截图和会话状态。用同一设备状态目录配置 CI 与鸿测 Worker，核对占用期间的拒绝以及释放后的接续执行。 [通用 CI](ci.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent) |
 
 [v0.1.3 发行说明](releases/0.1.3.md)

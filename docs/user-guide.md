@@ -21,7 +21,7 @@ Maestro HarmonyOS 让电脑按照 YAML 测试脚本操作鸿蒙应用：启动�
 
 ## 安装方式和前置条件
 
-首次使用可下载已发布的 **CLI、VSIX 或便携包**，按对应版本的安装说明校验文件并配置工具。便携包包含源码、脚本和 CLI，从包内 `source` 运行脚本时用 `-CliDir ../cli` 指定随包分发。 [发行页](https://gitcode.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+首次使用可下载已发布的 **CLI、VSIX 或便携包**，按对应版本的安装说明校验文件并配置工具。便携包包含源码、脚本和 CLI，从包内 `source` 运行脚本时用 `-CliDir ../cli` 指定随包分发。 [发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 需要开发或自行构建时，按下文获取固定 Maestro 上游版本、应用适配补丁，再构建 CLI 与 VSIX。下文构建步骤及默认 CLI 路径按源码工作区编写。仅安装普通 Maestro 分发包不能替代本项目的适配版本。
 
@@ -57,7 +57,7 @@ Maestro HarmonyOS 让电脑按照 YAML 测试脚本操作鸿蒙应用：启动�
 在准备存放项目的目录执行：
 
 ```powershell
-git clone https://gitcode.com/HarmonyPandaWorkshop/maestro-harmonyos.git
+git clone https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos.git
 if ($LASTEXITCODE -ne 0) { throw '仓库获取失败。' }
 Set-Location ./maestro-harmonyos
 

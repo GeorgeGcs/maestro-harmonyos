@@ -2,7 +2,7 @@
 
 这里的单页 Flow 根据固定版本的官方源码编写。2026-11-03，输入和弹窗用例在 API 26 平板和一台手机上各通过一次；原按钮用例在两台设备上都未通过 Toast 可见性断言。新增的按钮样式用例在手机上固定版本单 Flow 20/20 轮首次通过、每轮清理完成。平板结果见[平板记录](../../../docs/progress/2026-11-03-hmos.md)，手机结果见[手机记录](../../../docs/progress/2026-11-03-phone.md)，重复验证见[稳定性记录](../../../docs/progress/2026-11-03-hmos-stability.md)。
 
-源码版本固定为 [`7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6`](https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos/tree/7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6)。获取和构建方法见[样例说明](../README.md)。原工程包名为 `com.huawei.hmos.sample`，手机和平板使用 `phone` 模块的 `EntryAbility`。如果签名时修改了包名，需要同步修改 Flow 的 `appId`。
+源码版本固定为 [`7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6`](https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos/tree/7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6)。获取和构建方法见[样例说明](../README.md)。原工程包名为 `com.huawei.hmos.sample`，手机和平板使用 `phone` 模块的 `EntryAbility`。如果签名时修改了包名，需要同步修改 Flow 的 `appId`。
 
 ## 完整场景套件
 
