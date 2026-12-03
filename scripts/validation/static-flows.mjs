@@ -9,7 +9,7 @@ const execute = promisify(execFile);
 
 export async function javaExecutable(environment) {
   if (environment.JAVA_HOME) return path.resolve(environment.JAVA_HOME, 'bin/java.exe');
-  const { stdout } = await execute('where.exe', ['java.exe'], { windowsHide: true, timeout: 10000, maxBuffer: 65536 });
+  const { stdout } = await execute('where.exe', ['java.exe'], { env: environment, windowsHide: true, timeout: 10000, maxBuffer: 65536 });
   const file = stdout.trim().split(/\r?\n/)[0];
   requireValue(file && path.isAbsolute(file), 'A direct JDK 17+ Java executable is required; configure JAVA_HOME.');
   return file;
@@ -27,7 +27,7 @@ export async function inspectFlows(projectRoot, sourceRoot, flows, sources, outp
   let stdout = '', stderr = '', failure = null;
   try {
     ({ stdout, stderr } = await execute(java, ['-Dfile.encoding=UTF-8', '--class-path', path.join(library, '*'), helper, requestPath, responsePath],
-      { cwd: projectRoot, windowsHide: true, timeout: 20000, maxBuffer: 2 * 1024 * 1024 }));
+      { cwd: projectRoot, env: environment, windowsHide: true, timeout: 20000, maxBuffer: 2 * 1024 * 1024 }));
   } catch (error) { stdout = error.stdout ?? ''; stderr = error.stderr ?? ''; failure = error; }
   const stdoutPath = path.join(outputDirectory, 'static-parser.stdout.log'), stderrPath = path.join(outputDirectory, 'static-parser.stderr.log');
   await fs.writeFile(stdoutPath, stdout, { flag: 'wx' }); await fs.writeFile(stderrPath, stderr, { flag: 'wx' });

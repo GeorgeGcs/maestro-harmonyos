@@ -3,11 +3,22 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import os from 'node:os';
+import { javaExecutable } from '../validation/static-flows.mjs';
 import { freezePlan, minimumCount, checkFrozen } from '../validation/plan.mjs';
 import { startBatch, importBatch, finishPlan, reviewPlan } from '../validation/main.mjs';
 import { verifyTrace } from '../validation/retry-evidence.mjs';
 import { hash, hashFile, readJson } from '../validation/io.mjs';
 import { fixturePlan, fixtureRuntime, fixturePreparation, writeMatrixFixture, traceFixture, json } from './validation-fixture.mjs';
+
+test('static Flow inspection resolves Java from the supplied Windows PATH', { skip: process.platform !== 'win32' }, async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-java-path-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const executable = path.join(directory, 'java.exe');
+  await fs.writeFile(executable, '');
+  const environment = { SystemRoot: process.env.SystemRoot, PATH: [directory, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter) };
+  assert.equal(await javaExecutable(environment), executable);
+});
 
 async function setup(t, options = {}, modify = () => {}) {
   const testRoot = path.resolve('artifacts/validation-unit-tests'); await fs.mkdir(testRoot, { recursive: true });
