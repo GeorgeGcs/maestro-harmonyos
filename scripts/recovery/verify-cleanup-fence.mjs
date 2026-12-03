@@ -1,12 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { readBytes } from '../validation/io.mjs';
+import { readBytes, samePath as same } from '../validation/io.mjs';
 import { parseMaintenanceJson } from './verify-maintenance.mjs';
 import { hash, requireValue, uuid, fields, fenceScope, fenceArguments, confirmedPhase, splitInventory } from './cleanup-fence-scripts.mjs';
 
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-const same = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const phases = ['prepared', 'claimed', 'cleaned', 'complete'];
 const gateFields = 'schemaVersion deviceId ownerSessionId state journalPath updatedAt closeFailure reportPath reportSha256 requiresRecovery uncertainReason unresolvedRecording cleanupFence retainedFences';
 const supportedClasses = new Set(['c1de9567295e53022f9a2422593c5b7516b30bef4a66de956ff8d510fc20b0ac',
