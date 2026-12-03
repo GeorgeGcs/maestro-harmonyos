@@ -8,7 +8,7 @@ import { finished } from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient } from './client.mjs';
 import { readAttemptDocument, verifyEvidence } from './evidence.mjs';
-import { runWorkflow, saveJson } from './workflow.mjs';
+import { runWorkflow, saveJson, workflowExitCode } from './workflow.mjs';
 import { flowEnvironment, prepareHandoff, verifyHandoff } from './handoff.mjs';
 
 const help = `Usage:
@@ -127,7 +127,7 @@ async function main() {
       recoveryRoot: values['recovery-root'], invocationId, timeoutMs, onHandoff: handoff,
       onEvent: value => process.stdout.write(JSON.stringify(value) + '\n') });
     process.stdout.write(`Result: ${summary.status}\nSummary: ${path.join(directory, 'summary.json')}\n`);
-    process.exitCode = summary.status === 'passed' || (summary.status === 'cancelled' && cancelAfterMs !== undefined && summary.session?.data.handoffReady) ? 0 : 1;
+    process.exitCode = workflowExitCode(summary);
   } finally {
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
     await client.close(); diagnostics.end(); await finished(diagnostics);

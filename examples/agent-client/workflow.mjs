@@ -9,6 +9,10 @@ const terminal = new Set(['passed', 'failed', 'blocked', 'cancelled', 'unknown']
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+export function workflowExitCode(summary) {
+  return summary.status === 'passed' || (summary.status === 'cancelled' && summary.cancelDemoCompleted === true) ? 0 : 1;
+}
+
 export async function saveJson(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = path.join(path.dirname(file), `.pending-${randomUUID()}`);
@@ -54,7 +58,7 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
   try { await reservation.writeFile(JSON.stringify({ invocationId, deviceId, appId, abilityName, moduleName, plans }, null, 2)); await reservation.sync(); }
   finally { await reservation.close(); }
   const summary = { invocationId, directory, status: 'unknown', preflight: null, preflights: [], attempts: [], session: null,
-    recovery: [], handoff: null, bridgeExit: null, errors: [] };
+    recovery: [], handoff: null, bridgeExit: null, errors: [], cancelDemoCompleted: false };
   let sessionId; let active; let stopping = signal?.aborted === true; let stopReason = stopping ? 'user' : null;
   let methods = new Set();
   const config = { deviceId, appId, abilityName, artifactsDir: registry, ...(moduleName ? { moduleName } : {}) };
@@ -215,6 +219,7 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
     summary.errors.push(failure(error, 'workflow')); event('error', { message: error.message });
     if (summary.status !== 'blocked') summary.status = 'unknown';
   } finally {
+    let demoReleased = false;
     if (sessionId) {
       try {
         await cancelActive(); // No-op after a confirmed terminal action.
@@ -227,11 +232,15 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
         const released = sessionData(summary.session, sessionId);
         await saveJson(path.join(directory, 'released.json'), summary.session);
         event('released', { cleanup: released.cleanup.state, handoffReady: released.handoffReady });
+        const last = summary.attempts.at(-1);
+        demoReleased = stopReason === 'demo' && released.handoffReady && summary.status === 'cancelled' &&
+          last?.params.action.type === 'assertVisible' && last.verification != null &&
+          ['accepted', 'already_requested'].includes(last.cancelAck?.data.acceptance);
         if (!released.handoffReady) { summary.status = 'unknown'; summary.errors.push({ phase: 'release', message: 'Device handoff remains blocked; no subsequent CLI was started.' }); }
-        else if (onHandoff && stopReason !== 'user' && (summary.status === 'passed' || (summary.status === 'cancelled' && stopReason === 'demo'))) {
+        else if (onHandoff && stopReason !== 'user' && (summary.status === 'passed' || demoReleased)) {
           summary.handoff = await onHandoff({ directory, deviceId, signal });
           const status = summary.handoff.result?.data.status;
-          if (status && terminal.has(status) && status !== 'passed') summary.status = status;
+          if (status && terminal.has(status) && status !== 'passed') { summary.status = status; demoReleased = false; }
           else if (summary.handoff.exitCode !== 0 || summary.handoff.confirmed === false) summary.status = 'unknown';
         }
       } catch (error) { summary.errors.push(failure(error, 'release or recovery')); summary.status = 'unknown'; }
@@ -239,6 +248,7 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
     signal?.removeEventListener('abort', stop);
     summary.bridgeExit = await client.close();
     if (summary.bridgeExit.forced || (sessionId && summary.bridgeExit.code !== 0)) summary.status = 'unknown';
+    summary.cancelDemoCompleted = demoReleased && stopReason === 'demo' && summary.status === 'cancelled';
     await saveJson(path.join(directory, 'summary.json'), summary);
   }
   return summary;

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient, RequestTimeoutError } from '../client.mjs';
 import { confinedFile, readAttemptDocument, verifyEvidence } from '../evidence.mjs';
-import { runWorkflow } from '../workflow.mjs';
+import { runWorkflow, workflowExitCode } from '../workflow.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./fake-bridge.mjs', import.meta.url));
 const testArtifacts = fileURLToPath(new URL('../../../artifacts/agent-client-tests/', import.meta.url));
@@ -156,11 +156,22 @@ test('cancel demonstration waits for recovery proof and keeps original cancelled
   let handedOff = false;
   const result = await runWorkflow(configuration(f, { cancelAfterMs: 0, onHandoff: async () => { handedOff = true; return { exitCode: 0 }; } }));
   assert.equal(result.status, 'cancelled'); assert(handedOff);
+  assert.equal(workflowExitCode(result), 0);
   assert.equal(result.attempts.length, 1); assert.equal(result.attempts[0].result.data.cleanup.state, 'unknown');
   assert.equal(result.session.data.cleanup.state, 'complete'); assert.equal(result.recovery[0].data.state, 'complete');
   const methods = (await f.requests()).map(request => request.method);
   assert(methods.indexOf('agent.cancel') < methods.indexOf('agent.release'));
   assert(methods.indexOf('agent.release') < methods.indexOf('agent.recover'));
+});
+
+test('cancellation of the subsequent CLI is a nonzero outcome even after the demonstration', async t => {
+  const f = await fixture(t, 'cancel-recover');
+  const result = await runWorkflow(configuration(f, { cancelAfterMs: 0,
+    onHandoff: async () => ({ exitCode: 1, confirmed: false, result: { data: { status: 'cancelled' } } }) }));
+  assert.equal(result.session.data.handoffReady, true);
+  assert.equal(result.attempts[0].cancelAck.data.acceptance, 'accepted');
+  assert.equal(result.status, 'cancelled');
+  assert.equal(workflowExitCode(result), 1);
 });
 
 test('recovery may outlast the ordinary request budget but cannot extend the caller budget', async t => {
@@ -220,9 +231,10 @@ test('a correctly hashed audit must match the response owner, state, counters an
 test('user stop cancels only its attempt and never starts handoff', async t => {
   const f = await fixture(t, 'cancel-recover');
   const abort = new AbortController();
-  const result = await runWorkflow(configuration(f, { signal: abort.signal, onEvent: event => { if (event.name === 'submitted') abort.abort(); },
+  const result = await runWorkflow(configuration(f, { signal: abort.signal, cancelAfterMs: 60_000, onEvent: event => { if (event.name === 'submitted') abort.abort(); },
     onHandoff: () => { throw new Error('Ctrl+C must not start another process'); } }));
   assert.equal(result.status, 'cancelled'); assert.equal(result.handoff, null);
+  assert.equal(workflowExitCode(result), 1);
   const sent = await f.requests();
   const action = sent.find(request => request.method === 'agent.action');
   const cancel = sent.find(request => request.method === 'agent.cancel');

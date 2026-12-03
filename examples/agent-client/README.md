@@ -107,7 +107,7 @@ node examples/agent-client/run.mjs `
 
 没有发生的阶段不会生成对应文件。证据校验包括尝试归属、真实路径边界、可用文件的 SHA-256，以及失败步骤与索引的关联。声明为可用的文件实际缺失或校验不通过时，汇总保留 `unknown` 和原结果；索引明确声明的缺失证据另行计数，不冒充已经取得材料。
 
-先看 `summary.json` 的 `status`，再看原尝试的 `status/error/effects/cleanup` 和会话 `handoffReady`。退出 0 也可能表示取消演示已完成，不代表断言通过。恢复成功不改写原尝试的取消、失败或未知结论。
+先看 `summary.json` 的 `status`，再看原尝试的 `status/error/effects/cleanup` 和会话 `handoffReady`。取消演示完成后，汇总记录 `cancelDemoCompleted: true`，进程退出 0，原断言仍记为取消。手动中断或后续 CLI 被取消时，进程以非零状态退出。
 
 对于通过独立 `harmonyos-recovery` 入口完成的维护，可用 `maintenance.mjs` 导出的 `verifyMaintenanceReport({ deviceId, recoveryRoot, createdAt, responsePath })` 核验保存的完整响应和磁盘证据。`createdAt` 使用原作业创建时间，`recoveryRoot` 来自调用方已知的配置，不能从待验证响应中推断。该函数不发送 RPC、不自动恢复或执行设备动作。返回的 `releaseConfirmed` 只表示维护释放证据完整，原用例结果仍为未知；下一次执行需要重新取得设备锁。普通 `runWorkflow` 不会自行触发重启维护。详见[维护说明](../../docs/session-maintenance.md)。
 
