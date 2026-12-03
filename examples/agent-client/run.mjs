@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
 import { finished } from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { AgentClient, validateDocument } from './client.mjs';
-import { verifyEvidence } from './evidence.mjs';
+import { AgentClient } from './client.mjs';
+import { readAttemptDocument, verifyEvidence } from './evidence.mjs';
 import { runWorkflow, saveJson } from './workflow.mjs';
 import { flowEnvironment, prepareHandoff, verifyHandoff } from './handoff.mjs';
 
@@ -112,9 +112,8 @@ async function main() {
     finally { clearTimeout(timer); signal?.removeEventListener('abort', terminate); log.end(); await finished(log); }
     const result = { exitCode, terminated, runId, attemptId, result: null, verification: null, confirmed: false };
     try {
-      const base = path.join(root, 'runs', runId, attemptId);
-      result.result = validateDocument(JSON.parse(await fsp.readFile(path.join(base, 'result.json'), 'utf8')), 'runResult');
-      const evidence = JSON.parse(await fsp.readFile(path.join(base, 'evidence-index.json'), 'utf8'));
+      result.result = await readAttemptDocument(root, runId, attemptId, 'runResult');
+      const evidence = await readAttemptDocument(root, runId, attemptId, 'evidenceIndex');
       result.verification = await verifyEvidence(result.result, evidence, root);
       result.confirmed = !terminated && exitCode === 0 && result.result.data.cleanup.state === 'complete' && result.result.data.status === 'passed';
     } catch (error) { result.reason = error.message; }

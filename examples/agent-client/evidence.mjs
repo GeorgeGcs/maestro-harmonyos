@@ -49,6 +49,28 @@ export async function confinedFile(base, relative, maxBytes = metadataLimit) {
   } finally { await file.close(); }
 }
 
+/** Disk handoff metadata is produced by a separate CLI process. Bound its shape before parsing. */
+export async function readAttemptDocument(root, runId, attemptId, kind) {
+  const names = { runResult: 'result.json', evidenceIndex: 'evidence-index.json' };
+  if (!uuid.test(runId) || !uuid.test(attemptId) || !Object.hasOwn(names, kind)) throw new Error('Invalid attempt metadata identity.');
+  const bytes = await confinedFile(root, `runs/${runId}/${attemptId}/${names[kind]}`, metadataLimit);
+  let depth = 0, delimiters = 0, quoted = false, escaped = false;
+  for (const byte of bytes) {
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (byte === 92) escaped = true;
+      else if (byte === 34) quoted = false;
+    } else if (byte === 34) quoted = true;
+    else if (byte === 123 || byte === 91) { depth++; delimiters++; }
+    else if (byte === 125 || byte === 93) depth--;
+    else if (byte === 44 || byte === 58) delimiters++;
+    if (depth > 64 || delimiters > 250_000) throw new Error('Attempt metadata exceeds the structure limit.');
+  }
+  const document = validateDocument(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), kind);
+  if (document.data.runId !== runId || document.data.attemptId !== attemptId) throw new Error('Attempt metadata identifies another invocation.');
+  return document;
+}
+
 /** Validates concrete references, not just JSON shape. Uses only this attempt's declared output root. */
 export async function verifyEvidence(result, index, artifactsRoot, { maxTotalBytes = evidenceTotalLimit } = {}) {
   if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0 || maxTotalBytes > evidenceTotalLimit) throw new Error('Invalid evidence budget.');
