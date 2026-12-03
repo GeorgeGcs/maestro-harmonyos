@@ -75,8 +75,25 @@ export async function zip(mode, archive, directory, pwsh = 'pwsh') {
     { windowsHide: true, timeout: 300_000, maxBuffer: 1024 * 1024 });
 }
 export async function gitBlob(file) {
-  const bytes = await fs.readFile(file);
-  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const handle = await fs.open(file, 'r');
+  try {
+    const stat = await handle.stat();
+    requireValue(stat.isFile() && stat.size <= 2 ** 31, 'Git blob exceeds the bundle file budget or is not a file.');
+    const hash = createHash('sha1').update(`blob ${stat.size}` + '\0');
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (!bytesRead) break;
+      total += bytesRead;
+      requireValue(total <= stat.size, 'Git blob grew during hashing.');
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    requireValue(total === stat.size, 'Git blob shrank during hashing.');
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
 }
 export async function verifyDirectory(directory) {
   const read = await readMetadata(path.join(directory, 'manifest.json')), value = read.value;
