@@ -271,7 +271,7 @@ async function recheckResults(state, plan) {
     await importBatch({ batchId: batch.batchId, matrixExitCode: batch.matrixExitCode }, { state, plan });
   } else for (const slot of state.slots.filter(slot => slot.batchId === batch.batchId)) {
     Object.assign(slot, { firstPassStatus: slot.status === 'not-run' ? 'not_run' : 'unknown', finalPass: false,
-      evidenceComplete: false, coverageComplete: false, retryComplete: false, videoComplete: false,
+      evidenceComplete: false, coverageComplete: false, retryComplete: false, videoComplete: !plan.evidencePolicy.requireVideo,
       ...(hasRuntimeContract(plan) ? { runtimeVerification: { state: 'unknown', reason: 'No retained matrix invocation.' } } : {}) });
   }
 }

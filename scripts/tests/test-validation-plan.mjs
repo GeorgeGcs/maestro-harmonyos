@@ -585,6 +585,16 @@ for (const mode of ['unknown-execution-cleanup', 'missing-receipt', 'zero-exit']
   });
 }
 
+test('unfinished batches preserve the frozen video requirement on recheck', async t => {
+  for (const required of [false, true]) {
+    const context = await setup(t, { repeat: 1 }, plan => { plan.evidencePolicy.requireVideo = required; });
+    await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
+    const state = (await readJson(context.summaryPath)).value;
+    assert.equal(state.slots[0].videoComplete, !required);
+    assert.equal(state.slots[0].evidenceComplete, false);
+  }
+});
+
 test('duplicate matrix sources cannot replace a frozen suite dependency', async t => {
   const context = await setup(t, { repeat: 1, mode: 'suite' }, async plan => {
     await fs.writeFile(path.join(plan.units[0].entry, 'helper.js'), 'output.fixture = true');
