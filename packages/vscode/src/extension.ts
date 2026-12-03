@@ -52,6 +52,8 @@ class Recorder implements vscode.Disposable {
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
   private highlightRequest = '';
+  private decorationRevision = 0;
+  private liveSource?: { attempt: string; snapshot: string; bytes: Promise<Buffer | undefined> };
   private readonly syntaxDiagnostics = vscode.languages.createDiagnosticCollection('maestro-syntax');
   private readonly syntaxChecks = new Map<string, AbortController>();
   private readonly editorListeners = [
@@ -604,46 +606,62 @@ class Recorder implements vscode.Disposable {
   private matchesSource(file: string, source: string): boolean {
     return path.relative(source, file) === '';
   }
+  private sourceBytes(attempt: string, source: StepSource): Promise<Buffer | undefined> {
+    const cached = this.liveSource;
+    if (cached && cached.attempt === attempt && cached.snapshot === source.snapshot) return cached.bytes;
+    const bytes = sourceSnapshot(attempt, source).then(file => file ? boundedRead(file, 4 * 1024 * 1024) : undefined);
+    this.liveSource = { attempt, snapshot: source.snapshot, bytes };
+    // A just-started Flow can announce its source before the snapshot is visible.
+    const forget = () => { if (this.liveSource?.bytes === bytes) this.liveSource = undefined; };
+    void bytes.then(value => { if (!value) forget(); }, forget);
+    return bytes;
+  }
   private decorate(): void {
-    const step = this.run?.active ? this.run.progress.current : undefined;
+    void this.decorateCurrent(++this.decorationRevision).catch(error => this.output.appendLine(errorMessage(error)));
+  }
+  private async decorateCurrent(revision: number): Promise<void> {
+    const run = this.run, attempt = run?.attempt;
+    const step = run?.active ? run.progress.current : undefined;
     const source = step?.source;
+    const bytes = source && attempt ? await this.sourceBytes(attempt.attemptDir, source) : undefined;
+    if (this.disposed || revision !== this.decorationRevision) return;
+    let visible = false;
     for (const editor of vscode.window.visibleTextEditors) {
       const document = editor.document;
-      const snapshot = this.run?.attempt && source ? path.join(this.run.attempt.attemptDir, source.snapshot) : undefined;
+      const snapshot = attempt && source ? path.join(attempt.attemptDir, source.snapshot) : undefined;
       const match = source && document.uri.scheme === 'file' &&
-        (this.matchesSource(document.uri.fsPath, source.identity) || (snapshot && this.matchesSource(document.uri.fsPath, snapshot))) &&
-        replayFileHash(Buffer.from(document.getText(), 'utf8')) === source.sha256;
-      if (match) {
-        const line = document.lineAt(document.positionAt(source.offset).line).range;
+        (this.matchesSource(document.uri.fsPath, source.identity) || (snapshot && this.matchesSource(document.uri.fsPath, snapshot)));
+      const lineNo = match && bytes && source ? verifiedYamlLine(bytes, document.getText(), source.offset, source.sha256) : undefined;
+      if (step && lineNo !== undefined) {
+        visible = true;
+        const line = document.lineAt(lineNo).range;
         editor.setDecorations(this.activeLine, [line]);
         if (this.highlightRequest !== step.id) editor.revealRange(line, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
       } else editor.setDecorations(this.activeLine, []);
     }
-    if (source && this.highlightRequest !== step.id && this.panel?.visible) {
+    if (bytes && source && this.highlightRequest !== step.id && this.panel?.visible) {
       this.highlightRequest = step.id;
-      if (!vscode.window.visibleTextEditors.some(editor => this.matchesSource(editor.document.uri.fsPath, source.identity) &&
-          replayFileHash(Buffer.from(editor.document.getText(), 'utf8')) === source.sha256)) {
-        void this.showSource(source, true).catch(error => this.output.appendLine(errorMessage(error)));
-      }
+      if (!visible) await this.showSource(source, true);
     }
   }
   private async showSource(source: StepSource, follow = false): Promise<void> {
     const run = this.run, attempt = run?.attempt;
     if (!attempt) return;
-    let file: string | undefined = source.identity;
-    try {
-      const open = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'file' && this.matchesSource(document.uri.fsPath, source.identity));
-      const bytes = open ? Buffer.from(open.getText(), 'utf8') : await boundedRead(file, 4 * 1024 * 1024);
-      if (replayFileHash(bytes) !== source.sha256) file = undefined;
-    } catch { file = undefined; }
-    file ??= await sourceSnapshot(attempt.attemptDir, source);
-    if (!file || this.run !== run || (follow && (!run.active || run.progress.current?.source !== source))) return;
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    if (replayFileHash(Buffer.from(document.getText(), 'utf8')) !== source.sha256) return;
-    if (follow && (!run.active || run.progress.current?.source !== source)) return;
-    const line = document.lineAt(document.positionAt(source.offset).line).range;
-    await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: follow, preview: follow, selection: line });
-    this.decorate();
+    const bytes = await this.sourceBytes(attempt.attemptDir, source);
+    if (!bytes) return;
+    const current = () => this.run === run && (!follow || (run.active && run.progress.current?.source === source));
+    const snapshot = await sourceSnapshot(attempt.attemptDir, source);
+    for (const file of [source.identity, snapshot]) {
+      if (!current() || !file) return;
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then(value => value, () => undefined);
+      if (!document || !current()) continue;
+      const line = verifiedYamlLine(bytes, document.getText(), source.offset, source.sha256);
+      if (line === undefined) continue;
+      await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: follow,
+        preview: follow, selection: document.lineAt(line).range });
+      this.decorate();
+      return;
+    }
   }
   private async message(message: unknown): Promise<void> {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
