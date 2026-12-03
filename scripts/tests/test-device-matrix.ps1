@@ -331,6 +331,14 @@ exit $exitCode
     Assert-Test ($native.Error -match 'timed out' -and $clock.Elapsed.TotalSeconds -lt 8) 'A probe was not bounded by its timeout.'
     $passed++
 
+    $ProbeTimeoutSeconds = 10
+    $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+    foreach ($stream in @('stdout', 'stderr')) {
+        $overLimit = Invoke-MatrixNative $node @('-e', ("process." + $stream + ".write('x'.repeat(4*1024*1024+1))"))
+        Assert-Test ($overLimit.Error -match '4 MiB' -and -not $overLimit.Stdout -and -not $overLimit.Stderr) 'Unbounded probe output.'
+        $passed++
+    }
+
     $testParseErrors = $null
     [Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$testParseErrors) | Out-Null
     Assert-Test ($testParseErrors.Count -eq 0) 'Matrix test script has syntax errors.'

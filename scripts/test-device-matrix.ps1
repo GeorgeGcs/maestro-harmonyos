@@ -96,15 +96,27 @@ function Invoke-MatrixNative {
         $process.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
         $process.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
         $null = $process.Start()
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit($ProbeTimeoutSeconds * 1000)) { throw 'Probe timed out.' }
+        $streams = foreach ($reader in @($process.StandardOutput, $process.StandardError)) {
+            $buffer = [char[]]::new(8192)
+            @{ Reader = $reader; Buffer = $buffer; Text = [Text.StringBuilder]::new()
+                Pending = $reader.ReadAsync($buffer, 0, $buffer.Length) }
+        }
+        while ($null -ne $streams[0].Pending -or $null -ne $streams[1].Pending) {
+            $remaining = $ProbeTimeoutSeconds * 1000 - [int]$timer.ElapsedMilliseconds
+            $pending = [Threading.Tasks.Task[]]@($streams | ForEach-Object { if ($null -ne $_.Pending) { ,$_.Pending } })
+            if ($remaining -le 0 -or [Threading.Tasks.Task]::WaitAny($pending, $remaining) -lt 0) { throw 'Probe timed out while reading output.' }
+            foreach ($stream in $streams) {
+                if ($null -eq $stream.Pending -or -not $stream.Pending.IsCompleted) { continue }
+                $count = $stream.Pending.GetAwaiter().GetResult()
+                if ($count -eq 0) { $stream.Pending = $null; continue }
+                if ($stream.Text.Length + $count -gt 4MB) { throw 'Probe output exceeded the 4 MiB character limit.' }
+                $null = $stream.Text.Append($stream.Buffer, 0, $count)
+                $stream.Pending = $stream.Reader.ReadAsync($stream.Buffer, 0, $stream.Buffer.Length)
+            }
+        }
         $remaining = [Math]::Max(0, $ProbeTimeoutSeconds * 1000 - [int]$timer.ElapsedMilliseconds)
-        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), $remaining)) { throw 'Probe timed out while reading output.' }
-        $outputText = $stdout.GetAwaiter().GetResult()
-        $errorText = $stderr.GetAwaiter().GetResult()
-        if ($outputText.Length -gt 4MB -or $errorText.Length -gt 4MB) { throw 'Probe output exceeded the 4 MiB character limit.' }
-        return [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $outputText; Stderr = $errorText; Error = $null }
+        if (-not $process.WaitForExit($remaining)) { throw 'Probe timed out.' }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $streams[0].Text.ToString(); Stderr = $streams[1].Text.ToString(); Error = $null }
     } catch {
         return [pscustomobject]@{ ExitCode = $null; Stdout = ''; Stderr = ''; Error = $_.Exception.Message }
     } finally {
