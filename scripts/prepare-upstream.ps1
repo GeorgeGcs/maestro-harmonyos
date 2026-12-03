@@ -15,8 +15,20 @@ if ([IO.Path]::IsPathRooted($upstreamSpec.checkoutPath)) { throw 'The checkout p
 $upstreamRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.upstream'))
 $checkoutPath = [IO.Path]::GetFullPath((Join-Path $projectRoot $upstreamSpec.checkoutPath))
 $allowedPrefix = $upstreamRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-if (-not $checkoutPath.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+if (-not $checkoutPath.StartsWith($allowedPrefix, [StringComparison]::Ordinal)) {
     throw 'The checkout must remain inside this repository .upstream directory.'
+}
+
+# Check existing ancestors even when the checkout has not been created yet.
+$cursor = Join-Path $checkoutPath '.git'
+while ($cursor -cne $projectRoot) {
+    try { $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { $item = $null }
+    if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The upstream checkout path must not contain a symbolic link or junction.'
+    }
+    if ($null -ne $item -and -not $item.PSIsContainer) { throw 'Upstream checkout components must be directories.' }
+    $cursor = [IO.Path]::GetDirectoryName($cursor)
 }
 
 function Invoke-UpstreamGit {
