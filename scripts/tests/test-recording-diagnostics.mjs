@@ -505,6 +505,16 @@ for (const [name, uri] of [
   });
 }
 
+test('separate case-sensitive recording paths retain their own bindings', { skip: process.platform === 'win32' }, async () => {
+  const fixture = await makeFixture({ count: 2, edit(f) {
+    f.videos[1].relative = f.videos[0].relative.replace('video-', 'Video-');
+    f.bindings[1].outputPath = path.join(f.baseDir, f.videos[1].relative);
+  } });
+  const report = await collect(fixture);
+  assert.ok(report.recordings.every(value => value.video.state === 'available'));
+  assert.equal(report.recordings.length, 2);
+});
+
 test('two recording contexts bound to one output file make that video ambiguous', async () => {
   const fixture = await makeFixture({ count: 2, edit(f) {
     f.bindings[1].outputPath = f.bindings[0].outputPath; f.videos.pop();
