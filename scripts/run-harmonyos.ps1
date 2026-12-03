@@ -237,7 +237,14 @@ try {
         $preserved = $false
         try { $preserved = $launcherEncoding.GetString($launcherEncoding.GetBytes($value)) -ceq $value } catch [Text.EncoderFallbackException] { }
         if (-not $preserved) {
-            throw ('Java launcher encoding ' + $launcherEncoding.WebName + ' cannot preserve a command-line value. Put this text directly in a UTF-8 YAML Flow instead of -Env. No device command was run.')
+            $hint = switch -CaseSensitive ($value) {
+                $resolvedFlow { 'Move or rename the file or directory passed to -FlowPath using characters supported by this encoding.'; break }
+                $artifactDirectory { 'Choose an -Artifacts directory with a path supported by this encoding.'; break }
+                $agentDirectory { 'Choose an -AgentRoot directory with a path supported by this encoding.'; break }
+                (Join-Path $libraryDirectory '*') { 'Choose a -CliDir with a path supported by this encoding.'; break }
+                default { 'Use characters supported by this encoding on the command line. For -Env text, write the value directly in the UTF-8 YAML Flow.' }
+            }
+            throw ('Java launcher encoding ' + $launcherEncoding.WebName + ' cannot preserve a command-line value. ' + $hint + ' No device command was run.')
         }
     }
     $null = [IO.Directory]::CreateDirectory($artifactDirectory)

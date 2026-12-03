@@ -59,7 +59,7 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 `FlowPath` 可指向单个 YAML 或流程目录。多设备时加 `-DeviceId`；`-Artifacts` 指定输出根目录。脚本不会构建或安装应用，保留 CLI 的退出码，退出时恢复当前进程环境。`APP_ID` 由 `BundleId` 设置。默认关闭匿名统计。
 
-脚本直接启动 Java，避免 `.bat` 对引号再解析；已验证 PowerShell 7 和 Windows PowerShell 5.1。部分 Windows/JDK 17 的启动器会损坏系统编码以外的字符（如 emoji），脚本会在操作设备前拒绝这类参数。此类输入可直接写在 UTF-8 YAML 中。
+脚本直接启动 Java，以保留命令行中的引号。已在 PowerShell 7 和 Windows PowerShell 5.1 中验证。部分 Windows/JDK 17 启动器无法传入当前系统编码以外的字符。遇到编码报错时，如果字符在 `-Env` 的值中，可把文字直接写进 UTF-8 YAML。如果字符在 Flow、CLI 或产物路径中，需改用启动器能表示的目录名和文件名，并更新相应参数。脚本在派发设备命令前完成这项检查。
 
 ## 选择设备与应用
 

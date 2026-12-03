@@ -240,9 +240,12 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
     $charsetName = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'launcher-charset.txt'), $utf8)
     $nativeEncoding = [Text.Encoding]::GetEncoding($charsetName, [Text.EncoderExceptionFallback]::new(), [Text.DecoderExceptionFallback]::new())
     $chineseFlow = Join-Path $fixtureRoot ($unicodeText + '.yaml')
+    $emojiFlow = Join-Path $fixtureRoot ($emojiText + '.yaml')
     Copy-Item -LiteralPath $flowPath -Destination $chineseFlow
+    Copy-Item -LiteralPath $flowPath -Destination $emojiFlow
     foreach ($case in @(
         @{ Name = 'Chinese Flow path'; Text = $unicodeText; Flow = $chineseFlow; Input = $argumentValue }
+        @{ Name = 'Emoji Flow path'; Text = $emojiText; Flow = $emojiFlow; Input = $argumentValue }
         @{ Name = 'Chinese input'; Text = $unicodeText; Flow = $flowPath; Input = $unicodeText }
         @{ Name = 'Emoji input'; Text = $emojiText; Flow = $flowPath; Input = $emojiText }
     )) {
@@ -264,7 +267,8 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
             Assert-Test ($capture[-1] -ceq $case.Flow -and $capture -ccontains ('INPUT_TEXT=' + $case.Input)) "$($case.Name) changed during dispatch."
         } else {
             Assert-Test ($unicodeExit -eq 1) "$($case.Name) was not rejected on $charsetName."
-            Assert-Test (($unicodeOutput | Out-String) -match 'UTF-8 YAML') 'The rejection did not explain the UTF-8 YAML alternative.'
+            $expectedHint = if ($case.Flow -ceq $flowPath) { 'UTF-8 YAML' } else { '-FlowPath' }
+            Assert-Test (($unicodeOutput | Out-String) -match $expectedHint) "$($case.Name) rejection did not explain how to fix the input."
             Assert-Test (-not (Test-Path -LiteralPath $capturePath)) 'Unrepresentable input still started Maestro.'
         }
         Assert-Test ($env:MAESTRO_HARMONYOS_ABILITY -ceq 'caller-ability') 'The launcher did not restore the caller environment.'
