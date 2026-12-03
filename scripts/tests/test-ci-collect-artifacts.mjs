@@ -459,6 +459,7 @@ test('bound receipt collects only its exact snapshot and all owned original vers
   if (mode === 'missing-first') await fs.unlink(path.join(owner, 'recording-originals', archives[0].name));
   if (mode === 'tampered-first') await write(path.join(owner, 'recording-originals', archives[0].name), 'different original A');
   const report = await f.collect(); assert.equal(report.status, mode === 'normal' ? 'complete' : 'incomplete', JSON.stringify(report.issues));
+  assert.equal(report.recoveryEvidence, mode === 'normal' ? 'receipt_snapshot_originals' : 'recording_evidence_incomplete');
   assert.equal(report.files.filter(file => file.path.startsWith('recovery/originals/')).length, 2);
   assert.equal(report.files.find(file => file.path.endsWith(archives[1].name)).status, 'copied');
   assert.equal(report.files.some(file => file.source.endsWith('unregistered.mp4')), false);

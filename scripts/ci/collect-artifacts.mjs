@@ -362,6 +362,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       return;
     }
     if (receipt.schemaVersion === 1) { requireValue(!('recordingResources' in receipt), 'Unexpected v1 recording resources.'); return; }
+    report.recoveryEvidence = 'recording_evidence_incomplete';
     const resource = receipt.recordingResources, snapshotPath = path.join(owner, 'recoveries', recoveryId + '-recordings.json');
     requireValue(resource && samePath(resource.path, snapshotPath) && digest(resource.sha256), 'Invalid recording snapshot reference.');
     await copy(snapshotPath, 'recovery/recordings.json');
@@ -370,6 +371,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       uuid(snapshot.generation) && snapshot.remoteRoot === '/data/local/tmp/maestro-session-' + snapshot.generation && Array.isArray(snapshot.resources) &&
       snapshot.resources.length <= budget.files,
     'Recording snapshot belongs to another owner.');
+    let resourcesComplete = true;
     const ids = new Set();
     for (const recording of snapshot.resources) {
       try {
@@ -386,11 +388,11 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
             const file = path.join(owner, 'recording-originals', original.name), entry = await copy(file, 'recovery/originals/' + original.name);
             reference(path.join(owner, 'recording-originals'), { path: original.name, sha256: original.sha256 });
             requireValue(entry.bytes === original.size, 'Recording original size differs.');
-          } catch (error) { issue('recording_original_not_verified', error.message); }
+          } catch (error) { resourcesComplete = false; issue('recording_original_not_verified', error.message); }
         }
-      } catch (error) { issue('recording_resource_not_verified', error.message); }
+      } catch (error) { resourcesComplete = false; issue('recording_resource_not_verified', error.message); }
     }
-    if (unresolved.length === 0) report.recoveryEvidence = 'receipt_snapshot_originals';
+    if (resourcesComplete && unresolved.length === 0) report.recoveryEvidence = 'receipt_snapshot_originals';
   }
   try {
     // Capture the selected CI tree even when a malformed record prevents following external references.
@@ -486,6 +488,9 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       entry.sourceSha256After = final.sha256;
     } catch (error) { entry.status = 'incomplete'; entry.error = error.message; issue('final_hash_check_failed', error.message, entry.source); }
   }
+  if (report.recoveryEvidence === 'receipt_snapshot_originals' && report.files.some(entry =>
+    (entry.path === 'recovery/receipt.json' || entry.path === 'recovery/recordings.json' || entry.path.startsWith('recovery/originals/')) &&
+    entry.status !== 'copied')) report.recoveryEvidence = 'recording_evidence_incomplete';
   report.finishedAt = new Date().toISOString();
   report.status = report.issues.length === 0 ? 'complete' : 'incomplete';
   await noLinks(output);
