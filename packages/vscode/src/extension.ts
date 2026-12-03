@@ -217,9 +217,13 @@ class Recorder implements vscode.Disposable {
     if (!result.recovered) return;
     this.touchStatus = savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
     this.render();
-    if (savedFile) void vscode.window.showInformationMessage(this.touchStatus, '打开记录').then(action => {
-      if (action === '打开记录') return vscode.commands.executeCommand('vscode.open', vscode.Uri.file(savedFile!));
-    });
+    if (savedFile) {
+      const uri = vscode.Uri.file(savedFile);
+      void this.handle(async () => {
+        const action = await vscode.window.showInformationMessage(this.touchStatus, '打开记录');
+        if (action === '打开记录') await vscode.commands.executeCommand('vscode.open', uri);
+      });
+    }
   }
   async pickTouchRecording(): Promise<void> {
     const files = await vscode.window.showOpenDialog({
