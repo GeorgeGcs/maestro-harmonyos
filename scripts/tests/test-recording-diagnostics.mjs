@@ -505,12 +505,17 @@ for (const [name, uri] of [
   });
 }
 
-test('separate case-sensitive recording paths retain their own bindings', { skip: process.platform === 'win32' }, async () => {
+test('recording paths differing only by case follow the host path identity', async () => {
   const fixture = await makeFixture({ count: 2, edit(f) {
     f.videos[1].relative = f.videos[0].relative.replace('video-', 'Video-');
     f.bindings[1].outputPath = path.join(f.baseDir, f.videos[1].relative);
   } });
   const report = await collect(fixture);
+  if (process.platform === 'win32') {
+    incomplete(report);
+    assert.equal(report.recordings.some(value => value.video.state === 'available'), false);
+    return;
+  }
   assert.ok(report.recordings.every(value => value.video.state === 'available'));
   assert.equal(report.recordings.length, 2);
 });

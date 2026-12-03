@@ -75,7 +75,7 @@ $env:MAESTRO_TEST_POSIX_SHELL = 'D:\tools\Git\bin\bash.exe'
 ./scripts/test-host.ps1 -FullUpstream -Orchestration
 ```
 
-Windows CI 先运行精简测试，再执行上述完整回归；JUnit 分模块归档，并由 `scripts/ci/verify-core-tests.ps1` 核对必测类和跳过项。CI 还会核对源码 fork 与补丁的完整源码树，入口见 [CI 说明](../docs/ci.md#核心回归与源码-fork)。
+Windows CI 先运行精简测试，再执行上述完整回归；JUnit 分模块归档，并由 `scripts/ci/verify-core-tests.ps1` 核对必测类和跳过项。构建 CLI 后再跑 `Agent`、`Scripts`、`Schemas` 三组，包含客户端、取消和设备预约夹具、证据归档相关脚本、协议及发布工具，阶段失败会阻止打包。分组报告和日志在构建输出的 `script-tests/`。使用旧 CLI 的 `Recovery` 批次、编辑器宿主及真机仍有各自的执行环境。CI 还会核对源码 fork 与补丁的完整源码树，入口见 [CI 说明](../docs/ci.md#核心回归与源码-fork)。
 
 锁定的上游使用 Gradle 8.13。`-FullUpstream -Orchestration` 在同一次 Gradle 调用中给两个子任务分别传入 `--tests`。如需复核过滤范围，先运行上面的命令，再从仓库根目录检查本次结果。
 

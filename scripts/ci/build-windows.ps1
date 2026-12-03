@@ -79,6 +79,13 @@ try {
     $cli = Join-Path $upstream 'maestro-cli/build/install/maestro'
     Invoke-BuildStep cli-version { & (Join-Path $cli 'bin/maestro.bat') --version }
     Invoke-BuildStep hap-preparation { & (Join-Path $root 'scripts/tests/test-hap-preparation.ps1') -CliDir $cli }
+    $report.stage = 'script-agent-tests'
+    $testState = Join-Path ([IO.Path]::GetTempPath()) ("maestro-script-tests-" + [guid]::NewGuid().ToString('N'))
+    Invoke-BuildStep script-agent-tests {
+        & (Join-Path $root 'scripts/test-host-suite.ps1') -Group Agent,Scripts,Schemas -JavaHome $env:JAVA_HOME `
+            -BashPath $bash -CliDirectory $cli -TestTempDirectory $testState -OutputDirectory (Join-Path $output 'script-tests')
+    }
+    $report.stage = 'cli'
     Invoke-BuildStep build-snapshot { & node (Join-Path $root 'scripts/ci/snapshot-build.mjs') (Join-Path $output 'build-observed.json') $root }
 
     $report.stage = 'extension'
