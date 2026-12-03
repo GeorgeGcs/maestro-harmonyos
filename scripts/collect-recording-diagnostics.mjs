@@ -351,7 +351,10 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
           Object.assign(video, { state: 'available', bytes: reference.bytes, sha256: reference.sha256 });
         } else {
           // A failed start deletes its empty output. A complete abort trace can describe that absence.
-          const earlyAbort = last?.stage === 'abort' && last.fields.result === 'failed' && !ordered.some(event => ['copy', 'flush'].includes(event.stage) && event.fields.result === 'returned');
+          const beforeCapture = ordered.every(({ stage, fields }) =>
+            ['created', 'service', 'processes', 'captures', 'query', 'abort'].includes(stage) ||
+            (stage === 'start' && ['begin', 'failed'].includes(fields.result)));
+          const earlyAbort = beforeCapture && last?.stage === 'abort' && last.fields.result === 'failed';
           const absent = await missingBoundOutput(base, absolute);
           if (!earlyAbort || !absent) { video.state = 'unindexed'; problem('video_unavailable', 'Bound video is not available in the verified evidence index.'); }
         }
