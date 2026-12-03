@@ -8,7 +8,7 @@ import { buildEvidenceReport, exportRunEvidence } from '../export-run-evidence.m
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function fixture(t, foreignTrace = false) {
+async function fixture(t, { foreignTrace = false, traceVersion = 2 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runId = randomUUID(), attemptId = randomUUID(), flowExecutionId = randomUUID();
@@ -26,7 +26,7 @@ async function fixture(t, foreignTrace = false) {
   const yaml = 'appId: demo.test\n---\n- assertVisible: missing\n';
   const source = await write(`sources/${hash(yaml)}.yaml`, yaml);
   const trace = await write('retry-trace.jsonl', [
-    { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted', runId,
+    { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: traceVersion, event: 'traceStarted', runId,
       attemptId: foreignTrace ? randomUUID() : attemptId, flowExecutionId },
     ...ids.map((stepId, index) => ({ event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + 3,
       retryContext: [{ tryNo: index + 1 }], sourcePath: source.path, sourceSha256: source.sha256,
@@ -68,8 +68,18 @@ test('rejects altered attachment and foreign trace even when copied into the att
   const { attempt } = await fixture(t);
   await fs.writeFile(path.join(attempt, 'step-2.log'), 'foreign log');
   await assert.rejects(buildEvidenceReport(attempt), /Evidence hash differs/);
-  const foreign = await fixture(t, true);
-  await assert.rejects(buildEvidenceReport(foreign.attempt), /trace is not a version 2 trace for this attempt/);
+  const foreign = await fixture(t, { foreignTrace: true });
+  await assert.rejects(buildEvidenceReport(foreign.attempt), /trace.*for this attempt/);
+});
+
+test('exports retained v1 retry evidence and refuses unknown trace versions', async t => {
+  const { attempt, ids } = await fixture(t, { traceVersion: 1 });
+  const report = await buildEvidenceReport(attempt);
+  assert.match(report, /YAML 第 3 行/);
+  assert.match(report, /尝试 2/);
+  assert.ok(report.includes(`log for ${ids[1]}`));
+  const unsupported = await fixture(t, { traceVersion: 3 });
+  await assert.rejects(buildEvidenceReport(unsupported.attempt), /trace.*for this attempt/);
 });
 
 test('exporting from the recorder writes a new offline report and preserves an existing destination', async t => {

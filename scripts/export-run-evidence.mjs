@@ -97,9 +97,9 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   for (const [name, sha256] of traces) {
     const [header, ...lines] = (await read(name, sha256)).toString('utf8').trimEnd().split('\n');
     const trace = JSON.parse(header);
-    if (trace.protocol !== 'maestro.harmonyos.retry-trace' || trace.schemaVersion !== 2 || trace.event !== 'traceStarted' ||
+    if (trace.protocol !== 'maestro.harmonyos.retry-trace' || ![1, 2].includes(trace.schemaVersion) || trace.event !== 'traceStarted' ||
         trace.runId !== result.runId || trace.attemptId !== result.attemptId || !uuid.test(trace.flowExecutionId)) {
-      throw new Error('Step trace is not a version 2 trace for this attempt.');
+      throw new Error('Expected a supported v1 or v2 step trace for this attempt.');
     }
     for (const line of lines) {
       const event = JSON.parse(line);
