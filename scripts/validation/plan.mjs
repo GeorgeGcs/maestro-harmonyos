@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { atomicJson, canonical, digestPattern, hash, hashFile, inside, key, noLinks, readJson, requireValue, samePath, sourceFiles } from './io.mjs';
+import { atomicJson, atomicText, canonical, digestPattern, hash, hashFile, inside, key, noLinks, readJson, requireValue, samePath, sourceFiles } from './io.mjs';
 import { freezeRuntime, checkRuntime } from './runtime.mjs';
 import { inspectFlows } from './static-flows.mjs';
 import { hasRuntimeContract, hasStaticContract, checkStaticInspection, staticInspectionComplete } from './static-plan.mjs';
@@ -228,5 +228,10 @@ export async function saveSummary(file, state, plan) {
     'First pass means no actual extra retry. Planned slots remain in the denominator. Execution, evidence, cleanup and manual review are separate.', '',
     '| Unit | Device | Planned | First pass | Final pass | Unknown | Not run | Qualified |', '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |', ...rows, '',
     'A matrix exit code is preserved even when a numerical threshold is met. See validation-summary.json for every slot and original evidence references.', ''].join('\n');
-  await fs.writeFile(file.replace(/\.json$/, '.md'), text);
+  const markdownPath = file.replace(/\.json$/, '.md');
+  try {
+    await atomicText(markdownPath, text);
+  } catch (error) {
+    process.stderr.write(`Validation summary saved to ${file}. Could not update ${markdownPath}: ${error.message}\n`);
+  }
 }

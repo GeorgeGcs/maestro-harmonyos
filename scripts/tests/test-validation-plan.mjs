@@ -585,6 +585,16 @@ for (const mode of ['unknown-execution-cleanup', 'missing-receipt', 'zero-exit']
   });
 }
 
+test('a Markdown write failure preserves the completed JSON transition', async t => {
+  const context = await setup(t, { repeat: 1 });
+  const markdown = context.summaryPath.replace(/\.json$/, '.md');
+  await fs.unlink(markdown);
+  await fs.mkdir(markdown);
+  await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
+  assert.equal((await readJson(context.summaryPath)).value.status, 'interrupted');
+  assert.deepEqual(await fs.readdir(markdown), []);
+});
+
 test('unfinished batches preserve the frozen video requirement on recheck', async t => {
   for (const required of [false, true]) {
     const context = await setup(t, { repeat: 1 }, plan => { plan.evidencePolicy.requireVideo = required; });
