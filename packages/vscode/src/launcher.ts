@@ -95,29 +95,61 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   log(`回放产物：${artifactsDir}\n`);
   const output = createWriteStream(path.join(artifactsDir, 'cli.log'), { flags: 'wx' });
   const child = spawn(launch.executable, launch.args, { cwd: root, env: launch.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const abort = () => { void stopOwnProcess(child); };
+  let stopping: Promise<string> | undefined;
+  const stop = () => stopping ??= stopOwnProcess(child);
+  const abort = () => { void stop(); };
+  const flushed = new Promise<void>((resolve, reject) => {
+    output.once('finish', resolve);
+    output.once('error', reject);
+  });
+  let spawnError: Error | undefined;
+  child.once('error', failure => { spawnError = failure; });
+  for (const source of [child.stdout, child.stderr]) source.on('data', (bytes: Buffer) => {
+    if (!output.destroyed) output.write(bytes);
+    log(bytes.toString('utf8'));
+  });
+  const exit = new Promise<number>(resolve => child.once('close', (code, exitSignal) => {
+    onProcess(null);
+    output.end();
+    resolve(code ?? (exitSignal ? 130 : 1));
+  }));
   signal?.addEventListener('abort', abort, { once: true });
   onProcess(child);
   if (signal?.aborted) abort();
-  return new Promise<ReplayFailure & { exitCode: number }>((resolve, reject) => {
-    let error: Error | undefined;
-    output.on('error', failure => { error = failure; child.kill(); });
-    child.on('error', failure => { error = failure; });
-    for (const source of [child.stdout, child.stderr]) source.on('data', (bytes: Buffer) => { output.write(bytes); log(bytes.toString('utf8')); });
-    child.once('close', (code, signal) => {
-      onProcess(null);
-      output.end(() => error ? reject(error) : resolve({ exitCode: code ?? (signal ? 130 : 1), artifactsDir, attemptDir }));
-    });
-  }).finally(() => signal?.removeEventListener('abort', abort));
+  try {
+    const [exitCode] = await Promise.all([exit, flushed]);
+    if (spawnError) throw spawnError;
+    return { exitCode, artifactsDir, attemptDir };
+  } catch (error) {
+    if (error === spawnError) throw error;
+    const scope = await stop();
+    let timer: NodeJS.Timeout | undefined;
+    const closed = await Promise.race([exit.then(() => true), new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), 3000);
+    })]).finally(() => clearTimeout(timer));
+    throw new Error(`cli.log 写入失败：${error instanceof Error ? error.message : error}。终止结果：${scope}；CLI 退出${closed ? '已确认' : '未确认'}。`);
+  } finally { signal?.removeEventListener('abort', abort); }
 }
 
-export async function stopOwnProcess(child: ChildProcess | null): Promise<void> {
-  if (!child || child.exitCode !== null || !child.pid) return;
-  if (process.platform !== 'win32') { child.kill('SIGTERM'); return; }
-  await new Promise<void>(resolve => {
+export async function stopOwnProcess(child: ChildProcess | null): Promise<string> {
+  const running = () => child?.pid && child.exitCode === null && child.signalCode === null;
+  if (!child || !running()) return '进程已结束或尚未创建';
+  const stopParent = () => {
+    try { return running() && child.kill('SIGTERM') ? '已向父进程发出停止信号' : '进程树停止未确认'; }
+    catch { return '进程树停止未确认'; }
+  };
+  if (process.platform !== 'win32') return stopParent();
+  return new Promise<string>(resolve => {
     const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
-    const timeout = setTimeout(() => { killer.kill(); child.kill(); resolve(); }, 3000);
-    killer.once('error', () => { clearTimeout(timeout); child.kill(); resolve(); });
-    killer.once('close', code => { clearTimeout(timeout); if (code !== 0) child.kill(); resolve(); });
+    let settled = false;
+    const complete = (success: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(success ? 'taskkill 已确认终止进程树' : stopParent());
+    };
+    const timeout = setTimeout(() => { killer.kill(); complete(false); }, 3000);
+    killer.once('error', () => complete(false));
+    killer.once('close', code => complete(code === 0));
   });
 }
