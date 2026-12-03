@@ -1,0 +1,23 @@
+appId: ohos.samples.componentcollection
+name: issue42-escape-menu
+---
+- runFlow: common/home-visible.yaml
+- tapOn:
+    id: tabBar3
+    retryTapIfNoChange: false
+- tapOn:
+    text: BindContextMenu 菜单
+    retryTapIfNoChange: false
+- assertVisible:
+    id: long_pressButton
+- assertNotVisible: 香蕉
+- longPressOn:
+    id: long_pressButton
+- assertVisible: 香蕉
+- assertVisible: 葡萄
+- takeScreenshot: issue42-escape-menu
+- pressKey: Escape
+- assertNotVisible: 香蕉
+- assertVisible:
+    id: long_pressButton
+- takeScreenshot: issue42-escape-menu-closed
