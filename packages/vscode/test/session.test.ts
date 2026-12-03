@@ -41,7 +41,7 @@ test('replay waits for confirmed device release and preserves failed CLI result'
   const transport = new FakeTransport(), session = new RecorderSession(() => {});
   await session.connect(transport, connection); await session.action({ type: 'back' });
   await session.replay(async (config, yaml) => {
-    assert.equal(transport.calls.at(-1), 'disconnect');
+    assert.deepEqual(transport.calls.slice(-2), ['disconnect', 'dispose']);
     assert.equal(session.state.connected, false);
     assert.equal(config.appId, connection.appId); assert.match(yaml, /- back/);
     return { exitCode: 7, artifactsDir: 'replay-output' };
@@ -57,6 +57,7 @@ test('failed disconnect prevents any playback process', async () => {
   let started = false;
   await assert.rejects(session.replay(async () => { started = true; return { exitCode: 0, artifactsDir: 'x' }; }), /release failed/);
   assert.equal(started, false);
+  assert.ok(!transport.calls.includes('dispose'));
 });
 test('pending operations reject competing clicks instead of queuing side effects', async () => {
   const transport = new FakeTransport(), session = new RecorderSession(() => {});
