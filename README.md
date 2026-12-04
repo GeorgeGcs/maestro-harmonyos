@@ -2,6 +2,8 @@
 
 [演示入口](docs/demo.md) · [v0.1.5 发行说明](docs/releases/0.1.5.md) · [GitHub 下载](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.1.5) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.5)
 
+准备升级到 v0.1.6 的开发者，可先查看 [v0.1.6 更新与安装说明](docs/releases/0.1.6.md)。上方下载链接对应已发布的 v0.1.5。
+
 **v0.1.5 已发布。** 普通点击减少重复取树，带 `childOf` 的正向断言可短时复用布局。显式 WebView 目标可复用相邻读取的转发核验。新增 CLI 与 VS Code 运行预检、失败证据离线导出和主机录像去重开关。
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
