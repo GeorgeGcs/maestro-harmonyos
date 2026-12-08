@@ -22,6 +22,10 @@ test('quoted and commented scalars are decoded', () => {
   assert.deepEqual(flowReferences('- runFlow: "child.yaml"'), ['child.yaml']);
   assert.deepEqual(flowReferences("- runFlow: 'child.yaml'"), ['child.yaml']);
   assert.deepEqual(flowReferences('- runFlow: child.yaml # login flow'), ['child.yaml']);
+  assert.deepEqual(flowReferences('- runFlow: "child.yaml" # login flow'), ['child.yaml']);
+  assert.deepEqual(flowReferences("- runFlow: 'child.yaml' # login flow"), ['child.yaml']);
+  assert.deepEqual(flowReferences('- runFlow:\n    file: "child #2.yaml" # keep the hash in the filename'), ['child #2.yaml']);
+  assert.deepEqual(flowReferences('- retry: {file: "child, #2.yaml"} # inline mapping'), ['child, #2.yaml']);
 });
 
 test('retry block file reference', () => {
@@ -42,6 +46,12 @@ test('inline comment after key keeps block detection', () => {
 test('non-reference content is ignored', () => {
   assert.deepEqual(flowReferences('appId: com.demo\n---\n- back\n- tapOn: submit'), []);
   assert.deepEqual(flowReferences('- retry:\n    maxRetries: "3"\n    commands:\n      - back'), []);
+  assert.deepEqual(flowReferences('- inputText: |\n    - runFlow: text.yaml'), []);
+});
+
+test('tracks references in Flow hooks and repeat commands', () => {
+  const yaml = 'appId: com.demo\nonFlowStart:\n  - runFlow: setup.yaml\n---\n- repeat:\n    times: 2\n    commands:\n      - runFlow: child.yaml';
+  assert.deepEqual(flowReferences(yaml), ['setup.yaml', 'child.yaml']);
 });
 
 test('collectFlowFiles expands transitively and survives cycles', async () => {

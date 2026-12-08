@@ -22,6 +22,9 @@
   "files": [
     "dist/src/*.js",
     "dist/evidence-report/**/*",
+    "node_modules/yaml/dist/**/*.js",
+    "node_modules/yaml/package.json",
+    "node_modules/yaml/LICENSE",
     "media/*.js",
     "media/*.css",
     "snippets/*.json",
@@ -155,7 +158,7 @@
     "test": "npm run compile && node --test dist/test/*.test.js",
     "test:extension": "npm run compile && node dist/test/runExtension.js",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies --out dist"
+    "package": "vsce package --out dist"
   },
   "devDependencies": {
     "@types/node": "22.15.3",
@@ -163,5 +166,8 @@
     "@vscode/test-electron": "2.5.2",
     "@vscode/vsce": "4.1.0",
     "typescript": "5.8.3"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
   }
 }

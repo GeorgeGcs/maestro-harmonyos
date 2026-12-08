@@ -1,57 +1,31 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-
-// Maestro flow references appear in these forms:
-//   - runFlow: child.yaml            (scalar shorthand)
-//   - runFlow: {file: child.yaml}    (flow mapping)
-//   - runFlow:                       (block mapping, file key on a deeper line)
-//       file: child.yaml
-// `retry` has no scalar shorthand but supports both mapping forms.
-const COMMAND_KEY = /^(\s*)-\s+(runFlow|retry)\s*:\s*(.*?)\s*$/;
+import { isMap, isSeq, parseAllDocuments } from 'yaml';
 
 export function flowReferences(content: string): string[] {
   const refs: string[] = [];
-  let pendingIndent: number | undefined;
-  for (const line of content.split(/\r?\n/)) {
-    const command = COMMAND_KEY.exec(line);
-    if (command) {
-      const [, indentText, , rawValue] = command;
-      if (rawValue === '' || rawValue.startsWith('#')) {
-        pendingIndent = indentText.length;
-        continue;
+  const commandLists: unknown[] = [];
+  for (const { contents } of parseAllDocuments(content, { prettyErrors: false })) {
+    if (isMap(contents)) commandLists.push(contents.get('onFlowStart'), contents.get('onFlowComplete'));
+    else if (isSeq(contents)) commandLists.push(contents);
+  }
+  for (const commands of commandLists) {
+    if (!isSeq(commands)) continue;
+    for (const command of commands.items) {
+      if (!isMap(command)) continue;
+      const runFlow = command.get('runFlow');
+      if (typeof runFlow === 'string' && runFlow) refs.push(runFlow);
+      for (const nested of [runFlow, command.get('retry')]) {
+        if (!isMap(nested)) continue;
+        const file = nested.get('file');
+        if (typeof file === 'string' && file) refs.push(file);
+        commandLists.push(nested.get('commands'));
       }
-      pendingIndent = undefined;
-      const value = scalarValue(rawValue);
-      if (value) refs.push(value);
-      continue;
-    }
-    if (pendingIndent === undefined) continue;
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    const indent = line.length - line.trimStart().length;
-    if (indent <= pendingIndent) { pendingIndent = undefined; continue; }
-    const file = /^file\s*:\s*(.*?)\s*$/.exec(trimmed);
-    if (file) {
-      const value = scalarValue(file[1]);
-      if (value) refs.push(value);
-      pendingIndent = undefined;
+      const repeat = command.get('repeat');
+      if (isMap(repeat)) commandLists.push(repeat.get('commands'));
     }
   }
   return refs;
-}
-
-function scalarValue(raw: string): string | undefined {
-  let value = raw.trim();
-  if (value.startsWith('{')) {
-    const file = /[{,]\s*file\s*:\s*([^,}]+)/.exec(value);
-    if (!file) return undefined;
-    value = file[1].trim();
-  }
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1) || undefined;
-  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1) || undefined;
-  const comment = value.indexOf(' #');
-  if (comment >= 0) value = value.slice(0, comment).trimEnd();
-  return value || undefined;
 }
 
 // VS Code document paths and path.resolve can disagree on drive-letter casing.
