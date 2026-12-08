@@ -46,22 +46,21 @@ export async function listYamlFiles(directory: string): Promise<string[]> {
   return out;
 }
 
-// Breadth-first expansion of flow references with cycle protection.
-export async function collectFlowFiles(seeds: string[], read: (file: string) => Promise<string | undefined>, maxFiles = 200): Promise<Set<string>> {
-  const seen = new Set<string>();
-  const seenKeys = new Set<string>();
-  const queue = [...seeds];
-  while (queue.length && seen.size < maxFiles) {
-    const file = queue.shift()!;
-    const key = pathKey(file);
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    seen.add(file);
+export async function collectFlowFiles(seeds: string[], read: (file: string) => Promise<string | undefined>, maxFiles = 200):
+  Promise<{ files: string[]; complete: boolean }> {
+  const discovered = new Map(seeds.map(file => [pathKey(file), file]));
+  let scanned = 0;
+  // Map iteration visits newly discovered paths after the ones already queued.
+  for (const file of discovered.values()) {
+    if (scanned >= maxFiles) break;
+    scanned++;
     const content = await read(file);
     if (content === undefined) continue;
     for (const ref of flowReferences(content)) {
-      queue.push(path.resolve(path.dirname(file), ref));
+      const resolved = path.resolve(path.dirname(file), ref);
+      const key = pathKey(resolved);
+      if (!discovered.has(key)) discovered.set(key, resolved);
     }
   }
-  return seen;
+  return { files: [...discovered.values()], complete: scanned === discovered.size };
 }

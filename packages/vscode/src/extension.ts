@@ -435,14 +435,15 @@ class Recorder implements vscode.Disposable {
     }
     if (!dirtyFiles.size) return;
     const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
-    const involved = await collectFlowFiles(seeds, async file => {
+    const { files, complete } = await collectFlowFiles(seeds, async file => {
       try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
     });
-    for (const file of involved) {
+    for (const file of files) {
       if (dirtyFiles.has(pathKey(file))) {
         throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
       }
     }
+    if (!complete) throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 文件再运行。');
   }
   async pickFlow(): Promise<void> {
     await this.prepare(async root => {

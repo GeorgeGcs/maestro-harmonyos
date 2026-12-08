@@ -60,8 +60,9 @@ test('collectFlowFiles expands transitively and survives cycles', async () => {
     await fs.writeFile(path.join(root, 'main.yaml'), '- runFlow: child.yaml');
     await fs.writeFile(path.join(root, 'child.yaml'), '- runFlow:\n    file: grand.yaml');
     await fs.writeFile(path.join(root, 'grand.yaml'), '- runFlow: main.yaml');
-    const seen = await collectFlowFiles([path.join(root, 'main.yaml')], file => fs.readFile(file, 'utf8'));
-    assert.deepEqual([...seen].map(file => path.basename(file)).sort(), ['child.yaml', 'grand.yaml', 'main.yaml']);
+    const result = await collectFlowFiles([path.join(root, 'main.yaml')], file => fs.readFile(file, 'utf8'), 3);
+    assert.deepEqual(result.files.map(file => path.basename(file)).sort(), ['child.yaml', 'grand.yaml', 'main.yaml']);
+    assert.equal(result.complete, true);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -71,13 +72,30 @@ test('collectFlowFiles tolerates missing references', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
   try {
     await fs.writeFile(path.join(root, 'main.yaml'), '- runFlow: missing.yaml');
-    const seen = await collectFlowFiles([path.join(root, 'main.yaml')], async file => {
+    const result = await collectFlowFiles([path.join(root, 'main.yaml')], async file => {
       try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
     });
-    assert.equal(seen.size, 2);
+    assert.equal(result.files.length, 2);
+    assert.equal(result.complete, true);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('retains the 200th child for the save check and reports unread dependencies', async () => {
+  const root = path.resolve('flow-fixture');
+  const main = path.join(root, 'main.yaml');
+  const children = Array.from({ length: 200 }, (_, i) => `child-${i + 1}.yaml`);
+  const yaml = children.map(name => `- runFlow: ${name}`).join('\n');
+  let scanned = 0;
+  const result = await collectFlowFiles([main], async file => {
+    scanned++;
+    return file === main ? yaml : '- back';
+  });
+  assert.equal(scanned, 200);
+  assert.equal(result.complete, false);
+  assert.equal(result.files.length, 201);
+  assert.ok(result.files.includes(path.join(root, 'child-200.yaml')));
 });
 
 test('listYamlFiles recurses but skips node_modules and hidden directories', async () => {
