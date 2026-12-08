@@ -85,6 +85,12 @@ export async function run(): Promise<void> {
     items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(3, 6));
     assert.ok(items?.items.some(item => item.label === 'tapOn' && item.detail === 'Maestro'));
     assert.ok(items?.items.some(item => item.label === 'takeScreenshot' && item.detail === 'Maestro'));
+    await replace("{name: 'Case #2', appId: org.example.app}\n---\n- ta");
+    items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 4));
+    assert.ok(items?.items.some(item => item.label === 'tapOn' && item.detail === 'Maestro'));
+    await replace("example: 'sample {appId: org.example.app}'\n---\n- ta");
+    items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 4));
+    assert.ok(!items?.items.some(item => item.detail === 'Maestro'));
     await replace('appId: org.example.app\n---\n- hide');
     items = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 6));
     assert.ok(items?.items.some(item => item.label === 'hideKeyboard' && item.insertText === 'hideKeyboard'));
