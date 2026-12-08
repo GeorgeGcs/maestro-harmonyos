@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import { hasFlowHeader } from './yaml-header';
+
+export { hasFlowHeader };
 
 const commands: Record<string, string> = {
   launchApp: '', tapOn: ':', assertVisible: ':', assertNotVisible: ':', inputText: ': ',
@@ -13,13 +16,6 @@ const parameters: Record<string, readonly string[]> = {
   scrollUntilVisible: ['element', 'direction', 'timeout'],
   runFlow: ['file', 'when', 'env'],
 };
-
-export function hasFlowHeader(source: string): boolean {
-  const [first, second] = source.replace(/^\uFEFF/, '').split(/^---[ \t]*(?:#.*)?\r?$/m, 2);
-  const preamble = first.split(/\r?\n/).every(line => !line.trim() || /^[#%]/.test(line.trimStart()));
-  const header = preamble ? second ?? '' : first;
-  return /(?:^|\{)[ \t]*(?:appId|"appId"|'appId')[ \t]*:/m.test(header);
-}
 
 export function registerMaestroCompletion(): vscode.Disposable {
   return vscode.languages.registerCompletionItemProvider({ language: 'yaml', scheme: 'file' }, {
