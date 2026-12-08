@@ -13,7 +13,7 @@ import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
-import { syntaxLocation } from './syntax-location';
+import { syntaxLocation, syntaxSummary } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
 import { collectFlowFiles, listYamlFiles, pathKey } from './flow-dependencies';
 
@@ -150,7 +150,7 @@ class Recorder implements vscode.Disposable {
       const artifactsDir = await createRunDirectory(root, 'touch');
       if (this.preparationCancelled || this.disposed) return;
       const connection = { deviceId, appId, artifactsDir,
-        abilityName: config.get<string>('abilityName', '').trim() || undefined, moduleName: config.get<string>('moduleName', '') || undefined };
+        abilityName: config.get<string>('abilityName', '').trim() || undefined, moduleName: config.get<string>('moduleName', '').trim() || undefined };
       this.touchStopped = false;
       this.touchFlow = undefined;
       this.touchStatus = '正在启动录制，请等面板提示。';
@@ -309,7 +309,8 @@ class Recorder implements vscode.Disposable {
       const result = await checkFlowSyntax(root, this.settings(document.uri), document.uri.fsPath, job.signal);
       if (job.signal.aborted || this.disposed || document.isDirty || document.isClosed) return;
       this.output.appendLine(`语法检查 ${path.basename(document.uri.fsPath)}\n${result.output}`);
-      const issue = result.valid ? undefined : syntaxLocation(result.output, document.uri.fsPath, root);
+      const issue = result.valid ? undefined : syntaxLocation(result.output, document.uri.fsPath, root)
+        ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
       if (issue && issue.line < document.lineCount) {
         const line = document.lineAt(issue.line);
         const start = Math.min(issue.column, line.text.length);
@@ -470,7 +471,7 @@ class Recorder implements vscode.Disposable {
         throw new Error('flowEnvironment 必须是 NAME=VALUE 格式的字符串数组。');
       }
       const connection: Connection = { deviceId: deviceId!, appId: '', abilityName: config.get<string>('abilityName', '').trim() || undefined,
-        moduleName: config.get<string>('moduleName', '') || undefined, artifactsDir: root };
+        moduleName: config.get<string>('moduleName', '').trim() || undefined, artifactsDir: root };
       return { root, tools, connection, input: { flowPath, env: [...env] } };
     });
   }

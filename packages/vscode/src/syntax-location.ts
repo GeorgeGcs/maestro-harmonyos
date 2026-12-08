@@ -2,11 +2,13 @@ import * as path from 'node:path';
 
 export interface SyntaxLocation { line: number; column: number; message: string }
 
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+
 export function syntaxLocation(output: string, file: string, cwd: string): SyntaxLocation | undefined {
-  const lines = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/);
+  const lines = output.replace(ANSI, '').split(/\r?\n/);
   const root = path.parse(cwd).root;
-  for (const raw of lines) {
-    const text = raw.trim();
+  for (let index = 0; index < lines.length; index++) {
+    const text = lines[index].trim();
     const match = /^(.*?) at (.+):(\d+):(\d+)$/.exec(text) ??
       /^(Failed to parse file): (.+):(\d+)$/.exec(text);
     if (!match) continue;
@@ -16,8 +18,26 @@ export function syntaxLocation(output: string, file: string, cwd: string): Synta
       path.relative(path.join(root, 'syntax-checker'), source) !== '')) continue;
     const line = Number(lineText), column = Number(columnText);
     if (Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(column) && column > 0) {
-      return { line: line - 1, column: column - 1, message };
+      return { line: line - 1, column: column - 1, message: withDetail(message, lines, index) };
     }
   }
   return undefined;
+}
+
+// The CLI prints the concrete parse reason on the lines after the location header.
+function withDetail(message: string, lines: string[], headerIndex: number): string {
+  const detail: string[] = [];
+  for (let index = headerIndex + 1; index < lines.length && detail.length < 2; index++) {
+    const text = lines[index].trim();
+    if (text) detail.push(text);
+  }
+  return detail.length ? `${message}: ${detail.join(' ')}` : message;
+}
+
+// Fallback message when the CLI output carries no line/column location at all.
+export function syntaxSummary(output: string): string {
+  const lines = output.replace(ANSI, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const summary = lines.slice(0, 2).join(' ');
+  if (!summary) return 'Maestro 语法检查未通过';
+  return summary.length > 300 ? summary.slice(0, 297) + '...' : summary;
 }
