@@ -27,7 +27,11 @@ async function setup(t, options = {}, modify = () => {}) {
   const source = await fixturePlan(root, options);
   const output = path.join(root, 'output'), project = path.join(root, 'project'); await fs.mkdir(project);
   await fixtureRuntime(project); await modify(source.plan, root, project); await json(source.file, source.plan);
-  const runtimeOptions = { powershellPath: process.env.TEST_POWERSHELL_PATH ?? process.execPath };
+  const systemRoot = process.env.SystemRoot;
+  const powershellPath = process.env.TEST_POWERSHELL_PATH ??
+    (systemRoot && path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+  assert.ok(powershellPath, 'Set TEST_POWERSHELL_PATH to the actual host PowerShell.');
+  const runtimeOptions = { powershellPath };
   const result = await freezePlan(source.file, output, project, process.env, runtimeOptions);
   const plan = (await readJson(result.snapshotPath)).value;
   return { root, output, project, source, plan, runtimeOptions, ...result };
