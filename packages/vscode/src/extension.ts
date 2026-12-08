@@ -15,6 +15,7 @@ import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
 import { syntaxLocation } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
+import { collectFlowFiles, listYamlFiles, pathKey } from './flow-dependencies';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
@@ -426,29 +427,19 @@ class Recorder implements vscode.Disposable {
   }
   private async checkSavedFlow(flowPath: string): Promise<void> {
     const stat = await fs.stat(flowPath);
-    const directory = stat.isDirectory() ? flowPath : path.dirname(flowPath);
     const dirtyFiles = new Set<string>();
     for (const document of vscode.workspace.textDocuments) {
       if (document.uri.scheme !== 'file' || !document.isDirty || !/\.ya?ml$/i.test(document.uri.fsPath)) continue;
-      dirtyFiles.add(document.uri.fsPath);
+      dirtyFiles.add(pathKey(document.uri.fsPath));
     }
-    if (stat.isDirectory()) {
-      for (const fsPath of dirtyFiles) {
-        const relative = path.relative(directory, fsPath);
-        if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件：' + fsPath);
-        }
-      }
-    } else {
-      const filesToCheck = new Set<string>([flowPath]);
-      const content = await fs.readFile(flowPath, 'utf8');
-      for (const match of content.matchAll(/^ *- +runFlow: +(.+)$/gm)) {
-        filesToCheck.add(path.resolve(directory, match[1].trim()));
-      }
-      for (const file of filesToCheck) {
-        if (dirtyFiles.has(file)) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
-        }
+    if (!dirtyFiles.size) return;
+    const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
+    const involved = await collectFlowFiles(seeds, async file => {
+      try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
+    });
+    for (const file of involved) {
+      if (dirtyFiles.has(pathKey(file))) {
+        throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
       }
     }
   }

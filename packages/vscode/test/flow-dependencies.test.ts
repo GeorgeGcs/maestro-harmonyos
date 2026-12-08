@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import * as fs from 'node:fs/promises';
+import { collectFlowFiles, flowReferences, listYamlFiles, pathKey } from '../src/flow-dependencies';
+
+test('scalar runFlow reference', () => {
+  assert.deepEqual(flowReferences('- runFlow: child.yaml'), ['child.yaml']);
+});
+
+test('block mapping runFlow reference', () => {
+  const yaml = '- runFlow:\n    file: child.yaml\n    env:\n      NAME: test';
+  assert.deepEqual(flowReferences(yaml), ['child.yaml']);
+});
+
+test('inline mapping runFlow reference', () => {
+  assert.deepEqual(flowReferences('- runFlow: {file: child.yaml}'), ['child.yaml']);
+});
+
+test('quoted and commented scalars are decoded', () => {
+  assert.deepEqual(flowReferences('- runFlow: "child.yaml"'), ['child.yaml']);
+  assert.deepEqual(flowReferences("- runFlow: 'child.yaml'"), ['child.yaml']);
+  assert.deepEqual(flowReferences('- runFlow: child.yaml # login flow'), ['child.yaml']);
+});
+
+test('retry block file reference', () => {
+  const yaml = '- retry:\n    file: retry-login.yaml\n    maxRetries: "3"';
+  assert.deepEqual(flowReferences(yaml), ['retry-login.yaml']);
+});
+
+test('nested runFlow inside retry commands', () => {
+  const yaml = '- retry:\n    commands:\n      - runFlow: child.yaml';
+  assert.deepEqual(flowReferences(yaml), ['child.yaml']);
+});
+
+test('inline comment after key keeps block detection', () => {
+  const yaml = '- runFlow: # pick the child\n    file: child.yaml';
+  assert.deepEqual(flowReferences(yaml), ['child.yaml']);
+});
+
+test('non-reference content is ignored', () => {
+  assert.deepEqual(flowReferences('appId: com.demo\n---\n- back\n- tapOn: submit'), []);
+  assert.deepEqual(flowReferences('- retry:\n    maxRetries: "3"\n    commands:\n      - back'), []);
+});
+
+test('collectFlowFiles expands transitively and survives cycles', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
+  try {
+    await fs.writeFile(path.join(root, 'main.yaml'), '- runFlow: child.yaml');
+    await fs.writeFile(path.join(root, 'child.yaml'), '- runFlow:\n    file: grand.yaml');
+    await fs.writeFile(path.join(root, 'grand.yaml'), '- runFlow: main.yaml');
+    const seen = await collectFlowFiles([path.join(root, 'main.yaml')], file => fs.readFile(file, 'utf8'));
+    assert.deepEqual([...seen].map(file => path.basename(file)).sort(), ['child.yaml', 'grand.yaml', 'main.yaml']);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('collectFlowFiles tolerates missing references', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
+  try {
+    await fs.writeFile(path.join(root, 'main.yaml'), '- runFlow: missing.yaml');
+    const seen = await collectFlowFiles([path.join(root, 'main.yaml')], async file => {
+      try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
+    });
+    assert.equal(seen.size, 2);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('listYamlFiles recurses but skips node_modules and hidden directories', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
+  try {
+    await fs.mkdir(path.join(root, 'nested'), { recursive: true });
+    await fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    await fs.mkdir(path.join(root, '.git'), { recursive: true });
+    await fs.writeFile(path.join(root, 'a.yaml'), '');
+    await fs.writeFile(path.join(root, 'nested', 'b.yml'), '');
+    await fs.writeFile(path.join(root, 'nested', 'c.txt'), '');
+    await fs.writeFile(path.join(root, 'node_modules', 'pkg', 'd.yaml'), '');
+    await fs.writeFile(path.join(root, '.git', 'e.yaml'), '');
+    const files = (await listYamlFiles(root)).map(file => path.basename(file)).sort();
+    assert.deepEqual(files, ['a.yaml', 'b.yml']);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('pathKey normalizes case and separators', () => {
+  assert.equal(pathKey('D:\\Work\\Flow.YAML'), pathKey('d:\\work\\flow.yaml'));
+});
