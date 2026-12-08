@@ -18,7 +18,7 @@ export function hasFlowHeader(source: string): boolean {
   const [first, second] = source.replace(/^\uFEFF/, '').split(/^---[ \t]*(?:#.*)?\r?$/m, 2);
   const preamble = first.split(/\r?\n/).every(line => !line.trim() || /^[#%]/.test(line.trimStart()));
   const header = preamble ? second ?? '' : first;
-  return /^(?:appId|"appId"|'appId')[ \t]*:/m.test(header);
+  return /(?:^|\{)[ \t]*(?:appId|"appId"|'appId')[ \t]*:/m.test(header);
 }
 
 export function registerMaestroCompletion(): vscode.Disposable {

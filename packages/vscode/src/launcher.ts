@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { execFile, spawn, ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
 import { Launch } from './bridge';
@@ -104,10 +105,15 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   });
   let spawnError: Error | undefined;
   child.once('error', failure => { spawnError = failure; });
-  for (const source of [child.stdout, child.stderr]) source.on('data', (bytes: Buffer) => {
-    if (!output.destroyed) output.write(bytes);
-    log(bytes.toString('utf8'));
-  });
+  const stdoutDecoder = new StringDecoder('utf8');
+  const stderrDecoder = new StringDecoder('utf8');
+  for (const source of [child.stdout, child.stderr]) {
+    const decoder = source === child.stdout ? stdoutDecoder : stderrDecoder;
+    source.on('data', (bytes: Buffer) => {
+      if (!output.destroyed) output.write(bytes);
+      log(decoder.write(bytes));
+    });
+  }
   const exit = new Promise<number>(resolve => child.once('close', (code, exitSignal) => {
     onProcess(null);
     output.end();
