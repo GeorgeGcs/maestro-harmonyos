@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSettings } from './launcher';
-import { object, parseDevices, string } from './protocol';
+import { Connection, object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
 import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
 import { InteractiveRun, RunRequest } from './interactive-run';
@@ -13,8 +13,9 @@ import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
-import { syntaxLocation } from './syntax-location';
+import { syntaxLocation, syntaxSummary } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
+import { collectFlowFiles, listYamlFiles, pathKey } from './flow-dependencies';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
@@ -149,7 +150,7 @@ class Recorder implements vscode.Disposable {
       const artifactsDir = await createRunDirectory(root, 'touch');
       if (this.preparationCancelled || this.disposed) return;
       const connection = { deviceId, appId, artifactsDir,
-        abilityName: config.get<string>('abilityName', '').trim() || undefined, moduleName: config.get<string>('moduleName', '') || undefined };
+        abilityName: config.get<string>('abilityName', '').trim() || undefined, moduleName: config.get<string>('moduleName', '').trim() || undefined };
       this.touchStopped = false;
       this.touchFlow = undefined;
       this.touchStatus = '正在启动录制，请等面板提示。';
@@ -308,7 +309,8 @@ class Recorder implements vscode.Disposable {
       const result = await checkFlowSyntax(root, this.settings(document.uri), document.uri.fsPath, job.signal);
       if (job.signal.aborted || this.disposed || document.isDirty || document.isClosed) return;
       this.output.appendLine(`语法检查 ${path.basename(document.uri.fsPath)}\n${result.output}`);
-      const issue = result.valid ? undefined : syntaxLocation(result.output, document.uri.fsPath, root);
+      const issue = result.valid ? undefined : syntaxLocation(result.output, document.uri.fsPath, root)
+        ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
       if (issue && issue.line < document.lineCount) {
         const line = document.lineAt(issue.line);
         const start = Math.min(issue.column, line.text.length);
@@ -426,29 +428,19 @@ class Recorder implements vscode.Disposable {
   }
   private async checkSavedFlow(flowPath: string): Promise<void> {
     const stat = await fs.stat(flowPath);
-    const directory = stat.isDirectory() ? flowPath : path.dirname(flowPath);
     const dirtyFiles = new Set<string>();
     for (const document of vscode.workspace.textDocuments) {
       if (document.uri.scheme !== 'file' || !document.isDirty || !/\.ya?ml$/i.test(document.uri.fsPath)) continue;
-      dirtyFiles.add(document.uri.fsPath);
+      dirtyFiles.add(pathKey(document.uri.fsPath));
     }
-    if (stat.isDirectory()) {
-      for (const fsPath of dirtyFiles) {
-        const relative = path.relative(directory, fsPath);
-        if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件：' + fsPath);
-        }
-      }
-    } else {
-      const filesToCheck = new Set<string>([flowPath]);
-      const content = await fs.readFile(flowPath, 'utf8');
-      for (const match of content.matchAll(/^ *- +runFlow: +(.+)$/gm)) {
-        filesToCheck.add(path.resolve(directory, match[1].trim()));
-      }
-      for (const file of filesToCheck) {
-        if (dirtyFiles.has(file)) {
-          throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
-        }
+    if (!dirtyFiles.size) return;
+    const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
+    const involved = await collectFlowFiles(seeds, async file => {
+      try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
+    });
+    for (const file of involved) {
+      if (dirtyFiles.has(pathKey(file))) {
+        throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
       }
     }
   }
@@ -479,7 +471,7 @@ class Recorder implements vscode.Disposable {
         throw new Error('flowEnvironment 必须是 NAME=VALUE 格式的字符串数组。');
       }
       const connection: Connection = { deviceId: deviceId!, appId: '', abilityName: config.get<string>('abilityName', '').trim() || undefined,
-        moduleName: config.get<string>('moduleName', '') || undefined, artifactsDir: root };
+        moduleName: config.get<string>('moduleName', '').trim() || undefined, artifactsDir: root };
       return { root, tools, connection, input: { flowPath, env: [...env] } };
     });
   }

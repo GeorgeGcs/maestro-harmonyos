@@ -116,6 +116,8 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   }
   const exit = new Promise<number>(resolve => child.once('close', (code, exitSignal) => {
     onProcess(null);
+    log(stdoutDecoder.end());
+    log(stderrDecoder.end());
     output.end();
     resolve(code ?? (exitSignal ? 130 : 1));
   }));
