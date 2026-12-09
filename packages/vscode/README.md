@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.6 的附件名为 `maestro-harmonyos-recorder-0.1.6.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.7 的附件名为 `maestro-harmonyos-recorder-0.1.7.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 打开本地项目并信任工作区，在设置中配置：
 
@@ -78,7 +78,7 @@
 3. 运行结束后，点击步骤可查看本次执行的 YAML、执行前和执行后画面。点击失败步骤或 **查看失败证据**，可同时查看失败时画面、错误信息、日志末尾和原文件入口。可见性断言还会显示等待条件、实际耗时和生效的查询预算。重试共用同一 YAML 行，截图和等待记录各归自己的尝试。
 
 4. 失败后可在同一区域点击 **导出证据包**，用新文件名保存本轮的离线 HTML 或 ZIP。HTML 可直接打开，ZIP 解压后打开 `index.html`。ZIP 打包使用 PowerShell 7。导出会核对本轮证据清单和文件校验值。
-5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。回放读取磁盘文件。使用 v0.1.6 发行附件时，先保存用到的 YAML 和 JS。用当前 `main` 构建的插件，遇到子 Flow 或 `runScript` 脚本有未保存修改时，也会提示具体文件名。
+5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。回放读取磁盘文件。使用 v0.1.6 发行附件时，先保存用到的 YAML 和 JS。从 v0.1.7 起，子 Flow 或 `runScript` 脚本有未保存修改时，插件会提示具体文件名。
 6. 需要看设备画面时勾选 **预览设备画面**。面板优先使用 Flow 已取得的截图，空闲时也能采样，两帧至少间隔两秒。面板隐藏时暂停预览。
 
 设备返回的应用崩溃、卡死事件会显示在 **查看失败证据** 中，并链接到包含系统详情的报告。能够核对到某次步骤执行的事件也会出现在该步骤证据里。面板会分别显示原始步骤错误和系统故障。
@@ -95,7 +95,7 @@
 
 CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。
 
-v0.1.6 发行附件提供常用命令和参数提示。当前 `main` 构建的插件使用锁定的 Maestro Flow Schema 提供离线补全。在带 `appId` 和 `---` 的 Flow 中，`childOf` 和 `scrollUntilVisible.element` 等嵌套选择器会提示字段，`swipe.direction` 会列出方向。设备支持哪些操作，可在「检查运行环境」中查看。
+v0.1.6 发行附件提供常用命令和参数提示。v0.1.7 使用锁定的 Maestro Flow Schema 提供离线补全。在带 `appId` 和 `---` 的 Flow 中，`childOf` 和 `scrollUntilVisible.element` 等嵌套选择器会提示字段，`swipe.direction` 会列出方向。设备支持哪些操作，可在「检查运行环境」中查看。
 
 每次连接和回放分别写入当前项目的 `artifacts/recorder/` 唯一目录。回放面板刚录制的步骤时，使用的 YAML 在回放目录的 `recorded-flow.yaml` 中。运行已有文件时直接使用选定的 YAML。两种回放的 `cli.log` 和运行产物都可以通过“打开产物”查看。
 

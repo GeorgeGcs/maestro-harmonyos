@@ -163,7 +163,7 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ### 1. 安装扩展
 
-使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，打开 `maestro-harmonyos-recorder-0.1.6.vsix`。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[下载 v0.1.6](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.1.7.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 需要体验 `main` 中尚未发布的插件改动时，在仓库根目录执行：
 
