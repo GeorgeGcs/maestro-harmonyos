@@ -9,7 +9,7 @@ import { buildEvidenceReport, exportRunEvidence } from '../export-run-evidence.m
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false,
-  resultFlowHash, manifestFlow = true, cleanupErrors = [] } = {}) {
+  resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runId = randomUUID(), attemptId = randomUUID(), flowExecutionId = randomUUID();
@@ -30,6 +30,7 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
     { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: traceVersion, event: 'traceStarted', runId,
       attemptId: foreignTrace ? randomUUID() : attemptId, flowExecutionId },
     ...ids.map((stepId, index) => ({ event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + 3,
+      commandName: syntheticFirstStep && index === 0 ? 'DefineVariablesCommand' : 'AssertConditionCommand',
       retryContext: [{ tryNo: index + 1 }], sourcePath: source.path, sourceSha256: source.sha256,
       sourceOffset: yaml.indexOf('- assertVisible') })),
   ].map(value => JSON.stringify(value)).join('\n') + '\n');
@@ -37,7 +38,7 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
   for (const [i, stepId] of ids.entries()) {
     const log = await write(`step-${i + 1}.log`, `log for ${stepId}`);
     entries.push({ stepId, status: cleanupErrors.length ? 'passed' : 'failed',
-      source: { flow: source.path, commandName: 'AssertConditionCommand' },
+      source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand' },
       error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
       evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
   }
@@ -74,6 +75,23 @@ test('rejects altered attachment and foreign trace even when copied into the att
   await assert.rejects(buildEvidenceReport(attempt), /Evidence hash differs/);
   const foreign = await fixture(t, { foreignTrace: true });
   await assert.rejects(buildEvidenceReport(foreign.attempt), /trace.*for this attempt/);
+});
+
+test('failure link targets content inside the step so fragment navigation reopens it', async t => {
+  const { attempt, ids } = await fixture(t);
+  const html = await buildEvidenceReport(attempt);
+  const target = /href="#([^"]+)">跳到报告的失败步骤/.exec(html)?.[1];
+  assert.equal(target, ids[1]);
+  const detail = [...html.matchAll(/<details class="step"[^>]*><summary>[^<]*<\/summary>\s*<p id="([^"]+)"/g)]
+    .filter(match => match[1] === target);
+  assert.equal(detail.length, 1);
+});
+
+test('a generated step without a YAML source uses the name from its own trace event', async t => {
+  const { attempt } = await fixture(t, { syntheticFirstStep: true });
+  const html = await buildEvidenceReport(attempt);
+  assert.match(html, /#3 · DefineVariablesCommand/);
+  assert.match(html, /#4 · AssertConditionCommand/);
 });
 
 test('recorder replay exports its registered flow.yaml without inventing a line number', async t => {

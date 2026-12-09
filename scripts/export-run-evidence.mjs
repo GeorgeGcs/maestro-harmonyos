@@ -138,15 +138,16 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
     const identity = entry.stepId ?? `flow-${position}`;
     const isFailure = entry.status === 'failed' || entry.stepId === result.failedStepId && entry.stepId !== null;
     const title = [event?.executionSequence != null ? `#${event.executionSequence}` : null,
-      entry.source?.commandName ?? (entry.stepId ? '步骤' : 'Flow 产物'),
+      entry.source?.commandName ?? event?.commandName ?? (entry.stepId ? '步骤' : 'Flow 产物'),
       retry.length ? `尝试 ${retry.join(' / ')}` : null, entry.stepId ? entry.status : null].filter(Boolean).join(' · ');
     const waits = Array.isArray(event?.elementWaits) ? event.elementWaits.slice(0, 2).filter(wait =>
       ['visible', 'notVisible'].includes(wait?.condition) && Number.isSafeInteger(wait.elapsedMs) &&
       Number.isSafeInteger(wait.budgetMs) && typeof wait.satisfied === 'boolean') : [];
     const waitDetails = waits.map(wait => `<p>等待${wait.condition === 'visible' ? '可见' : '不可见'} ·
       ${wait.satisfied ? '满足条件' : '未满足条件'} · 耗时 ${wait.elapsedMs} ms / 预算 ${wait.budgetMs} ms</p>`).join('');
-    append(`<details class="step" id="${identity}"${isFailure ? ' open' : ''}><summary>${escape(title)}</summary>
-      <p class="id">${escape(entry.stepId)}</p><p>${escape(entry.error?.message)}</p>
+    // A fragment inside the detail body makes the browser reopen a collapsed failure on navigation.
+    append(`<details class="step"${isFailure ? ' open' : ''}><summary>${escape(title)}</summary>
+      <p id="${identity}" class="id">${escape(entry.stepId)}</p><p>${escape(entry.error?.message)}</p>
       ${waitDetails}${source}<div class="attachments">`);
     const shown = new Set();
     for (const item of entry.evidence) {
@@ -182,8 +183,8 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   <title>Maestro HarmonyOS 运行证据</title><style>
   body{font:16px system-ui,sans-serif;background:#f6f8fb;color:#192536;margin:32px auto;padding:0 20px;max-width:1100px}
   header,.step{background:white;border:1px solid #dce2eb;border-radius:9px;margin:0 0 14px;padding:16px}
-  h1,h2{margin:0 0 12px} summary{cursor:pointer;font-weight:600} .id{color:#526175;overflow-wrap:anywhere}
-  .state{display:flex;gap:24px;flex-wrap:wrap} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef2f7;padding:12px}
+  h1,h2{margin:0 0 12px} summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .id{color:#526175;overflow-wrap:anywhere}
+  .step>.id{scroll-margin-top:4em}.state{display:flex;gap:24px;flex-wrap:wrap} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef2f7;padding:12px}
   img{max-width:100%;max-height:480px} figure{display:inline-block;vertical-align:top;margin:0 16px 16px 0}
   .attachments details{margin:10px 0} a{color:#a62335}</style>
   <header><h1>Maestro HarmonyOS 运行证据</h1>
