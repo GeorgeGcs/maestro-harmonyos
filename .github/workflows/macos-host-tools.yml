@@ -17,6 +17,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22.12.0'
+      - name: Check maintenance files through the /var/folders system alias
+        if: matrix.volume == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          user_temp="$(getconf DARWIN_USER_TEMP_DIR)"
+          export TMPDIR="${user_temp#/private}"
+          [[ "$TMPDIR" == /var/folders/* ]]
+          node --test scripts/tests/test-maintenance-tools.mjs
       - name: Run from a temporary checkout on the selected filesystem
         shell: bash
         env:
