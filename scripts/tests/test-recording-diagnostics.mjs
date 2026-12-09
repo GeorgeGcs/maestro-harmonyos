@@ -530,14 +530,23 @@ test('recording paths differing only by case follow the host path identity', asy
     f.videos[1].relative = f.videos[0].relative.replace('video-', 'Video-');
     f.bindings[1].outputPath = path.join(f.baseDir, f.videos[1].relative);
   } });
+  const directory = path.dirname(fixture.bindings[0].outputPath);
+  const names = await fs.readdir(directory);
+  const separateFiles = fixture.bindings.every(binding => names.includes(path.basename(binding.outputPath)));
   const report = await collect(fixture);
-  if (process.platform === 'win32') {
+  // Windows folds path keys. On other hosts the volume can also fold the two names into one file.
+  if (process.platform === 'win32' || !separateFiles) {
     incomplete(report);
     assert.equal(report.recordings.some(value => value.video.state === 'available'), false);
     return;
   }
-  assert.ok(report.recordings.every(value => value.video.state === 'available'));
+  assert.equal(report.status, 'complete');
   assert.equal(report.recordings.length, 2);
+  for (const recording of report.recordings) {
+    const source = fixture.recordings.find(value => value.contextId === recording.contextId);
+    assert.equal(recording.video.state, 'available');
+    assert.equal(recording.video.sha256, sha256(source.videoBytes));
+  }
 });
 
 test('two recording contexts bound to one output file make that video ambiguous', async () => {
