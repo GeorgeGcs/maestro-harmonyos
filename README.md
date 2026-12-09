@@ -1,8 +1,8 @@
 # Maestro HarmonyOS
 
-[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.7 发行说明](docs/releases/0.1.7.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.7 发行说明](docs/releases/0.1.7.md) · [下载 v0.1.7](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.7)
 
-**v0.1.7 的变化。** 在 VS Code 里编写 Flow，可以按 Maestro Schema 补全嵌套选择器和参数枚举。回放前会提示有未保存修改的子 Flow 或 JS 文件。从控件树改选目标时会清除旧截图坐标。离线报告可直接展开失败步骤，macOS 主机产物已在两种 APFS 卷上做过回归。[变更与验证范围](docs/releases/0.1.7.md)
+**v0.1.7 已发布。** 在 VS Code 中编写 Flow 时，可以按 Maestro Schema 补全嵌套选择器和参数。回放前，插件会指出哪些子 Flow 或 JS 文件尚未保存。离线报告可以直接展开失败步骤。Windows 上的 Agent 交接检查也修复了中文临时目录导致的路径错误。[本版变更](docs/releases/0.1.7.md)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
@@ -10,12 +10,12 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 从 AtomGit 发行页选取同一版的 Windows CLI、VS Code 插件或便携包，用该版 `SHA256SUMS` 核对下载文件。复现附件时请检出 `release-manifest.json` 中的 `sourceCommit`。例如，v0.1.6 附件的构建提交为 `4c9fa7a`，该版标签指向 `dfb83c1`。[AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [v0.1.7 附件与安装](docs/releases/0.1.7.md#附件与安装)
+**下载与校验。** 在 Windows 上运行 Flow 可选独立 CLI。需要示例和主机脚本时选便携包，使用 VS Code 录制或回放时另装 VSIX。下载后用 `SHA256SUMS` 核对文件。本版标签和 `release-manifest.json` 中的构建提交均为 `eacc9da`，CLI 的 `--version` 显示上游版本 `2.12.0`。[AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.7) · [安装说明](docs/releases/0.1.7.md#附件与安装)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 4 日 10:29，北京时间）。课题交付材料已完成，v0.1.6 的六个发行附件已在 AtomGit 上线。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 9 日 16:11，北京时间）。课题交付材料已完成，v0.1.7 的六个发行附件已在 AtomGit 上线。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -26,6 +26,7 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 | 导航修复及完整场景单轮 | **通过** | 按钮定向回归 3 分 36 秒、完整单轮 12 分 51 秒；未使用重试，CLI 与 runner 退出码均为 0，`cleanup=complete` |
 | HDC 诊断及最终清理核验 | **单轮与 20 轮收尾通过** | 501 项 JVM 回归通过；真机 20 轮清理完成，设备最终释放；23,114 次 HDC 调用日志已核对，本批未复现此前约 5 秒的超时故障 |
 | 完整场景分段录屏 | **此前版本通过一次完整运行** | `728859cb` CLI 执行 12 分 55 秒，输入、按钮、弹窗三段原片均完整解码通过，清理完成 |
+| v0.1.7 发行包核验 | **CLI、VSIX、便携包通过** | 独立 CLI 的 200 个文件与便携包内的对应文件摘要一致，便携包 549 个文件通过清单校验。VSIX 在独立 VS Code 环境中安装并激活，插件单测 **86/86**、成品 CLI 的 Agent 交接测试 **17/17** 通过。手机、平板的 20 轮结果见各自的历史版本记录。[Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/48250967837) · [macOS 主机双卷验证](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/48251033730) |
 | v0.1.6 发行包核验 | **CLI、VSIX、便携包通过** | 独立 CLI 的 200 个文件与便携包内对应文件逐一比对 SHA-256。便携包 532 个文件通过清单校验，版本查询、Agent 协议查询和示例 Flow 静态检查通过。VSIX 已在独立 VS Code 环境安装并激活，插件单元测试 **43/43** 通过。API 26 手机只读预检识别了设备、样例应用和启动入口，解锁状态未确认。本次未重跑完整 UI 套件。见[发行说明](docs/releases/0.1.6.md#验证范围)及[发行附件中的构建清单](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6) |
 | v0.1.5 模拟器与主机回归 | **通过** | API 22 模拟器 ComponentCollection **5/5，3 分 41 秒**。故意失败返回非零并导出截图与离线报告，设备释放后重新运行通过。JVM **673 项通过、2 项跳过**，VSIX 实际安装及扩展宿主检查通过。见[发行说明](docs/releases/0.1.5.md#验证) |
 | 手机完整套件 20 轮稳定性 | **通过** | 11 月 5 日 01:20:50～05:38:24，20 轮耗时 **4 小时 17 分 34 秒**，单轮平均约 **12 分 52 秒**；固定版本 20/20 首次通过，100%，无重试、无人工干预，清理及证据复核通过 |
@@ -132,7 +133,7 @@ Flutter、React Native、uni-app 等框架做成鸿蒙应用后，可以共用 `
 | --- | --- |
 | Flutter | 在鸿蒙手机上用 v0.1.5 测试 My BMW 6.11.0 的「发现」页，标准 YAML 单条 Flow **1/1 通过，约 66 秒**。按文字切换「车型」和「热点」，检查「会员权益」在切换和上滑后的可见性，保存两张截图，并确认设备会话正常释放。这几个目标控件只有文字，Flutter 容器另有 ID `oh_flutter_1`。 |
 | React Native（RNOH）、uni-app x 原生页面 | 可按鸿蒙控件树中的文字或 ID 定位。React Native 的 `testID` 或框架内的组件标识能否用于 `id:`，以设备输出为准。这两个框架尚未做专项实测。 |
-| uni-app Vue 页面、其他 ArkWeb 混合页面 | 系统树能读取的节点可直接使用。测试包开启 ArkWeb 调试并完成设备转发后，也可按网页文字或 HTML ID 定位。使用 v0.1.6 发行 CLI 时，可在已核验的 WebView 上直接用 YAML 的 `css:` 选择器定位。uni-app 应用尚未做专项实测。 [ArkWeb 样例与实测](examples/arkweb-probe/README.md) |
+| uni-app Vue 页面、其他 ArkWeb 混合页面 | 系统树能读取的节点可直接使用。测试包开启 ArkWeb 调试并完成设备转发后，也可按网页文字或 HTML ID 定位。从 v0.1.6 起，使用发行 CLI 时，可在已核验的 WebView 上直接用 YAML 的 `css:` 选择器定位。uni-app 应用尚未做专项实测。 [ArkWeb 样例与实测](examples/arkweb-probe/README.md) |
 | Canvas、自绘图表和 Cocos 等游戏画布 | 目标没有出现在控件树时，可按相对坐标点击或滑动、保存截图，并用后续页面中可读取的控件判断操作结果。画布里的文字需要有对应的可读取节点，才能用 `assertVisible` 断言。 |
 
 写 Flow 前，可先在 VS Code 查看控件树，或运行 `maestro --platform harmonyos hierarchy`。有唯一 ID 就用 `id:`，有稳定文字就用 `text:`。自有 Flutter 应用可给关键自绘控件补可访问性语义，再到真机确认系统树里的字段。 [控件树检查](docs/user-guide.md#跑通第一个-yaml-流程) · [Flutter 自绘语义](https://api.flutter.dev/flutter/rendering/CustomPainter/semanticsBuilder.html)
@@ -171,7 +172,7 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.1.6 和 v0.1.7 附件均应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
+v0.1.7 附件应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
 
 以 [ComponentCollection 前台按钮用例](examples/component-collection/foreground/01-buttons.yaml)为例：应用已构建、签名并安装后，手动进入 **Button 按钮**页，保持应用前台、设备解锁，且胶囊按钮尚未点击。Flow 通过控件 ID 点击，并检查点击后的 ID：
 
@@ -257,8 +258,8 @@ node examples/agent-client/run.mjs `
 | 能力 | 当前范围 |
 | --- | --- |
 | YAML 与 ArkUI 操作 | 支持 `tapOn`、输入、滑动、可见性断言、截图及 Flow 编排；具体命令见[已实现与限制](docs/setup.md#已实现与限制)。自绘界面或不可识别节点需单独验证。 |
-| 安装测试应用 | v0.1.6 的 `harmonyos-prepare-app` 可在 Flow 执行前按 SHA-256 校验签名 HAP，安装后核对包名和版本，输出本机或 CI 可归档的回执。覆盖已安装的应用需显式传入 `--replace`。也可用 DevEco Studio 或 HDC 提前安装。[调用示例](docs/user-guide.md#准备签名-hap) |
-| 应用权限 | v0.1.6 的 `setPermissions` 和 `launchApp.permissions` 支持在 API 26 及以上、提供 `atm` 的设备上，对调试签名应用已声明的单项 `user_grant` 权限执行 `allow` 或 `deny`。API 26 真机在 `launchApp` 时授予相机权限，进入样例首页后用 `setPermissions` 撤销，前后状态均已读回核对。[命令支持范围](docs/user-guide.md#当前支持范围) |
+| 安装测试应用 | 自 v0.1.6 起，`harmonyos-prepare-app` 可在 Flow 执行前按 SHA-256 校验签名 HAP，安装后核对包名和版本，输出本机或 CI 可归档的回执。覆盖已安装的应用需显式传入 `--replace`。也可用 DevEco Studio 或 HDC 提前安装。[调用示例](docs/user-guide.md#准备签名-hap) |
+| 应用权限 | 自 v0.1.6 起，`setPermissions` 和 `launchApp.permissions` 支持在 API 26 及以上、提供 `atm` 的设备上，对调试签名应用已声明的单项 `user_grant` 权限执行 `allow` 或 `deny`。API 26 真机在 `launchApp` 时授予相机权限，进入样例首页后用 `setPermissions` 撤销，前后状态均已读回核对。[命令支持范围](docs/user-guide.md#当前支持范围) |
 | 报告与 CI | 支持 Flow/目录执行、Maestro 结果、JUnit 报告和通用 Windows CI 入口。首次与重试后的最终结果分别记录。 |
 | VS Code 辅助编写 | 支持截图与控件树点选、真机触摸录制和 UITest 记录导入。点击优先使用经同次录制控件树核对的唯一 ID 或文本，证据不足时生成坐标供核对。生成的标准 Maestro YAML 可在插件内校验和回放，运行面板可查看当前行、各次重试和对应的失败证据。 |
 | 视频与会话恢复 | 录屏默认关闭。启用主机录像时，VS Code 预览与录屏复用截图通道。主机录像默认保留连续相同帧。设置 `MAESTRO_HARMONYOS_HOST_RECORDING_DEDUPLICATE_FRAMES=true` 可合并连续相同画面并保留停留时长。Huawei 系统录屏仍支持[分段执行](examples/hmos-code-lab/flows/recorded-suite/README.md)，已有完整场景三段原片解码记录。会话异常后的设备释放仍按原会话和资源凭据核验。 |
@@ -305,5 +306,5 @@ node examples/agent-client/run.mjs `
 | 官方示例应用典型交互覆盖 | 采用固定版本 HMOS 代码工坊，套件覆盖输入、按钮、弹窗及导航 | [官方示例来源与获取](examples/hmos-code-lab/README.md)、[完整套件](examples/hmos-code-lab/flows/suite/README.md)；按所选场景核验，不声称覆盖应用全部功能 |
 | 至少一台真实鸿蒙设备完整跑通，系统 OS 6.0.0 及以上 | 手机已有完整套件记录；HarmonyOS 7.0.0 平板同版 CLI 完整套件 20/20 通过，清理与释放通过 | [手机记录](docs/progress/2026-11-05-hdc-cleanup.md)、[平板 20 轮](docs/progress/2026-11-06-tablet-v012.md)；API 级别与产品系统版本分别登记 |
 | 完整场景套件 20 轮，首次通过率 ≥95% | 手机与平板各自在固定环境 20/20 首次通过，100%；均无重试、无人工干预、全部清理完成；手机 20 轮 4 小时 17 分 34 秒，平板约 3 小时 29 分钟 | [手机 20 轮](docs/progress/2026-11-05-hdc-cleanup.md#完整套件-20-轮)、[平板补充验证](docs/progress/2026-11-06-tablet-v012.md)、[统计方法](docs/validation-plan.md)；版本、设备与结果分别统计，不混算 |
-| 开源、完整使用文档与开发指南 | 源码、固定上游补丁、示例、CLI / VSIX / 便携包已公开 | [使用指南](docs/user-guide.md)、[开发设计](docs/development-design.md)、[贡献说明](CONTRIBUTING.md)、[v0.1.6 发行版](docs/releases/0.1.6.md) |
+| 开源、完整使用文档与开发指南 | 源码、固定上游补丁、示例、CLI / VSIX / 便携包已公开 | [使用指南](docs/user-guide.md)、[开发设计](docs/development-design.md)、[贡献说明](CONTRIBUTING.md)、[v0.1.7 发行版](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.7) |
 | 兼容建议：HarmonyOS 与 OpenHarmony，并说明差异 | HDC、UITest、aa 公共接口已对照可用；独立 OpenHarmony 真机尚未验证，无设备 | [平台兼容范围](docs/platform-compatibility.md)：文本命令版本、布局、权限、应用安装与 Huawei 录屏后端分别说明；不以共用底座替代设备测试 |
