@@ -31,7 +31,7 @@ export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.reso
   requireValue(inside(sourceRoot, flow), 'Handoff Flow must be below --flow-root.');
   await noLinks(sourceRoot); await readBytes(flow, 4 * 1024 * 1024);
   const helper = fileURLToPath(new URL('./InspectHandoff.java', import.meta.url));
-  const library = path.join(cliDirectory, 'lib');
+  const library = path.resolve(cliDirectory, 'lib');
   const jars = (await fs.readdir(library)).filter(name => name.endsWith('.jar')).sort();
   requireValue(jars.length > 0, 'A complete CLI distribution is required.');
   const tools = await Promise.all([helper, ...jars.map(name => path.join(library, name))].map(async file => ({ path: file, sha256: await hashFile(file) })));
@@ -41,12 +41,22 @@ export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.reso
     .filter(name => name.startsWith('MAESTRO_') && processEnvironment[name] && !['MAESTRO_SHARD_ID', 'MAESTRO_SHARD_INDEX'].includes(name))])];
   await fs.writeFile(requestPath, JSON.stringify({ flow, sourceRoot, environmentNames: names }), { flag: 'wx' });
   let failed, stdout = '', stderr = '';
-  try { ({ stdout, stderr } = await execute(java, ['-Dfile.encoding=UTF-8', '--class-path', path.join(library, '*'), helper, requestPath, responsePath],
-    { env: processEnvironment, windowsHide: true, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 })); }
+  // JDK 17 on Windows can lose characters in command-line arguments. The working
+  // directory and environment reach Java through the operating system's Unicode APIs.
+  const executable = path.dirname(java) !== '.' || java.startsWith('.') ? path.resolve(java) : java;
+  const helperDirectory = path.dirname(helper);
+  const legacyClasspath = process.platform === 'win32' && /[^\x20-\x7e]/.test(library);
+  const classpath = legacyClasspath ? path.relative(helperDirectory, library) || '.' : library;
+  try { ({ stdout, stderr } = await execute(executable, ['-Dfile.encoding=UTF-8', '--class-path', path.join(classpath, '*'), 'InspectHandoff.java'], {
+    cwd: helperDirectory, env: { ...processEnvironment, HANDOFF_INSPECTION: directory },
+    windowsHide: true, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024,
+  })); }
   catch (error) { failed = error; stdout = error.stdout ?? ''; stderr = error.stderr ?? ''; }
   await fs.writeFile(path.join(directory, 'parser.stdout.log'), stdout, { flag: 'wx' });
   await fs.writeFile(path.join(directory, 'parser.stderr.log'), stderr, { flag: 'wx' });
-  requireValue(!failed, `Handoff check failed before connecting: ${stderr.trim() || failed?.message || ''}`);
+  const classpathHint = legacyClasspath && /Error decoding percent encoded characters|package .* does not exist|NoClassDefFoundError/.test(stderr)
+    ? ' Try installing the CLI in a path containing only ASCII characters for Windows JDK 17.' : '';
+  requireValue(!failed, `Handoff check failed before connecting: ${stderr.trim() || failed?.message || ''}${classpathHint}`);
   const inspection = JSON.parse((await readBytes(responsePath, 4 * 1024 * 1024)).toString('utf8'));
   requireValue(inspection.protocol === 'maestro.harmonyos.handoff-inspection' && inspection.schemaVersion === 1 &&
     samePath(inspection.flow, flow) && inspection.scriptsExecuted === false && Array.isArray(inspection.dependencies) &&

@@ -39,16 +39,17 @@ test('native handoff parser snapshots child dependencies without evaluating Java
 });
 
 test('handoff keeps relative dependency names when the parser and caller use different temp paths', { skip: !enabled }, async t => {
-  const root = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'Maestro 交接-'));
+  const root = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'Maestro 交接🧪-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const sourceRoot = path.join(root, 'source');
   await fs.mkdir(sourceRoot);
   const flow = path.join(await fs.realpath(sourceRoot), 'main.yaml');
-  await fs.writeFile(flow, 'appId: ${APP_ID}\n---\n- runFlow: child.yaml\n');
-  await fs.writeFile(path.join(sourceRoot, 'child.yaml'), 'appId: ${APP_ID}\n---\n- assertVisible: Ready\n');
+  await fs.writeFile(flow, 'appId: ${APP_ID}\n---\n- runFlow: 子🧪.yaml\n');
+  await fs.writeFile(path.join(sourceRoot, '子🧪.yaml'), 'appId: ${APP_ID}\n---\n- assertVisible: Ready\n');
   const directory = path.join(root, 'inspection');
-  const plan = await prepareHandoff({ flow, sourceRoot, java, cliDirectory, environment: flowEnvironment(appId), directory });
-  assert.deepEqual(plan.sources.map(entry => entry.relative).sort(), ['child.yaml', 'main.yaml']);
+  const plan = await prepareHandoff({ flow, sourceRoot, java, cliDirectory: path.relative(process.cwd(), cliDirectory),
+    environment: flowEnvironment(appId), directory: path.relative(process.cwd(), directory) });
+  assert.deepEqual(plan.sources.map(entry => entry.relative).sort(), ['main.yaml', '子🧪.yaml']);
   assert.equal(await fs.realpath(plan.flow), await fs.realpath(path.join(directory, 'sources', 'main.yaml')));
   await verifyHandoff(plan);
 });

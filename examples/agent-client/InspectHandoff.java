@@ -97,6 +97,10 @@ class InspectHandoff {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 0 && System.getenv("HANDOFF_INSPECTION") != null) {
+            var directory = Path.of(System.getenv("HANDOFF_INSPECTION"));
+            args = new String[]{directory.resolve("request.json").toString(), directory.resolve("response.json").toString()};
+        }
         if (args.length != 2) throw new IllegalArgumentException("REQUEST NEW_RESPONSE");
         var request = JSON.readTree(Path.of(args[0]).toFile());
         Path root = Path.of(request.get("sourceRoot").asText()).toAbsolutePath().normalize();
