@@ -8,10 +8,10 @@
 
 API 22 模拟器上，CLI 已验证预期断言失败后释放设备并重跑。VS Code 连续两轮完成失败定位、停止、释放与重跑。
 
-准备一台已授权的鸿蒙设备。在设备安装并打开 ComponentCollection，解压 CLI 后将 `bin` 放入 `PATH`。单设备时可用下方命令，多设备时在 `test` 前加 `--device <设备标识>`。 [环境配置](setup.md) · [ComponentCollection 场景](../examples/component-collection/README.md)
+准备一台已授权的鸿蒙设备，在设备上安装 ComponentCollection。以下命令从 Windows 便携包的解压根目录执行。多设备时在 `test` 前加 `--device <设备标识>`。[环境配置](setup.md) · [ComponentCollection 场景](../examples/component-collection/README.md)
 
 ```powershell
-maestro --platform harmonyos test ./examples/component-collection/ci-smoke.yaml
+.\cli\bin\maestro.bat --platform harmonyos test .\source\examples\component-collection\ci-smoke.yaml
 ```
 
 | 演示 | 操作 |
@@ -21,4 +21,4 @@ maestro --platform harmonyos test ./examples/component-collection/ci-smoke.yaml
 | ArkWeb 多页面 | 在包含两个 WebView 的调试样例上分别指定页面。交叉配置 ID 与 URL 时，检查原生树回退结果。 [ArkWeb 样例](../examples/arkweb-probe/README.md) |
 | 批量执行与鸿测接入 | 查看 JUnit、截图和会话状态。用同一设备状态目录配置 CI 与鸿测 Worker，核对占用期间的拒绝以及释放后的接续执行。 [通用 CI](ci.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent) |
 
-[v0.1.3 发行说明](releases/0.1.3.md)
+[v0.1.6 发行说明与安装方法](releases/0.1.6.md)

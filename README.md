@@ -1,6 +1,6 @@
 # Maestro HarmonyOS
 
-[演示入口](docs/demo.md) · [v0.1.6 发行说明](docs/releases/0.1.6.md) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.6 发行说明](docs/releases/0.1.6.md) · [AtomGit 下载](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
 
 **v0.1.6 已发布。** 在 ArkWeb 页面按 CSS 点击时，驱动会先检查目标是否被遮挡。CLI 可以在运行 Flow 前校验并安装签名 HAP。VS Code 会在保存和回放前检查未保存的 YAML，离线报告可以定位到失败的重试步骤。
 
@@ -164,7 +164,14 @@ node examples/hmos-code-lab/prepare.mjs
 
 先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再下载并校验 v0.1.6 的 CLI、VSIX 或便携包。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.1.6 安装说明](docs/releases/0.1.6.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
 
-使用便携包时，在解压后的 `source` 目录执行下列脚本，并加上 `-CliDir ../cli`，无需重新编译 CLI。源码检出并构建的用户使用脚本默认路径即可。
+使用便携包时，先在解压根目录打开 PowerShell。没有连接设备也可以核对 CLI 和示例文件：
+
+```powershell
+.\cli\bin\maestro.bat --version
+.\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
+```
+
+v0.1.6 附件应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
 
 以 [ComponentCollection 前台按钮用例](examples/component-collection/foreground/01-buttons.yaml)为例：应用已构建、签名并安装后，手动进入 **Button 按钮**页，保持应用前台、设备解锁，且胶囊按钮尚未点击。Flow 通过控件 ID 点击，并检查点击后的 ID：
 
@@ -181,14 +188,14 @@ appId: ohos.samples.componentcollection
 - takeScreenshot: foreground-button
 ```
 
-在仓库根目录执行，将 `YOUR_DEVICE_ID` 替换为 HDC 设备标识：
+将 `YOUR_DEVICE_ID` 替换为 `hdc list targets` 列出的设备标识：
 
 ```powershell
 $env:MAESTRO_HARMONYOS_RECORDING = 'off'
 ./scripts/run-harmonyos.ps1 `
   -FlowPath ./examples/component-collection/foreground/01-buttons.yaml `
   -BundleId ohos.samples.componentcollection -AbilityName MainAbility -Module entry `
-  -DeviceId YOUR_DEVICE_ID -RunTimeoutSeconds 360
+  -DeviceId YOUR_DEVICE_ID -RunTimeoutSeconds 360 -CliDir ../cli
 ```
 
 此用例停留在当前页面，适合依靠应用前台常亮的设备。再次运行前需恢复按钮初始状态；[前台单页用例](examples/component-collection/foreground/README.md)各有不同起始页面，一次只运行一个文件。需要自动导航和批量执行时，使用[完整场景入口](examples/component-collection/README.md)，按其要求准备应用。

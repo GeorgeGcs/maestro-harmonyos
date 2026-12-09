@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”，使用发行版随附的 `maestro-harmonyos-recorder-<插件版本>-<提交号>.vsix`，或本地构建在 `dist` 中的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.6 的附件名为 `maestro-harmonyos-recorder-0.1.6.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
 
 打开本地项目并信任工作区，在设置中配置：
 
@@ -20,7 +20,7 @@
 | `harmonyosRecorder.javaPath` | Java 原生可执行文件；留空使用 VSCode 进程的 `JAVA_HOME` 或 PATH |
 | `harmonyosRecorder.hdcPath` | HDC 原生可执行文件；留空使用 `MAESTRO_HARMONYOS_HDC` 或 PATH |
 | `harmonyosRecorder.appId` | 连接时预填的测试应用 bundle 名称 |
-| `harmonyosRecorder.abilityName` | 启动 Ability，默认 `EntryAbility` |
+| `harmonyosRecorder.abilityName` | 启动 Ability。留空时从已安装的应用查找入口，也可填写应用实际的 Ability 名称 |
 | `harmonyosRecorder.moduleName` | 可选入口 module |
 | `harmonyosRecorder.flowEnvironment` | 运行文件或套件时传给 Maestro 的 `NAME=VALUE` 数组，参数可能出现在本地产物里 |
 
@@ -78,7 +78,7 @@
 3. 运行结束后，点击步骤可查看本次执行的 YAML、执行前和执行后画面。点击失败步骤或 **查看失败证据**，可同时查看失败时画面、错误信息、日志末尾和原文件入口。可见性断言还会显示等待条件、实际耗时和生效的查询预算。重试共用同一 YAML 行，截图和等待记录各归自己的尝试。
 
 4. 失败后可在同一区域点击 **导出证据包**，用新文件名保存本轮的离线 HTML 或 ZIP。HTML 可直接打开，ZIP 解压后打开 `index.html`。ZIP 打包使用 PowerShell 7。导出会核对本轮证据清单和文件校验值。
-5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。每轮单独保存产物。回放会重新读取磁盘文件；如果这次用到的子 Flow 或 `runScript` 脚本在编辑器里改过，面板会提示先保存对应文件。
+5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。回放读取磁盘文件。使用 v0.1.6 发行附件时，先保存用到的 YAML 和 JS。用当前 `main` 构建的插件，遇到子 Flow 或 `runScript` 脚本有未保存修改时，也会提示具体文件名。
 6. 需要看设备画面时勾选 **预览设备画面**。面板优先使用 Flow 已取得的截图，空闲时也能采样，两帧至少间隔两秒。面板隐藏时暂停预览。
 
 设备返回的应用崩溃、卡死事件会显示在 **查看失败证据** 中，并链接到包含系统详情的报告。能够核对到某次步骤执行的事件也会出现在该步骤证据里。面板会分别显示原始步骤错误和系统故障。
@@ -93,9 +93,11 @@
 
 从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。插件调用配套 CLI 的 `check-syntax` 检查已保存文件的语法，可在设备离线时使用。比如，`runFlow: child.yaml` 的写法可以通过语法检查；回放时还要能从该 Flow 所在目录找到 `child.yaml`。失败详情写入 **HarmonyOS Recorder** 输出面板。
 
-CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。在带 `appId` 和 `---` 的 Flow 中，命令和参数补全取自项目锁定的 Maestro Flow Schema。嵌套的 `childOf` 和 `scrollUntilVisible.element` 也会提示选择器字段，`swipe.direction` 等枚举字段会提示可填值。补全可以离线使用，设备支持范围可用「检查运行环境」查看。
+CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。
 
-每次连接和回放分别写入当前项目的 `artifacts/recorder/` 唯一目录。回放目录含 `recorded-flow.yaml`、`cli.log` 和 CLI 生成的报告；面板“打开产物”定位最近一次目录。诊断同时写入 **HarmonyOS Recorder** 输出面板。
+v0.1.6 发行附件提供常用命令和参数提示。当前 `main` 构建的插件使用锁定的 Maestro Flow Schema 提供离线补全。在带 `appId` 和 `---` 的 Flow 中，`childOf` 和 `scrollUntilVisible.element` 等嵌套选择器会提示字段，`swipe.direction` 会列出方向。设备支持哪些操作，可在「检查运行环境」中查看。
+
+每次连接和回放分别写入当前项目的 `artifacts/recorder/` 唯一目录。回放面板刚录制的步骤时，使用的 YAML 在回放目录的 `recorded-flow.yaml` 中。运行已有文件时直接使用选定的 YAML。两种回放的 `cli.log` 和运行产物都可以通过“打开产物”查看。
 
 使用 v0.1.2 或兼容的适配 CLI 时，可跳到本次运行的 YAML 快照对应行，并打开报告中属于该失败步骤实例的截图或日志。YAML 快照保留执行时的内容，便于对照重试及子 Flow 中的实际步骤。遇到启动失败、证据未生成或产物已清理时，仍可查看回放控制台日志。
 

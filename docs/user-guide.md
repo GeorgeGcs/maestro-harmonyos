@@ -161,9 +161,11 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ## 用 VSCode 生成流程
 
-### 1. 构建并安装扩展
+### 1. 安装扩展
 
-先完成前面的 CLI 构建，然后在仓库根目录执行：
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，打开 `maestro-harmonyos-recorder-0.1.6.vsix`。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[下载 v0.1.6](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases/tag/v0.1.6)
+
+需要体验 `main` 中尚未发布的插件改动时，在仓库根目录执行：
 
 ```powershell
 Push-Location ./packages/vscode
@@ -177,7 +179,7 @@ try {
 }
 ```
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”，打开 `packages/vscode/dist` 中对应版本的 VSIX。使用发行包时选择带源码提交号的对应附件。随后打开本地工作区并信任该工作区。
+然后选择“从 VSIX 安装”，打开 `packages/vscode/dist` 中本次生成的文件。
 
 ### 2. 配置工具和应用
 
@@ -185,7 +187,7 @@ try {
 
 ```json
 {
-  "harmonyosRecorder.cliDirectory": "",
+  "harmonyosRecorder.cliDirectory": "D:/tools/maestro-harmonyos/cli",
   "harmonyosRecorder.javaPath": "D:/tools/jdk-17/bin/java.exe",
   "harmonyosRecorder.hdcPath": "D:/tools/openharmony/toolchains/hdc.exe",
   "harmonyosRecorder.appId": "org.example.demo",
