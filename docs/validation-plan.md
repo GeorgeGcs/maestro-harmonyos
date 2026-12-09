@@ -196,6 +196,8 @@ v3 的每组 `complete/qualified` 和顶层 `qualified` 均要求 `staticInspect
 node .\scripts\validation\main.mjs D:\maestro-plans\review-request.json
 ```
 
+如果直接调用 Node 入口并给状态摘要自定义文件名，后续请求继续引用同一个 `summaryPath`。以小写 `.json` 结尾的摘要生成同名 `.md`，其他文件名追加 `.report.md`。报告位置已有其他文件时，工具保留该文件和已保存的 JSON，并输出警告。冻结新计划时使用新的输出目录，已有的 `plan.json` 或 `validation-summary.json` 会使冻结失败。
+
 审核会重新核对原矩阵、控制记录、agent 输入与 manifest、证据及 trace，重算自动统计。手改汇总中的成功布尔值不会被沿用；导入后删改证据也不会继续算合格。审核文件的路径、字节哈希与时间保留在 `reviews` 中。工具不替人证明是否发生过干预。
 
 `finish` 只做执行收尾。重复调用它会清空当前人工审核结论、撤销资格；历史 `reviews` 记录保留，需要重新 `review` 才能取得新的审核结论。

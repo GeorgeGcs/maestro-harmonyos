@@ -6,7 +6,7 @@ import test from 'node:test';
 import os from 'node:os';
 import { javaExecutable } from '../validation/static-flows.mjs';
 import { freezePlan, minimumCount, checkFrozen } from '../validation/plan.mjs';
-import { startBatch, importBatch, finishPlan, reviewPlan } from '../validation/main.mjs';
+import { dispatch, startBatch, importBatch, finishPlan, reviewPlan } from '../validation/main.mjs';
 import { verifyTrace } from '../validation/retry-evidence.mjs';
 import { hash, hashFile, readJson } from '../validation/io.mjs';
 import { fixturePlan, fixtureRuntime, fixturePreparation, writeMatrixFixture, traceFixture, json } from './validation-fixture.mjs';
@@ -623,6 +623,61 @@ test('a Markdown write failure preserves the completed JSON transition', async t
   await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
   assert.equal((await readJson(context.summaryPath)).value.status, 'interrupted');
   assert.deepEqual(await fs.readdir(markdown), []);
+});
+
+test('custom summary filenames remain readable across validation requests', async t => {
+  const context = await setup(t, { repeat: 1 });
+  for (const name of ['summary', 'summary.JSON', 'summary.json.bak', 'summary.md']) await t.test(name, async () => {
+    const summaryPath = path.join(context.output, name);
+    const markdownPath = summaryPath + '.report.md';
+    await fs.copyFile(context.summaryPath, summaryPath, fs.constants.COPYFILE_EXCL);
+
+    await dispatch({ operation: 'skip', summaryPath, batchId: context.batches[0].batchId, started: false, reason: 'Fixture' });
+    assert.equal((await readJson(summaryPath)).value.batches[0].status, 'not-run');
+
+    await review({ ...context, summaryPath });
+    const { value } = await readJson(summaryPath);
+    assert.equal(value.status, 'completed');
+    assert.equal(value.slots[0].manualIntervention, 'none');
+    const report = await fs.readFile(markdownPath, 'utf8');
+    assert.match(report, /^# Validation plan results\b/);
+    assert.match(report, /State: completed\./);
+  });
+
+  await t.test('start and import', async () => {
+    const summaryPath = path.join(context.output, 'matrix-summary.JSON');
+    await fs.copyFile(context.summaryPath, summaryPath, fs.constants.COPYFILE_EXCL);
+    const result = await execute({ ...context, summaryPath }, ['pass']);
+    assert.equal(result.state.slots[0].firstPassStatus, 'passed');
+    assert.equal(result.imported.releaseConfirmed, true);
+    assert.match(await fs.readFile(summaryPath + '.report.md', 'utf8'), /^# Validation plan results\b/);
+  });
+});
+
+test('a derived report preserves a different file occupying its path', async t => {
+  const context = await setup(t, { repeat: 1 });
+  const markdownPath = path.join(context.output, 'validation-summary.md');
+  const original = await fs.readFile(context.summaryPath);
+  await fs.writeFile(markdownPath, original);
+
+  await finishPlan({ summaryPath: context.summaryPath, interrupted: true });
+
+  assert.equal((await readJson(context.summaryPath)).value.status, 'interrupted');
+  assert.equal(await hashFile(markdownPath), hash(original));
+});
+
+test('freeze rejects a directory with a retained summary and no plan snapshot', async t => {
+  const context = await setup(t, { repeat: 1 });
+  const output = path.join(context.root, 'retained-output');
+  await fs.mkdir(output);
+  const original = await fs.readFile(context.summaryPath);
+  await fs.writeFile(path.join(output, 'validation-summary.json'), original);
+
+  await assert.rejects(freezePlan(context.source.file, output, context.project, process.env, context.runtimeOptions),
+    /Validation output already contains validation-summary\.json/);
+
+  assert.deepEqual(await fs.readdir(output), ['validation-summary.json']);
+  assert.equal(await hashFile(path.join(output, 'validation-summary.json')), hash(original));
 });
 
 test('unfinished batches preserve the frozen video requirement on recheck', async t => {
