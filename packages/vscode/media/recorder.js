@@ -9,8 +9,9 @@
   let selectorPreview = null;
   const send = (type, extra = {}) => vscode.postMessage({ type, ...extra });
   const action = data => { if (state.connected && !state.busy) send('action', { action: data }); };
-  const selectNode = node => {
+  const selectNode = (node, point = null) => {
     selectedNode = node;
+    selectedPoint = point;
     selectorPreview = null;
     paintSelection(); paintSelectorPreview(); buttons();
     if (node && state.snapshot) send('previewSelector', { snapshotId: state.snapshot.snapshotId, nodeId: node.nodeId });
@@ -136,8 +137,8 @@
   }
   element('screen').addEventListener('click', event => {
     if (!state.snapshot || state.busy) return;
-    selectedPoint = HarmonyOSGeometry.pointInImage(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), state.snapshot.width, state.snapshot.height);
-    selectNode(selectedPoint ? HarmonyOSGeometry.nodesAtPoint(state.snapshot.nodes, selectedPoint)[0] || null : null);
+    const point = HarmonyOSGeometry.pointInImage(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), state.snapshot.width, state.snapshot.height);
+    selectNode(point ? HarmonyOSGeometry.nodesAtPoint(state.snapshot.nodes, point)[0] || null : null, point);
   });
   element('copySelector').addEventListener('click', () => {
     if (selectedNode && selectorPreview?.selected?.unique) send('copySelector', {
