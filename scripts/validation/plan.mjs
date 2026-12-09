@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { atomicJson, atomicText, canonical, digestPattern, hash, hashFile, inside, key, noLinks, readJson, requireValue, samePath, sourceFiles } from './io.mjs';
+import { atomicJson, atomicText, canonical, digestPattern, hash, hashFile, inside, key, noLinks, readBytes, readJson, requireValue, samePath, sourceFiles } from './io.mjs';
 import { freezeRuntime, checkRuntime } from './runtime.mjs';
 import { inspectFlows } from './static-flows.mjs';
 import { hasRuntimeContract, hasStaticContract, checkStaticInspection, staticInspectionComplete } from './static-plan.mjs';
@@ -36,6 +36,16 @@ async function fingerprintFiles(value, base, required) {
 
 export async function freezePlan(planPath, outputDirectory, projectRoot, environment = process.env, options = {}) {
   const input = await readJson(planPath), plan = input.value, base = path.dirname(input.path);
+  const snapshotPath = path.join(outputDirectory, 'plan.json');
+  const summaryPath = path.join(outputDirectory, 'validation-summary.json');
+  for (const file of [snapshotPath, summaryPath]) {
+    try {
+      await fs.lstat(file);
+      throw new Error(`Validation output already contains ${path.basename(file)}. Choose a fresh output directory.`);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   requireValue([1, 2].includes(plan.schemaVersion) && identifier.test(plan.planId) && plan.status === 'frozen', 'Plan must have schemaVersion=1 or 2, a stable planId, and status=frozen.');
   requireValue(['development', 'formal'].includes(plan.purpose) && ['per-flow', 'suite'].includes(plan.measurementMode), 'Specify purpose and measurementMode.');
   requireValue(Number.isSafeInteger(plan.repeat) && plan.repeat >= 1 && plan.repeat <= 1000, 'repeat must be between 1 and 1000.');
@@ -161,13 +171,12 @@ export async function freezePlan(planPath, outputDirectory, projectRoot, environ
     runId: null, attemptId: null, reason: null })));
   await fs.mkdir(outputDirectory, { recursive: true });
   await checkFrozen(frozen, environment);
-  const snapshotPath = path.join(outputDirectory, 'plan.json');
   await atomicJson(snapshotPath, frozen, true);
   const state = { protocol: 'maestro.harmonyos.validation-summary', schemaVersion: 3, planId: plan.planId,
     planPath: path.resolve(snapshotPath), planSha256: await hashFile(snapshotPath), status: 'running', createdAt: frozen.frozenAt,
     batches: batches.map(batch => ({ ...batch, status: 'pending', matrixExitCode: null, stopDevice: false, releaseConfirmed: false })), slots };
-  await saveSummary(path.join(outputDirectory, 'validation-summary.json'), state, frozen);
-  return { snapshotPath, summaryPath: path.join(outputDirectory, 'validation-summary.json'), batches };
+  await saveSummary(summaryPath, state, frozen, { createOnly: true });
+  return { snapshotPath, summaryPath, batches };
 }
 
 export async function checkFrozen(plan, environment = process.env, { executionPreparation = true } = {}) {
@@ -219,7 +228,7 @@ export function aggregate(state, plan) {
   }));
 }
 
-export async function saveSummary(file, state, plan) {
+export async function saveSummary(file, state, plan, { createOnly = false } = {}) {
   if (hasStaticContract(plan)) {
     try { await checkStaticInspection(plan); state.staticInspectionError = null; }
     catch (error) { state.staticInspectionError = error.message; }
@@ -232,17 +241,25 @@ export async function saveSummary(file, state, plan) {
     state.formalEligible = state.groups.every(group => group.formalEligible);
     state.formalQualified = state.groups.every(group => group.formalQualified);
   }
-  await atomicJson(file, state);
+  await atomicJson(file, state, createOnly);
   const escape = value => String(value).replace(/[|\r\n]/g, ' ');
   const rows = state.groups.map(group => `| ${escape(group.unitId)} | ${escape(group.deviceId)} | ${group.planned} | ${group.firstPassCount}/${group.planned} | ${group.finalPassCount}/${group.planned} | ${group.unknown} | ${group.notRun} | ${group.qualified} |`);
-  const text = ['# Validation plan results', '', `Plan: ${escape(state.planId)}. State: ${state.status}.`, '',
+  const reportPrefix = `# Validation plan results\n\nPlan: ${escape(state.planId)}. State: `;
+  const text = [`${reportPrefix}${state.status}.`, '',
     `Formal qualification: ${hasRuntimeContract(plan) && state.formalQualified === true}. Legacy v1 and development plans cannot qualify for formal acceptance.`, '',
     'First pass means no actual extra retry. Planned slots remain in the denominator. Execution, evidence, cleanup and manual review are separate.', '',
     '| Unit | Device | Planned | First pass | Final pass | Unknown | Not run | Qualified |', '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |', ...rows, '',
-    'A matrix exit code is preserved even when a numerical threshold is met. See validation-summary.json for every slot and original evidence references.', ''].join('\n');
-  const markdownPath = file.replace(/\.json$/, '.md');
+    'A matrix exit code is preserved even when a numerical threshold is met. See the JSON summary for every slot and original evidence reference.', ''].join('\n');
+  const markdownPath = file.endsWith('.json') ? file.slice(0, -'.json'.length) + '.md' : file + '.report.md';
   try {
-    await atomicText(markdownPath, text);
+    requireValue(!samePath(file, markdownPath), 'Markdown and JSON summary paths must differ.');
+    const existing = await readBytes(markdownPath).catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    requireValue(existing === null || existing.toString('utf8').replace(/\r\n/g, '\n').startsWith(reportPrefix),
+      'Another file occupies the Markdown report path.');
+    await atomicText(markdownPath, text, existing === null);
   } catch (error) {
     process.stderr.write(`Validation summary saved to ${file}. Could not update ${markdownPath}: ${error.message}\n`);
   }
