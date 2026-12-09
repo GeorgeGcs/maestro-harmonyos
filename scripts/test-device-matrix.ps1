@@ -26,6 +26,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $report = $null
 $matrixDirectory = $null
 $matrixExit = 1
+$cleanupUnconfirmed = $false
 $pointerPath = $null
 $controlDirectory = $null
 $controlIndex = $null
@@ -412,7 +413,7 @@ try {
             }
             try {
                 $global:LASTEXITCODE = $null
-                & $runner @parameters *> $run.log
+                & $runner @parameters *>&1 | Out-File -LiteralPath $run.log -Encoding utf8
                 $run.cliExitCode = $LASTEXITCODE
                 if ($controlIndex) {
                     $controlEntry.dispatchState = 'returned'
@@ -422,7 +423,12 @@ try {
                 $agentResult = Read-MatrixAgentResult $run
                 $run.status = $agentResult.status
                 if ($null -ne $agentResult.error) { $run.reason = $agentResult.error.kind + '/' + $agentResult.error.code + ': ' + $agentResult.error.message }
-                if ($agentResult.cleanup.state -ne 'complete' -or $agentResult.status -in @('unknown', 'cancelled')) {
+                $cleanHandoff = $agentResult.cleanup.state -ceq 'complete' -and $agentResult.cleanup.errors -is [array] -and $agentResult.cleanup.errors.Count -eq 0
+                if (-not $cleanHandoff) {
+                    $cleanupUnconfirmed = $true
+                    if (-not $run.reason) { $run.reason = 'Device cleanup was not confirmed; see cleanup in matrix.json.' }
+                }
+                if (-not $cleanHandoff -or $agentResult.status -in @('unknown', 'cancelled')) {
                     $deviceUnavailable = 'The previous attempt did not confirm safe handoff. Remaining rounds require device/session inspection and were not run.'
                 }
             } catch [OperationCanceledException] { throw } catch {
@@ -439,7 +445,7 @@ try {
     $request = if ($report.stopRequest) { $report.stopRequest } else { Read-TestStopRequest $stopControl }
     if ($request) { $report.stopRequest = $request }
     $report.status = if ($report.stopRequest) { 'stopped' } else { 'completed' }
-    $matrixExit = if (-not $report.stopRequest -and @($report.runs | Where-Object { $_.status -ne 'passed' }).Count -eq 0) { 0 } else { 1 }
+    $matrixExit = if (-not $report.stopRequest -and -not $cleanupUnconfirmed -and @($report.runs | Where-Object { $_.status -ne 'passed' }).Count -eq 0) { 0 } else { 1 }
 } catch {
     if ($null -ne $report) { $report.error = $_.Exception.Message; $report.status = 'interrupted' }
     Write-Error -Message $_.Exception.Message -ErrorAction Continue

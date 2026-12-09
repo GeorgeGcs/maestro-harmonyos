@@ -107,17 +107,19 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   child.once('error', failure => { spawnError = failure; });
   const stdoutDecoder = new StringDecoder('utf8');
   const stderrDecoder = new StringDecoder('utf8');
+  const appendOutput = (text: string) => {
+    if (!text) return;
+    if (!output.destroyed) output.write(text, 'utf8');
+    log(text);
+  };
   for (const source of [child.stdout, child.stderr]) {
     const decoder = source === child.stdout ? stdoutDecoder : stderrDecoder;
-    source.on('data', (bytes: Buffer) => {
-      if (!output.destroyed) output.write(bytes);
-      log(decoder.write(bytes));
-    });
+    source.on('data', (bytes: Buffer) => appendOutput(decoder.write(bytes)));
   }
   const exit = new Promise<number>(resolve => child.once('close', (code, exitSignal) => {
     onProcess(null);
-    log(stdoutDecoder.end());
-    log(stderrDecoder.end());
+    appendOutput(stdoutDecoder.end());
+    appendOutput(stderrDecoder.end());
     output.end();
     resolve(code ?? (exitSignal ? 130 : 1));
   }));

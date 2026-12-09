@@ -1,0 +1,66 @@
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import type { assertSavedFlowInputs as savedFlowCheck } from '../src/extension';
+
+export async function run(): Promise<void> {
+  const extension = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder');
+  assert.ok(extension, 'The packaged extension is available.');
+  assert.equal(path.relative(extension.extensionPath, process.env.MAESTRO_TEST_PACKAGED_EXTENSION!), '');
+  await extension.activate();
+  const { assertSavedFlowInputs }: { assertSavedFlowInputs: typeof savedFlowCheck } =
+    require(path.join(extension.extensionPath, extension.packageJSON.main));
+
+  const workspace = vscode.workspace.workspaceFolders![0].uri.fsPath;
+  const cases = path.join(workspace, 'cases');
+  const shared = path.join(workspace, 'shared');
+  await Promise.all([fs.mkdir(cases), fs.mkdir(shared)]);
+  const header = 'appId: org.example.app\n---\n';
+  const main = path.join(cases, 'main.yaml');
+  const child = path.join(shared, 'child.yaml');
+  const before = header + '- assertVisible: Saved text\n- runScript: prepare.js\n';
+  const after = before.replace('Saved text', 'Edited text');
+  await fs.writeFile(main, header + '- runFlow: ../shared/child.yaml\n');
+  await fs.writeFile(child, before);
+  const script = path.join(shared, 'prepare.js');
+  await fs.writeFile(script, 'output.label = "saved";\n');
+
+  const document = await vscode.workspace.openTextDocument(child);
+  const editor = await vscode.window.showTextDocument(document);
+  assert.equal(await editor.edit(edit => edit.replace(document.lineAt(2).range, '- assertVisible: Edited text')), true);
+  assert.equal(document.isDirty, true);
+  await assert.rejects(() => assertSavedFlowInputs(main), error =>
+    error instanceof Error && error.message.includes('请先保存') && error.message.includes(child));
+  assert.equal(await fs.readFile(child, 'utf8'), before);
+  assert.equal(await document.save(), true);
+  assert.equal(await fs.readFile(child, 'utf8'), after);
+  await assert.doesNotReject(() => assertSavedFlowInputs(main));
+  console.log('PASS: VSIX run guard rejects the dirty cross-directory child Flow and admits it after save.');
+
+  const scriptDocument = await vscode.workspace.openTextDocument(script);
+  const scriptEditor = await vscode.window.showTextDocument(scriptDocument);
+  assert.ok(await scriptEditor.edit(edit => edit.replace(scriptDocument.lineAt(0).range, 'output.label = "edited";')));
+  assert.ok(scriptDocument.isDirty);
+  await assert.rejects(() => assertSavedFlowInputs(main), error =>
+    error instanceof Error && error.message.includes(script));
+  assert.equal(await fs.readFile(script, 'utf8'), 'output.label = "saved";\n');
+  assert.ok(await scriptDocument.save());
+  await assert.doesNotReject(() => assertSavedFlowInputs(main));
+  const other = path.join(shared, 'unrelated.js');
+  await fs.writeFile(other, 'output.value = 1;\n');
+  const otherDocument = await vscode.workspace.openTextDocument(other);
+  const otherEditor = await vscode.window.showTextDocument(otherDocument);
+  assert.ok(await otherEditor.edit(edit => edit.insert(new vscode.Position(0, 0), '// draft\n')));
+  assert.ok(otherDocument.isDirty);
+  await assert.doesNotReject(() => assertSavedFlowInputs(main));
+  assert.ok(await otherDocument.save());
+  console.log('PASS: VSIX checks the runScript referenced by the child Flow before replay.');
+
+  const flow = path.join(cases, 'completion.yaml');
+  await fs.writeFile(flow, header + '- scrollUntilVisible:\n    element:\n      childOf:\n        traits: sq');
+  const completion = await vscode.commands.executeCommand<vscode.CompletionList>(
+    'vscode.executeCompletionItemProvider', vscode.Uri.file(flow), new vscode.Position(5, 18));
+  assert.ok(completion?.items.some(item => item.label === 'SQUARE' && item.detail === 'Maestro'));
+  console.log('PASS: VSIX supplies nested selector enum values from the bundled schema.');
+}

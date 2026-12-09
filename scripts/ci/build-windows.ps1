@@ -89,17 +89,21 @@ try {
     Invoke-BuildStep build-snapshot { & node (Join-Path $root 'scripts/ci/snapshot-build.mjs') (Join-Path $output 'build-observed.json') $root }
 
     $report.stage = 'extension'
+    Invoke-BuildStep extension-schema { & node (Join-Path $root 'scripts/export-flow-command-schema.mjs') --check --cli-directory $cli }
     Push-Location -LiteralPath $extension
     try {
         Invoke-BuildStep npm-ci { & npm.cmd ci --ignore-scripts }
         Invoke-BuildStep extension-tests { & npm.cmd test }
         Invoke-BuildStep package-extension { & npm.cmd run package }
     } finally { Pop-Location }
+    $vsix = @(Get-ChildItem -LiteralPath (Join-Path $extension 'dist') -Filter '*.vsix' -File)
+    if ($vsix.Count -ne 1) { throw 'Expected one VSIX in the fresh extension build.' }
+    Invoke-BuildStep extension-release-tests {
+        & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName
+    }
     $report.stage = 'package'
     $cliArchive = Join-Path $output 'maestro-harmonyos-cli.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($cli, $cliArchive)
-    $vsix = @(Get-ChildItem -LiteralPath (Join-Path $extension 'dist') -Filter '*.vsix' -File)
-    if ($vsix.Count -ne 1) { throw 'Expected one VSIX in the fresh extension build.' }
     Copy-Item -LiteralPath $vsix[0].FullName -Destination $output
     $checksums = foreach ($file in @($cliArchive, (Join-Path $output $vsix[0].Name))) {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)

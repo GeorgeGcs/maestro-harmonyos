@@ -78,7 +78,7 @@
 3. 运行结束后，点击步骤可查看本次执行的 YAML、执行前和执行后画面。点击失败步骤或 **查看失败证据**，可同时查看失败时画面、错误信息、日志末尾和原文件入口。可见性断言还会显示等待条件、实际耗时和生效的查询预算。重试共用同一 YAML 行，截图和等待记录各归自己的尝试。
 
 4. 失败后可在同一区域点击 **导出证据包**，用新文件名保存本轮的离线 HTML 或 ZIP。HTML 可直接打开，ZIP 解压后打开 `index.html`。ZIP 打包使用 PowerShell 7。导出会核对本轮证据清单和文件校验值。
-5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。每轮单独保存产物，文件型用例会重新读取磁盘上的 YAML。
+5. 点 **停止任务** 后，当前步骤先收尾，再结束本轮。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。每轮单独保存产物。回放会重新读取磁盘文件；如果这次用到的子 Flow 或 `runScript` 脚本在编辑器里改过，面板会提示先保存对应文件。
 6. 需要看设备画面时勾选 **预览设备画面**。面板优先使用 Flow 已取得的截图，空闲时也能采样，两帧至少间隔两秒。面板隐藏时暂停预览。
 
 设备返回的应用崩溃、卡死事件会显示在 **查看失败证据** 中，并链接到包含系统详情的报告。能够核对到某次步骤执行的事件也会出现在该步骤证据里。面板会分别显示原始步骤错误和系统故障。
@@ -91,9 +91,9 @@
 
 ## 产物与失败
 
-从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。插件调用配套 CLI 的 `check-syntax` 检查已保存的文件，可在设备离线时使用。失败详情写入 **HarmonyOS Recorder** 输出面板。
+从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。插件调用配套 CLI 的 `check-syntax` 检查已保存文件的语法，可在设备离线时使用。比如，`runFlow: child.yaml` 的写法可以通过语法检查；回放时还要能从该 Flow 所在目录找到 `child.yaml`。失败详情写入 **HarmonyOS Recorder** 输出面板。
 
-CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。在带 `appId` 和 `---` 的 Flow 中，可以补全常用命令，以及点击、断言、滑动、滚动查找和子 Flow 的常用参数。
+CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。在带 `appId` 和 `---` 的 Flow 中，命令和参数补全取自项目锁定的 Maestro Flow Schema。嵌套的 `childOf` 和 `scrollUntilVisible.element` 也会提示选择器字段，`swipe.direction` 等枚举字段会提示可填值。补全可以离线使用，设备支持范围可用「检查运行环境」查看。
 
 每次连接和回放分别写入当前项目的 `artifacts/recorder/` 唯一目录。回放目录含 `recorded-flow.yaml`、`cli.log` 和 CLI 生成的报告；面板“打开产物”定位最近一次目录。诊断同时写入 **HarmonyOS Recorder** 输出面板。
 
@@ -114,6 +114,8 @@ npm run package
 ```
 
 单元测试覆盖 JSON 通信、UTF-8 分块、请求串行、错误和超时、截图坐标、过期节点、成功步骤保留，以及回放前释放设备会话。测试使用模拟桥接，不操作手机。
+
+Maestro 上游更新后，在仓库根目录构建 CLI，再运行 `node scripts/export-flow-command-schema.mjs` 更新插件附带的 Schema。Windows 构建用实编译的 CLI 核对这份数据，再在独立 VS Code 配置中从成品 VSIX 加载插件，检查嵌套枚举补全和跨目录子 Flow 的保存保护。可用 `scripts/ci/test-extension-package.ps1 -VsixPath <文件>` 单独运行此检查。
 
 使用本机 VSCode 运行隔离 ExtensionHost 检查：
 

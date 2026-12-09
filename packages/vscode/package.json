@@ -21,6 +21,7 @@
   ],
   "files": [
     "dist/src/*.js",
+    "dist/src/flow-command-schema.json",
     "dist/evidence-report/**/*",
     "node_modules/yaml/dist/**/*.js",
     "node_modules/yaml/package.json",

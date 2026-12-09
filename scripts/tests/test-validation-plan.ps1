@@ -12,12 +12,14 @@ $passed = 0
 function Assert-Test { param([bool]$Condition, [string]$Message) if (-not $Condition) { throw $Message } }
 function Write-Json { param([string]$File, $Value) [IO.File]::WriteAllText($File, ($Value | ConvertTo-Json -Depth 30), $utf8) }
 function Invoke-Case {
-    param([string]$Name, [string]$Mode, [switch]$Reuse)
+    param([string]$Name, [string]$Mode, [switch]$Reuse, [string[]]$FlowPaths)
     $caseRoot = Join-Path $testRoot $Name
     if (-not $Reuse) {
         $null = [IO.Directory]::CreateDirectory($caseRoot)
         $setup = Join-Path $caseRoot 'setup.json'
-        Write-Json $setup @{ operation = 'source-plan'; root = $caseRoot; options = @{ repeat = 2; units = 2 } }
+        $options = @{ repeat = 2; units = 2 }
+        if ($FlowPaths) { $options.flowPaths = $FlowPaths }
+        Write-Json $setup @{ operation = 'source-plan'; root = $caseRoot; options = $options }
         $null = & node (Join-Path $fixture 'scripts/tests/validation-fixture.mjs') $setup
         if ($LASTEXITCODE -ne 0) { throw 'Could not create fixture inputs.' }
     }
@@ -25,17 +27,18 @@ function Invoke-Case {
     $env:VALIDATION_FIXTURE_MODE = $Mode
     $env:VALIDATION_FIXTURE_RECOVERY = Join-Path $caseRoot 'recovery'
     $arguments = @('-NoProfile', '-File', (Join-Path $fixture 'scripts/test-validation-plan.ps1'),
-        '-PlanPath', (Join-Path $caseRoot 'source-plan.json'), '-ArtifactsRoot', (Join-Path $caseRoot 'output'),
+        '-PlanPath', (Join-Path $caseRoot 'source-plan.json'), '-ArtifactsRoot', (Join-Path $caseRoot 'output [QA]'),
         '-DeviceStateDirectory', (Join-Path $caseRoot 'state'), '-RecoveryRoot', $env:VALIDATION_FIXTURE_RECOVERY)
     $preference = $ErrorActionPreference
     try { $ErrorActionPreference = 'Continue'; $output = @(& $shell @arguments 2>&1); $code = $LASTEXITCODE }
     finally { $ErrorActionPreference = $preference }
-    $summaries = @(Get-ChildItem -LiteralPath (Join-Path $caseRoot 'output') -Directory | ForEach-Object {
+    $summaries = @(Get-ChildItem -LiteralPath (Join-Path $caseRoot 'output [QA]') -Directory | ForEach-Object {
         Get-Item -LiteralPath (Join-Path $_.FullName 'validation-summary.json')
     } | Sort-Object LastWriteTimeUtc)
     $stateFiles = @(Get-ChildItem -LiteralPath (Join-Path $caseRoot 'state') -Filter '*.json' -File)
     $calls = if (Test-Path -LiteralPath (Join-Path $caseRoot 'calls.txt')) { @(Get-Content -LiteralPath (Join-Path $caseRoot 'calls.txt')).Count } else { 0 }
     return @{ code = $code; output = ($output | Out-String); calls = $calls;
+        outputDirectory = if ($summaries.Count) { $summaries[-1].DirectoryName } else { $null };
         summary = if ($summaries.Count) { Get-Content -LiteralPath $summaries[-1].FullName -Raw | ConvertFrom-Json } else { $null };
         reservation = if ($stateFiles.Count) { Get-Content -LiteralPath $stateFiles[0].FullName -Raw | ConvertFrom-Json } else { $null } }
 }
@@ -87,12 +90,27 @@ if ($env:VALIDATION_FIXTURE_MODE -in @('operator-stop', 'operator-stop-unknown')
 exit $LASTEXITCODE
 '@
     [IO.File]::WriteAllText((Join-Path $fixture 'scripts/test-device-matrix.ps1'), $matrix, $utf8)
-    $result = Invoke-Case 'normal' 'pass'
+    $flowPaths = @('feature__smoke.yaml', 'feature/smoke.yaml')
+    $result = Invoke-Case 'normal' 'pass' -FlowPaths $flowPaths
     Assert-Test ($result.calls -eq 2) ('Both units should dispatch: ' + $result.output)
     Assert-Test ($result.summary.slots.Count -eq 4 -and @($result.summary.slots | Where-Object { $_.firstPassStatus -eq 'passed' }).Count -eq 4) 'All planned passes must be retained.'
     Assert-Test ($result.code -eq 1 -and -not $result.summary.qualified -and $result.reservation.state -eq 'released') 'Unreviewed successful execution must remain unqualified with a released device.'
     Assert-Test ($result.reservation.execution -eq 'passed') 'Confirmed clean success must retain passed execution.'
-    $passed++; Write-Output 'PASS all units, persistent release, and explicit review'
+    $reportPaths = foreach ($index in 0..1) {
+        $batch = $result.summary.batches[$index]
+        $matrixPath = Join-Path $result.outputDirectory $batch.batchId 'matrix-fixture/matrix.json'
+        $matrix = Get-Content -LiteralPath $matrixPath -Raw | ConvertFrom-Json
+        $expected = Join-Path $testRoot 'normal/flows' $flowPaths[$index]
+        Assert-Test ([IO.Path]::GetFullPath($matrix.input.flowPath) -eq [IO.Path]::GetFullPath($expected)) 'The matrix report belongs to another Flow.'
+        foreach ($run in $matrix.runs) {
+            $attempt = Get-Content -LiteralPath $run.runResultPath -Raw | ConvertFrom-Json
+            $junit = Join-Path $attempt.data.artifacts.baseDir $attempt.data.artifacts.junitPath
+            Assert-Test (Test-Path -LiteralPath $junit -PathType Leaf) 'The Flow JUnit report was not retained.'
+            $junit
+        }
+    }
+    Assert-Test (@($reportPaths | Select-Object -Unique).Count -eq 4) 'Different Flow paths or rounds share a JUnit report.'
+    $passed++; Write-Output 'PASS distinct Flow reports, persistent release, and explicit review'
 
     $result = Invoke-Case 'operator-stop' 'operator-stop'
     Assert-Test ($result.calls -eq 1 -and $result.code -eq 1 -and $result.summary.status -eq 'stopped') ('Operator stop must prevent later units: ' + $result.output)

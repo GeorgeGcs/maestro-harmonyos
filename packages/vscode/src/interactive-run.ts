@@ -33,11 +33,11 @@ export class InteractiveRun {
 
   get active(): boolean { return this.status === '正在启动' || this.status === '正在执行' || this.status === '正在停止'; }
 
-  async execute(): Promise<void> {
+  async execute(verifyBeforeLaunch?: () => Promise<void>): Promise<void> {
     try {
       const { root, tools, connection, input } = this.request;
       const result = await runFlow(root, tools, connection, input, this.log, process => {
-        if (process) {
+        if (process?.pid) {
           this.spawned = true;
           if (!this.stopping) this.status = '正在执行';
         }
@@ -47,6 +47,7 @@ export class InteractiveRun {
         this.trace = new LiveTrace(attempt.attemptDir);
         this.timer = setInterval(() => { void this.poll(); }, 300);
         await this.syncPreview();
+        await verifyBeforeLaunch?.();
       });
       if (this.timer) clearInterval(this.timer);
       await this.monitor;
@@ -67,14 +68,21 @@ export class InteractiveRun {
       else if (data.status === 'failed' || data.status === 'blocked') this.status = '失败';
       else this.status = '结果未确认';
     } catch (error) {
-      this.status = this.startup.signal.aborted && !this.spawned ? '已停止' : '结果未确认';
-      this.releaseConfirmed = this.startup.signal.aborted && !this.spawned;
-      this.log(`${error instanceof Error ? error.message : String(error)}\n`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.releaseConfirmed = !this.spawned;
+      if (this.spawned) this.status = '结果未确认';
+      else if (this.startup.signal.aborted) this.status = '已停止';
+      else {
+        this.status = '失败';
+        this.failureReason = message;
+      }
+      this.log(`${message}\n`);
     } finally {
       if (this.timer) clearInterval(this.timer);
       if (this.stopDeadline) clearTimeout(this.stopDeadline);
       this.canStop = false;
       await this.syncPreview().catch(() => undefined);
+      if (!this.spawned) this.attempt = undefined;
       this.change();
     }
   }

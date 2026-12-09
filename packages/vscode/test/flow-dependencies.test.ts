@@ -3,7 +3,9 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
-import { collectFlowFiles, flowReferences, listYamlFiles, pathKey } from '../src/flow-dependencies';
+import { collectFlowFiles, flowReferences as references, listYamlFiles, pathKey } from '../src/flow-dependencies';
+
+const flowReferences = (content: string) => references(content).flows;
 
 test('scalar runFlow reference', () => {
   assert.deepEqual(flowReferences('- runFlow: child.yaml'), ['child.yaml']);
@@ -52,6 +54,22 @@ test('non-reference content is ignored', () => {
 test('tracks references in Flow hooks and repeat commands', () => {
   const yaml = 'appId: com.demo\nonFlowStart:\n  - runFlow: setup.yaml\n---\n- repeat:\n    times: 2\n    commands:\n      - runFlow: child.yaml';
   assert.deepEqual(flowReferences(yaml), ['setup.yaml', 'child.yaml']);
+});
+
+test('collects runScript inputs from child hooks and inline commands without parsing the scripts as YAML', async () => {
+  const root = path.resolve('project');
+  const main = path.join(root, 'cases', 'main.yaml');
+  const child = path.join(root, 'shared', 'child.yaml');
+  const sources = new Map([
+    [main, '- runFlow: ../shared/child.yaml'],
+    [child, 'appId: demo\nonFlowStart:\n  - runScript: setup.js\n---\n- runFlow:\n    commands:\n      - runScript: {file: "../scripts/data #1.js"}'],
+  ]);
+  const result = await collectFlowFiles([main], async file => {
+    assert.ok(sources.has(file), 'Only Flow files may be read as YAML');
+    return sources.get(file);
+  }, 2);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.files, [main, child, path.join(root, 'shared', 'setup.js'), path.join(root, 'scripts', 'data #1.js')]);
 });
 
 test('collectFlowFiles expands transitively and survives cycles', async () => {

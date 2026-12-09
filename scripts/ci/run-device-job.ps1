@@ -68,7 +68,7 @@ try {
     }
     $report.stage = 'snapshot'
     $snapshot = Join-Path $privateRun 'build-observed.json'
-    & node (Join-Path $root 'scripts/ci/snapshot-build.mjs') $snapshot $root *> (Join-Path $privateRun 'snapshot.log')
+    & node (Join-Path $root 'scripts/ci/snapshot-build.mjs') $snapshot $root *>&1 | Out-File -LiteralPath (Join-Path $privateRun 'snapshot.log') -Encoding utf8
     if ($LASTEXITCODE -ne 0) { Stop-DeviceJob 'Could not record the installed CLI. See the runner-local snapshot log.' }
     $suite.buildManifest = @{ path = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash.ToLowerInvariant() }
     $manifest = Join-Path $privateRun 'suite.json'
@@ -84,7 +84,7 @@ try {
     if ($DeviceWaitSeconds) { $targetOptions += @('-DeviceWaitSeconds', $DeviceWaitSeconds) }
     & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run-device-suite.ps1') -SuiteManifest $manifest @targetOptions `
         -ArtifactsRoot $privateRun -DeviceStateDirectory $stateRoot -RunTimeoutSeconds $RunTimeoutSeconds `
-        -JobTimeoutSeconds $JobTimeoutSeconds *> (Join-Path $privateRun 'device-suite.log')
+        -JobTimeoutSeconds $JobTimeoutSeconds *>&1 | Out-File -LiteralPath (Join-Path $privateRun 'device-suite.log') -Encoding utf8
     $jobExit = $LASTEXITCODE
     $report.exitCode = $jobExit
     $invocations = @(Get-ChildItem -LiteralPath $privateRun -Directory -Filter 'ci-*')

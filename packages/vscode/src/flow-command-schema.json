@@ -1,0 +1,1180 @@
+{
+  "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+  "version": 1,
+  "commonArguments": [
+    {
+      "name": "label",
+      "kind": "STRING",
+      "required": false
+    },
+    {
+      "name": "optional",
+      "kind": "BOOLEAN",
+      "required": false
+    }
+  ],
+  "selectorArguments": [
+    {
+      "name": "text",
+      "kind": "STRING",
+      "required": false
+    },
+    {
+      "name": "id",
+      "kind": "STRING",
+      "required": false
+    },
+    {
+      "name": "width",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "height",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "tolerance",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "retryTapIfNoChange",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "waitUntilVisible",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "point",
+      "kind": "STRING",
+      "required": false
+    },
+    {
+      "name": "below",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "above",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "leftOf",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "rightOf",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "containsChild",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "containsDescendants",
+      "kind": "ARRAY",
+      "required": false
+    },
+    {
+      "name": "traits",
+      "kind": "ENUM",
+      "required": false,
+      "values": [
+        "TEXT",
+        "SQUARE",
+        "LONG_TEXT"
+      ]
+    },
+    {
+      "name": "index",
+      "kind": "STRING",
+      "required": false
+    },
+    {
+      "name": "enabled",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "selected",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "checked",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "focused",
+      "kind": "BOOLEAN",
+      "required": false
+    },
+    {
+      "name": "repeat",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "delay",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "waitToSettleTimeoutMs",
+      "kind": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "childOf",
+      "kind": "SELECTOR",
+      "required": false
+    },
+    {
+      "name": "css",
+      "kind": "STRING",
+      "required": false
+    }
+  ],
+  "commands": [
+    {
+      "name": "tapOn",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "doubleTapOn",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "longPressOn",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertVisible",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertNotVisible",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertTrue",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ANY"
+      },
+      "arguments": [
+        {
+          "name": "condition",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "assertNoDefectsWithAI",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertScreenshot",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "path",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "thresholdPercentage",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "cropOn",
+          "kind": "SELECTOR",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "assertWithAI",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "assertion",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "extractTextWithAI",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "query",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "outputVariable",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "back",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "clearKeychain",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "hideKeyboard",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "pasteText",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "scroll",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "inputText",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ANY"
+      },
+      "arguments": [
+        {
+          "name": "text",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "inputRandomText",
+      "selector": false,
+      "bareString": true,
+      "arguments": [
+        {
+          "name": "length",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "inputRandomNumber",
+      "selector": false,
+      "bareString": true,
+      "arguments": [
+        {
+          "name": "length",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "inputRandomEmail",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "inputRandomPersonName",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "inputRandomCityName",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "inputRandomCountryName",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "inputRandomColorName",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "launchApp",
+      "selector": false,
+      "bareString": true,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "appId",
+          "kind": "STRING",
+          "required": false,
+          "aliases": [
+            "url"
+          ]
+        },
+        {
+          "name": "clearState",
+          "kind": "BOOLEAN",
+          "required": false
+        },
+        {
+          "name": "clearKeychain",
+          "kind": "BOOLEAN",
+          "required": false
+        },
+        {
+          "name": "stopApp",
+          "kind": "BOOLEAN",
+          "required": false
+        },
+        {
+          "name": "permissions",
+          "kind": "OBJECT",
+          "required": false
+        },
+        {
+          "name": "arguments",
+          "kind": "OBJECT",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "setPermissions",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "appId",
+          "kind": "STRING",
+          "required": false,
+          "aliases": [
+            "url"
+          ]
+        },
+        {
+          "name": "permissions",
+          "kind": "OBJECT",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "swipe",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "duration",
+          "kind": "NUMBER",
+          "required": false
+        },
+        {
+          "name": "waitToSettleTimeoutMs",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": [
+        {
+          "name": "byCoordinates",
+          "arguments": [
+            {
+              "name": "start",
+              "kind": "STRING",
+              "required": true
+            },
+            {
+              "name": "end",
+              "kind": "STRING",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "byDirection",
+          "arguments": [
+            {
+              "name": "direction",
+              "kind": "ENUM",
+              "required": true,
+              "values": [
+                "UP",
+                "DOWN",
+                "RIGHT",
+                "LEFT"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "byElement",
+          "arguments": [
+            {
+              "name": "direction",
+              "kind": "ENUM",
+              "required": true,
+              "values": [
+                "UP",
+                "DOWN",
+                "RIGHT",
+                "LEFT"
+              ]
+            },
+            {
+              "name": "from",
+              "kind": "SELECTOR",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "byRelativeCoordinates",
+          "arguments": [
+            {
+              "name": "start",
+              "kind": "STRING",
+              "required": true
+            },
+            {
+              "name": "end",
+              "kind": "STRING",
+              "required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "openLink",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "link",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "browser",
+          "kind": "BOOLEAN",
+          "required": false
+        },
+        {
+          "name": "autoVerify",
+          "kind": "BOOLEAN",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "pressKey",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ENUM",
+        "values": [
+          "Enter",
+          "Backspace",
+          "Back",
+          "Home",
+          "Lock",
+          "Volume Up",
+          "Volume Down",
+          "Remote Dpad Up",
+          "Remote Dpad Down",
+          "Remote Dpad Left",
+          "Remote Dpad Right",
+          "Remote Dpad Center",
+          "Remote Media Play Pause",
+          "Remote Media Stop",
+          "Remote Media Next",
+          "Remote Media Previous",
+          "Remote Media Rewind",
+          "Remote Media Fast Forward",
+          "Escape",
+          "Power",
+          "Tab",
+          "Remote System Navigation Up",
+          "Remote System Navigation Down",
+          "Remote Button A",
+          "Remote Button B",
+          "Remote Menu",
+          "TV Input",
+          "TV Input HDMI 1",
+          "TV Input HDMI 2",
+          "TV Input HDMI 3"
+        ]
+      },
+      "arguments": [
+        {
+          "name": "key",
+          "kind": "ENUM",
+          "required": true,
+          "values": [
+            "Enter",
+            "Backspace",
+            "Back",
+            "Home",
+            "Lock",
+            "Volume Up",
+            "Volume Down",
+            "Remote Dpad Up",
+            "Remote Dpad Down",
+            "Remote Dpad Left",
+            "Remote Dpad Right",
+            "Remote Dpad Center",
+            "Remote Media Play Pause",
+            "Remote Media Stop",
+            "Remote Media Next",
+            "Remote Media Previous",
+            "Remote Media Rewind",
+            "Remote Media Fast Forward",
+            "Escape",
+            "Power",
+            "Tab",
+            "Remote System Navigation Up",
+            "Remote System Navigation Down",
+            "Remote Button A",
+            "Remote Button B",
+            "Remote Menu",
+            "TV Input",
+            "TV Input HDMI 1",
+            "TV Input HDMI 2",
+            "TV Input HDMI 3"
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "eraseText",
+      "selector": false,
+      "bareString": true,
+      "shorthand": {
+        "kind": "NUMBER"
+      },
+      "arguments": [
+        {
+          "name": "charactersToErase",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "action",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ENUM",
+        "values": [
+          "back",
+          "hideKeyboard",
+          "scroll",
+          "clearKeychain",
+          "pasteText"
+        ]
+      },
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "takeScreenshot",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "path",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "cropOn",
+          "kind": "SELECTOR",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "extendedWaitUntil",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "visible",
+          "kind": "SELECTOR",
+          "required": false
+        },
+        {
+          "name": "notVisible",
+          "kind": "SELECTOR",
+          "required": false
+        },
+        {
+          "name": "timeout",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": [],
+      "requiredOneOf": {
+        "names": [
+          "visible",
+          "notVisible"
+        ],
+        "exclusive": false
+      }
+    },
+    {
+      "name": "stopApp",
+      "selector": false,
+      "bareString": true,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "appId",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "killApp",
+      "selector": false,
+      "bareString": true,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "appId",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "clearState",
+      "selector": false,
+      "bareString": true,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "appId",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "runFlow",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "file",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "when",
+          "kind": "OBJECT",
+          "required": false
+        },
+        {
+          "name": "env",
+          "kind": "OBJECT",
+          "required": false
+        },
+        {
+          "name": "commands",
+          "kind": "ARRAY",
+          "required": false
+        }
+      ],
+      "variants": [],
+      "requiredOneOf": {
+        "names": [
+          "file",
+          "commands"
+        ],
+        "exclusive": true
+      }
+    },
+    {
+      "name": "setLocation",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "latitude",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "longitude",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "setOrientation",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ENUM",
+        "values": [
+          "PORTRAIT",
+          "LANDSCAPE_LEFT",
+          "LANDSCAPE_RIGHT",
+          "UPSIDE_DOWN"
+        ]
+      },
+      "arguments": [
+        {
+          "name": "orientation",
+          "kind": "ENUM",
+          "required": true,
+          "values": [
+            "PORTRAIT",
+            "LANDSCAPE_LEFT",
+            "LANDSCAPE_RIGHT",
+            "UPSIDE_DOWN"
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "repeat",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "times",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "while",
+          "kind": "OBJECT",
+          "required": false
+        },
+        {
+          "name": "commands",
+          "kind": "ARRAY",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "copyTextFrom",
+      "selector": true,
+      "bareString": false,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "setClipboard",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "text",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "runScript",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "file",
+          "kind": "STRING",
+          "required": true
+        },
+        {
+          "name": "env",
+          "kind": "OBJECT",
+          "required": false
+        },
+        {
+          "name": "when",
+          "kind": "OBJECT",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "waitForAnimationToEnd",
+      "selector": false,
+      "bareString": true,
+      "arguments": [
+        {
+          "name": "timeout",
+          "kind": "STRING",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "evalScript",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ANY"
+      },
+      "arguments": [
+        {
+          "name": "script",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "scrollUntilVisible",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "direction",
+          "kind": "ENUM",
+          "required": false,
+          "values": [
+            "UP",
+            "DOWN",
+            "RIGHT",
+            "LEFT"
+          ]
+        },
+        {
+          "name": "element",
+          "kind": "SELECTOR",
+          "required": true
+        },
+        {
+          "name": "timeout",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "speed",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "visibilityPercentage",
+          "kind": "NUMBER",
+          "required": false
+        },
+        {
+          "name": "centerElement",
+          "kind": "BOOLEAN",
+          "required": false
+        },
+        {
+          "name": "waitToSettleTimeoutMs",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "travel",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "points",
+          "kind": "ARRAY",
+          "required": true
+        },
+        {
+          "name": "speed",
+          "kind": "NUMBER",
+          "required": false
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "startRecording",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "STRING"
+      },
+      "arguments": [
+        {
+          "name": "path",
+          "kind": "STRING",
+          "required": true
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "stopRecording",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "addMedia",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ARRAY"
+      },
+      "arguments": [
+        {
+          "name": "files",
+          "kind": "ARRAY",
+          "required": false
+        }
+      ],
+      "variants": [],
+      "requiredOneOf": {
+        "names": [
+          "files"
+        ],
+        "exclusive": false
+      }
+    },
+    {
+      "name": "setAirplaneMode",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ENUM",
+        "values": [
+          "enabled",
+          "disabled"
+        ]
+      },
+      "arguments": [
+        {
+          "name": "value",
+          "kind": "ENUM",
+          "required": true,
+          "values": [
+            "enabled",
+            "disabled"
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "toggleAirplaneMode",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "setDarkMode",
+      "selector": false,
+      "bareString": false,
+      "shorthand": {
+        "kind": "ENUM",
+        "values": [
+          "enabled",
+          "disabled"
+        ]
+      },
+      "arguments": [
+        {
+          "name": "value",
+          "kind": "ENUM",
+          "required": true,
+          "values": [
+            "enabled",
+            "disabled"
+          ]
+        }
+      ],
+      "variants": []
+    },
+    {
+      "name": "toggleDarkMode",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertDarkMode",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "assertLightMode",
+      "selector": false,
+      "bareString": true,
+      "arguments": [],
+      "variants": []
+    },
+    {
+      "name": "retry",
+      "selector": false,
+      "bareString": false,
+      "arguments": [
+        {
+          "name": "maxRetries",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "file",
+          "kind": "STRING",
+          "required": false
+        },
+        {
+          "name": "commands",
+          "kind": "ARRAY",
+          "required": false
+        },
+        {
+          "name": "env",
+          "kind": "OBJECT",
+          "required": false
+        }
+      ],
+      "variants": [],
+      "requiredOneOf": {
+        "names": [
+          "commands",
+          "file"
+        ],
+        "exclusive": true
+      }
+    }
+  ]
+}

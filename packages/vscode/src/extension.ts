@@ -45,6 +45,25 @@ export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): P
   await vscode.window.showTextDocument(existing ?? await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
 }
 
+export async function assertSavedFlowInputs(flowPath: string): Promise<void> {
+  const stat = await fs.stat(flowPath);
+  const isDirty = (document: vscode.TextDocument) => document.uri.scheme === 'file' && document.isDirty;
+  if (!vscode.workspace.textDocuments.some(isDirty)) return;
+  const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
+  const { files, complete } = await collectFlowFiles(seeds, async file => {
+    try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
+  });
+  const dirty = vscode.workspace.textDocuments.filter(isDirty);
+  const dirtyFiles = new Set(dirty.map(document => pathKey(document.uri.fsPath)));
+  if (!dirtyFiles.size) return;
+  for (const file of files) {
+    if (dirtyFiles.has(pathKey(file))) throw new Error('请先保存此次运行涉及的文件：' + file);
+  }
+  if (!complete && dirty.some(doc => /\.(?:ya?ml|js)$/i.test(doc.uri.fsPath) || ['yaml', 'javascript'].includes(doc.languageId))) {
+    throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 和 JavaScript 文件，再运行。');
+  }
+}
+
 class Recorder implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private bridge: BridgeClient | undefined;
@@ -426,25 +445,6 @@ class Recorder implements vscode.Disposable {
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
   }
-  private async checkSavedFlow(flowPath: string): Promise<void> {
-    const stat = await fs.stat(flowPath);
-    const dirtyFiles = new Set<string>();
-    for (const document of vscode.workspace.textDocuments) {
-      if (document.uri.scheme !== 'file' || !document.isDirty || !/\.ya?ml$/i.test(document.uri.fsPath)) continue;
-      dirtyFiles.add(pathKey(document.uri.fsPath));
-    }
-    if (!dirtyFiles.size) return;
-    const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
-    const { files, complete } = await collectFlowFiles(seeds, async file => {
-      try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
-    });
-    for (const file of files) {
-      if (dirtyFiles.has(pathKey(file))) {
-        throw new Error('请先保存此次运行涉及的 YAML 文件：' + file);
-      }
-    }
-    if (!complete) throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 文件再运行。');
-  }
   async pickFlow(): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
@@ -453,7 +453,7 @@ class Recorder implements vscode.Disposable {
       });
       if (selected?.[0]?.scheme !== 'file') return;
       const flowPath = selected[0].fsPath;
-      await this.checkSavedFlow(flowPath);
+      await assertSavedFlowInputs(flowPath);
       const tools = this.settings();
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const previous = this.session.state.connected ? this.session.replayConnection : undefined;
@@ -480,7 +480,7 @@ class Recorder implements vscode.Disposable {
     if (!this.run?.releaseConfirmed) throw new Error('需要确认上一轮设备释放后才能重跑。');
     const request = this.run.request;
     await this.prepare(async () => {
-      if (request.input.flowPath) await this.checkSavedFlow(request.input.flowPath);
+      if (request.input.flowPath) await assertSavedFlowInputs(request.input.flowPath);
       return request;
     });
   }
@@ -504,7 +504,8 @@ class Recorder implements vscode.Disposable {
       this.run = run;
       this.clearEvidence();
       this.highlightRequest = '';
-      this.runTask = run.execute();
+      const { flowPath } = request.input;
+      this.runTask = run.execute(flowPath ? () => assertSavedFlowInputs(flowPath) : undefined);
     } finally { this.preparingRun = false; this.render(); }
     await this.touchTask;
     await this.runTask;

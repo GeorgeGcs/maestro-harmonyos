@@ -50,7 +50,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts/test-stop-control.ps1') -Destination (Join-Path $fixtureScripts 'test-stop-control.ps1')
     $flowFile = Join-Path $fixture 'input flow.yaml'
     $stateFile = Join-Path $fixture 'state.json'
-    $outputDirectory = Join-Path $testRoot 'output space'
+    $outputDirectory = Join-Path $testRoot 'output [QA]'
     $inputText = $unicodeText + ' O''Reilly "quoted" C:\path with spaces\'
     Write-TestFile $flowFile "appId: org.example.matrix`n---`n- launchApp`n"
     Write-TestFile (Join-Path $fixture 'fakehdc.exe') 'Not executed; native commands are mocked by the fixture config.'
@@ -158,6 +158,9 @@ exit $exitCode
     Assert-Test ($result.Report.summary.planned -eq 4 -and $result.Report.summary.passed -eq 4) 'Planned invocations were not counted correctly.'
     Assert-Test (($result.State.calls.device -join ',') -ceq 'fixture-a,fixture-a,fixture-b,fixture-b') 'Devices and rounds did not run sequentially in the requested order.'
     Assert-Test (@($result.State.calls.artifacts | Select-Object -Unique).Count -eq 4) 'Invocations shared an artifact directory.'
+    foreach ($run in $result.Report.runs) {
+        Assert-Test ((Get-Content -LiteralPath $run.log -Raw) -match 'Artifacts:') 'Original runner output is missing from the literal artifact path.'
+    }
     foreach ($call in $result.State.calls) {
         Assert-Test ($call.env.INPUT_TEXT -ceq $inputText -and $call.env.EMPTY -ceq '') 'Flow parameters changed.'
         Assert-Test ($call.module -eq 'entry' -and $call.bundle -eq 'org.example.matrix' -and $call.flow -ceq $flowFile) 'Runner parameters were not preserved.'
@@ -275,6 +278,13 @@ exit $exitCode
         $result = Invoke-Fixture $scenario -Targets @('fixture-a') -Rounds 3
         Assert-Test ($result.ExitCode -eq 1 -and $result.State.calls.Count -eq 1 -and $result.Report.summary.notRun -eq 2) 'A device was reused before safe handoff was confirmed.'
         Assert-Test ($result.Report.runs[1].reason -match 'not run') 'The handoff block was not explained.'
+    }
+    $passed++
+
+    foreach ($scenario in @('cleanup-unknown', 'cleanup-failed')) {
+        $result = Invoke-Fixture $scenario -Targets @('fixture-a') -Rounds 1
+        Assert-Test ($result.ExitCode -eq 1 -and $result.Report.summary.passed -eq 1 -and $result.Report.runs[0].cliExitCode -eq 0) 'An unconfirmed final cleanup must fail the matrix and preserve the original Flow result.'
+        Assert-Test ($result.Report.runs[0].reason -match 'cleanup' -and $result.Report.runs[0].cleanup.state -ne 'complete') 'The final round must retain its cleanup evidence.'
     }
     $passed++
 

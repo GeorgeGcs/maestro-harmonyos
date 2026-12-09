@@ -128,7 +128,7 @@ try {
             Write-DeviceReservationState $reservation $batchState
             $global:LASTEXITCODE = $null
             $matrixWasCalled = $true
-            & (Join-Path $PSScriptRoot 'test-device-matrix.ps1') @parameters *> (Join-Path $batchDirectory 'matrix-runner.log')
+            & (Join-Path $PSScriptRoot 'test-device-matrix.ps1') @parameters *>&1 | Out-File -LiteralPath (Join-Path $batchDirectory 'matrix-runner.log') -Encoding utf8
             $matrixCode = $LASTEXITCODE
             if ($null -eq $matrixCode) { throw 'Matrix invocation did not report an exit code.' }
             $result = Invoke-ValidationHelper @{ operation = 'import'; summaryPath = $summaryPath; batchId = $batch.batchId;

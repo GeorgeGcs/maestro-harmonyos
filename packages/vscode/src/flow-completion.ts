@@ -1,0 +1,130 @@
+import { isMap, isScalar, isSeq, parseDocument, stringify, type YAMLMap } from 'yaml';
+import schema from './flow-command-schema.json';
+import { hasFlowHeader } from './yaml-header';
+
+type Argument = {
+  name: string;
+  kind: string;
+  values?: readonly string[];
+  aliases?: readonly string[];
+};
+type Command = {
+  name: string;
+  selector: boolean;
+  bareString: boolean;
+  shorthand?: { values?: readonly string[] };
+  arguments: Argument[];
+  variants: { arguments: Argument[] }[];
+  requiredOneOf?: { names: string[]; exclusive: boolean };
+};
+type Slot = 'command' | 'property' | 'value';
+type Choice = { name: string; text: string };
+type Match = { slot: Slot; choices: Choice[] };
+export type FlowCompletion = Match & { start: number };
+
+const marker = '__maestro_completion__';
+const commands = new Map<string, Command>(schema.commands.map(command => [command.name, command]));
+const commandChoices = schema.commands.map(command => ({
+  name: command.name,
+  text: command.name + (command.bareString ? '' : command.shorthand ? ': ' : ':'),
+}));
+
+export function completeFlow(source: string, offset: number): FlowCompletion | undefined {
+  const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
+  const nextLine = source.indexOf('\n', offset);
+  const suffix = source.slice(offset, nextLine < 0 ? undefined : nextLine);
+  if (suffix.trim() && !/^[ \t]+#/.test(suffix)) return;
+  const prefix = source.slice(lineStart, offset);
+  const listItem = /^ *- +([A-Za-z0-9]*)$/.exec(prefix);
+  const property = /^ {2,}([A-Za-z0-9]*)$/.exec(prefix);
+  const value = /^ *(?:- +)?[\w-]+:(?: +([\w-]*))?$/.exec(prefix);
+  const word = listItem?.[1] ?? property?.[1] ?? (value ? value[1] ?? '' : undefined);
+  if (word === undefined) return;
+
+  const beforeLine = source.slice(0, lineStart);
+  const separator = [...beforeLine.matchAll(/^---[ \t]*(?:#.*)?\r?$/gm)]
+    .find(candidate => hasFlowHeader(beforeLine.slice(0, candidate.index)));
+  if (!separator) return;
+  const bodyStart = separator.index! + separator[0].length;
+  const start = offset - word.length;
+  // Insert a parseable token at the cursor, so the same YAML parser resolves indentation,
+  // sibling keys, comments, and command lists even before the user has finished the line.
+  const valueSpace = value && prefix.endsWith(':') ? ' ' : '';
+  const body = source.slice(bodyStart, start) + valueSpace + marker + (value ? '' : ':') + source.slice(offset);
+  const document = parseDocument(body, { uniqueKeys: false });
+  const found = inCommands(document.contents, start - bodyStart + valueSpace.length);
+  if (!found || (found.slot === 'command' && !listItem) || (found.slot === 'value') !== Boolean(value)) return;
+  const choices = found.choices.filter(choice => choice.name.toLowerCase().startsWith(word.toLowerCase()));
+  return { slot: found.slot, start, choices: valueSpace ? choices.map(choice => ({ ...choice, text: valueSpace + choice.text })) : choices };
+}
+
+function scalar(node: unknown): string | undefined {
+  return isScalar(node) && typeof node.value === 'string' ? node.value : undefined;
+}
+
+function atCursor(node: unknown, offset: number): boolean {
+  return isScalar(node) && node.value === marker && node.range?.[0] === offset;
+}
+
+function inCommands(node: unknown, offset: number): Match | undefined {
+  if (!isSeq(node)) return;
+  for (const step of node.items) {
+    if (!isMap(step)) continue;
+    for (const pair of step.items) {
+      if (atCursor(pair.key, offset)) return { slot: 'command', choices: commandChoices };
+      const command = commands.get(scalar(pair.key) ?? '');
+      if (!command) continue;
+      if (atCursor(pair.value, offset)) return valueChoices(command.shorthand?.values);
+      if (!isMap(pair.value)) continue;
+      const fields = commandFields(command, pair.value);
+      const rule = command.requiredOneOf;
+      const chosen = rule?.exclusive && pair.value.items.some(argument => rule.names.includes(scalar(argument.key) ?? ''));
+      const found = inArguments(pair.value, fields, offset, chosen ? rule.names : []);
+      if (found) return found;
+    }
+  }
+}
+
+function commandFields(command: Command, node: YAMLMap): Argument[] {
+  const variantFields = command.variants.flatMap(variant => variant.arguments);
+  const filledVariantFields = variantFields.filter(field => node.has(field.name) || field.aliases?.some(alias => node.has(alias)));
+  const availableVariants = command.variants.filter(variant => filledVariantFields.every(field =>
+    variant.arguments.some(argument => argument.name === field.name)));
+  const fields = command.selector ? schema.selectorArguments : [...command.arguments, ...availableVariants.flatMap(variant => variant.arguments)];
+  return [...new Map([...fields, ...schema.commonArguments].map(field => [field.name, field])).values()];
+}
+
+function inArguments(node: YAMLMap, fields: Argument[], offset: number, excluded: string[] = []): Match | undefined {
+  for (const pair of node.items) {
+    if (atCursor(pair.key, offset)) {
+      return { slot: 'property', choices: fields
+        .filter(field => !excluded.includes(field.name) && ![field.name, ...field.aliases ?? []].some(name => node.has(name)))
+        .map(field => ({ name: field.name, text: field.name + ': ' })) };
+    }
+    const key = scalar(pair.key) ?? '';
+    const field = fields.find(candidate => candidate.name === key || candidate.aliases?.includes(key));
+    if (!field) continue;
+    if (atCursor(pair.value, offset)) return valueChoices(field.values, field.kind === 'BOOLEAN');
+    if (field.kind === 'SELECTOR' && isMap(pair.value)) {
+      const found = inArguments(pair.value, schema.selectorArguments, offset);
+      if (found) return found;
+    }
+    if (field.kind === 'ARRAY' && field.name === 'commands') {
+      const found = inCommands(pair.value, offset);
+      if (found) return found;
+    }
+    if (field.kind === 'ARRAY' && field.name === 'containsDescendants' && isSeq(pair.value)) {
+      for (const selector of pair.value.items) {
+        if (!isMap(selector)) continue;
+        const found = inArguments(selector, schema.selectorArguments, offset);
+        if (found) return found;
+      }
+    }
+  }
+}
+
+function valueChoices(values: readonly string[] = [], boolean = false): Match {
+  return { slot: 'value', choices: boolean
+    ? ['true', 'false'].map(name => ({ name, text: name }))
+    : values.map(name => ({ name, text: stringify(name).trimEnd() })) };
+}

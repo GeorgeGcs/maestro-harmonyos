@@ -82,12 +82,13 @@ export async function fixturePreparation(root, plan, hap) {
   return { file, value };
 }
 
-export async function fixturePlan(root, { repeat = 2, mode = 'per-flow', units = 1 } = {}) {
+export async function fixturePlan(root, { repeat = 2, mode = 'per-flow', units = 1, flowPaths } = {}) {
   const flows = path.join(root, 'flows'); await fs.mkdir(flows, { recursive: true });
   const definitions = [];
   for (let index = 0; index < units; index++) {
-    const directory = path.join(flows, String(index)); await fs.mkdir(directory);
-    const source = path.join(directory, 'flow.yaml'); await fs.writeFile(source, 'appId: org.example.fixture\nname: fixture-' + index + '\n---\n- assertTrue: true\n');
+    const source = path.join(flows, flowPaths?.[index] ?? path.join(String(index), 'flow.yaml'));
+    const directory = path.dirname(source); await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(source, 'appId: org.example.fixture\nname: fixture-' + index + '\n---\n- assertTrue: true\n');
     definitions.push({ unitId: 'unit-' + index, profile: 'fixture', entry: mode === 'suite' ? directory : source, sourceRoot: directory,
       requiredTopLevelFlows: [{ path: source, name: 'fixture-' + index, requiredSteps: [{ path: source, commandIndex: 0, role: 'assertion' }] }] });
   }

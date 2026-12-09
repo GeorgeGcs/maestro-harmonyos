@@ -79,3 +79,31 @@ test('failed replay log stops only the owned process tree and reports its observ
   assert.deepEqual(processStates, [true,false]);
   assert.equal(treeStops, process.platform === 'win32' ? 1 : 0);
 });
+
+test('interleaved CLI output keeps split UTF-8 intact in the panel and the archived log', async t => {
+  const parent = await fs.realpath(os.tmpdir());
+  const root = await fs.mkdtemp(path.join(parent, 'maestro-utf8-log-'));
+  t.after(async () => {
+    assert.equal(path.dirname(await fs.realpath(root)), parent);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await fs.mkdir(path.join(root, 'lib'));
+  await fs.writeFile(path.join(root, 'lib', 'fixture.jar'), '');
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+  t.mock.method(processes, 'spawn', () => child);
+  const chinese = Buffer.from('中'), emoji = Buffer.from('😃');
+  let panel = '';
+  const result = await replayFlow(root, { cliDirectory: root, javaPath: process.execPath, hdcPath: '' },
+    { deviceId: 'fixture', appId: 'org.example.app', artifactsDir: root }, 'appId: org.example.app\n---\n- back\n',
+    text => { panel += text; }, process => {
+      if (!process) return;
+      child.stdout.write(chinese.subarray(0, 1));
+      child.stderr.write(emoji.subarray(0, 2));
+      child.stdout.write(chinese.subarray(1));
+      child.stderr.write(emoji.subarray(2));
+      child.emit('close', 0, null);
+    });
+  assert.equal(result.exitCode, 0);
+  assert.equal(await fs.readFile(path.join(result.artifactsDir, 'cli.log'), 'utf8'), '中😃');
+  assert.equal(panel.trimEnd().split('\n').at(-1), '中😃');
+});
