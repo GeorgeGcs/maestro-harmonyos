@@ -34,6 +34,7 @@ test('enum and boolean values use upstream spellings for scalar and object forms
   assert.deepEqual(choices('- swipe:\n    direction: d^'), { DOWN: 'DOWN' });
   assert.deepEqual(choices('- setOrientation: land^'), { LANDSCAPE_LEFT: 'LANDSCAPE_LEFT', LANDSCAPE_RIGHT: 'LANDSCAPE_RIGHT' });
   assert.deepEqual(choices('- tapOn:\n    optional: f^'), { false: 'false' });
+  assert.deepEqual(choices('- pressKey: volume d^'), { 'Volume Down': 'Volume Down' });
   assert.deepEqual(choices('- takeScreenshot:\n    cropOn:\n      traits: sq^'), { SQUARE: 'SQUARE' });
   assert.equal(choices('- swipe:\n    start: 50%,50%\n    ^').direction, undefined);
   assert.equal(choices('- runFlow:\n    file: child.yaml\n    ^').commands, undefined);

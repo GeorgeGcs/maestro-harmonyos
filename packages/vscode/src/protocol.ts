@@ -25,6 +25,7 @@ export interface Transport {
   dispose(): Promise<void>;
   onTerminated?(listener: (error: Error) => void): () => void;
 }
+export const MAX_BRIDGE_RESPONSE_BYTES = 32 * 1024 * 1024;
 export function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -38,7 +39,7 @@ export function parseSnapshot(value: unknown): Snapshot {
       (value.width as number) < 1 || (value.height as number) < 1 ||
       (value.width as number) > 32768 || (value.height as number) > 32768 ||
       !object(value.screenshot) || value.screenshot.mimeType !== 'image/png' ||
-      !string(value.screenshot.base64, 30 * 1024 * 1024) ||
+      !string(value.screenshot.base64, MAX_BRIDGE_RESPONSE_BYTES) ||
       !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(value.screenshot.base64) ||
       !Array.isArray(value.nodes) || value.nodes.length > 100000) throw new Error('桥接返回的截图格式无效。');
   const ids = new Set<string>();

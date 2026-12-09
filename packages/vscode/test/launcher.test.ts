@@ -4,9 +4,37 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { replayFlow, runFlow } from '../src/launcher';
+import { checkFlowSyntax, replayFlow, runFlow } from '../src/launcher';
 const fs = require('node:fs/promises') as typeof import('node:fs/promises');
 const processes = require('node:child_process') as typeof import('node:child_process');
+
+test('separates parser diagnostics from JVM startup and CLI failures', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-syntax-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'flow.yaml');
+  const cliDirectory = path.join(root, 'cli');
+  await fs.mkdir(path.join(cliDirectory, 'lib'), { recursive: true });
+  await fs.writeFile(path.join(cliDirectory, 'lib', 'fixture.jar'), '');
+  await fs.writeFile(file, 'appId: org.example.app\n---\n- back\n');
+  const settings = { cliDirectory, javaPath: process.execPath, hdcPath: '' };
+  await assert.rejects(checkFlowSyntax(root, settings, file), /语法检查未返回结果/);
+
+  const execFile = processes.execFile;
+  let fixture = "console.log('OK')";
+  t.mock.method(processes, 'execFile', (_java: string, _args: string[], options: import('node:child_process').ExecFileOptions,
+    done: (error: Error | null, stdout: string, stderr: string) => void) =>
+    execFile(process.execPath, ['-e', fixture], { ...options, encoding: 'utf8' }, done));
+  assert.equal((await checkFlowSyntax(root, settings, file)).valid, true);
+  const diagnostic = 'Invalid Command at ' + path.join(path.parse(root).root, 'syntax-checker') + ':3:3';
+  fixture = 'console.error(' + JSON.stringify(diagnostic) + '); process.exitCode = 1';
+  const invalid = await checkFlowSyntax(root, settings, file);
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.location?.line, 2);
+  fixture = "console.error('Maestro code is empty.'); process.exitCode = 1";
+  assert.equal((await checkFlowSyntax(root, settings, file)).valid, false);
+  fixture = "console.error('Could not find or load main class'); process.exitCode = 1";
+  await assert.rejects(checkFlowSyntax(root, settings, file), /Could not find or load main class/);
+});
 
 for (const stage of ['mkdir', 'writeFile', 'readdir'] as const) test(`stop during replay preparation (${stage}) never starts Java`, async context => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-recorder-test-'));

@@ -1,19 +1,27 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory = 'artifacts/ci-host')
+param([ValidateNotNullOrEmpty()][string]$OutputDirectory)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $upstream = Join-Path $root '.upstream/maestro'
 $extension = Join-Path $root 'packages/vscode'
-$output = [IO.Path]::GetFullPath($OutputDirectory, $root)
+if ($PSBoundParameters.ContainsKey('OutputDirectory')) {
+    $output = [IO.Path]::GetFullPath($OutputDirectory, $root)
+    if (Test-Path -LiteralPath $output) { throw 'OutputDirectory already exists. Choose a fresh directory to preserve the previous build.' }
+} else {
+    $output = Join-Path $root 'artifacts/ci-host'
+    if (Test-Path -LiteralPath $output) { $output += '-' + [guid]::NewGuid().ToString('N') }
+}
 $null = New-Item -ItemType Directory -Path $output
+Write-Output ('CI build output: ' + $output)
 
 function Invoke-BuildStep {
     param([string]$Name, [scriptblock]$Action)
     $global:LASTEXITCODE = 0
-    & $Action 2>&1 | Tee-Object -FilePath (Join-Path $output "$Name.log") | Out-Host
+    try { & $Action 2>&1 | Tee-Object -FilePath (Join-Path $output "$Name.log") | Out-Host }
+    catch { throw "$Name failed. $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE." }
 }
 
@@ -94,9 +102,9 @@ try {
     try {
         Invoke-BuildStep npm-ci { & npm.cmd ci --ignore-scripts }
         Invoke-BuildStep extension-tests { & npm.cmd test }
-        Invoke-BuildStep package-extension { & npm.cmd run package }
+        Invoke-BuildStep package-extension { & (Join-Path $extension 'node_modules/.bin/vsce.cmd') package --out $output }
     } finally { Pop-Location }
-    $vsix = @(Get-ChildItem -LiteralPath (Join-Path $extension 'dist') -Filter '*.vsix' -File)
+    $vsix = @(Get-ChildItem -LiteralPath $output -Filter '*.vsix' -File)
     if ($vsix.Count -ne 1) { throw 'Expected one VSIX in the fresh extension build.' }
     Invoke-BuildStep extension-release-tests {
         & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName
@@ -104,8 +112,7 @@ try {
     $report.stage = 'package'
     $cliArchive = Join-Path $output 'maestro-harmonyos-cli.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($cli, $cliArchive)
-    Copy-Item -LiteralPath $vsix[0].FullName -Destination $output
-    $checksums = foreach ($file in @($cliArchive, (Join-Path $output $vsix[0].Name))) {
+    $checksums = foreach ($file in @($cliArchive, $vsix[0].FullName)) {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
     }
     Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Value $checksums -Encoding utf8NoBOM

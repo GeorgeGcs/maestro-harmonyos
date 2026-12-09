@@ -37,7 +37,7 @@ export function completeFlow(source: string, offset: number): FlowCompletion | u
   const prefix = source.slice(lineStart, offset);
   const listItem = /^ *- +([A-Za-z0-9]*)$/.exec(prefix);
   const property = /^ {2,}([A-Za-z0-9]*)$/.exec(prefix);
-  const value = /^ *(?:- +)?[\w-]+:(?: +([\w-]*))?$/.exec(prefix);
+  const value = /^ *(?:- +)?[\w-]+:(?: +([\w -]*))?$/.exec(prefix);
   const word = listItem?.[1] ?? property?.[1] ?? (value ? value[1] ?? '' : undefined);
   if (word === undefined) return;
 

@@ -51,3 +51,16 @@ test('selector preview counts qualified IDs and hint matches without offering am
   assert.equal(hint.count, 1);
   assert.equal(hint.unique, true);
 });
+
+test('preview includes case variants and text equal to the escaped Maestro expression', () => {
+  const node = snapshot.nodes[0];
+  const target = { ...node, resourceId: 'entry.Button', text: 'a.b', hintText: '100%' };
+  const escaped = { ...node, nodeId: '1', resourceId: 'sample:id/entry.button', text: 'a\\.b', hintText: '' };
+  const caseVariant = { ...node, nodeId: '2', resourceId: '', text: '', hintText: 'A.B' };
+  const other = { ...node, nodeId: '3', resourceId: '', text: 'axb', hintText: '' };
+  const [id, text, percent] = previewSelectors([target, escaped, caseVariant, other], target);
+  assert.deepEqual(id.matches, ['0', '1']);
+  assert.deepEqual(text.matches, ['0', '1', '2']);
+  assert.equal(text.unique, false);
+  assert.equal(percent.unique, true);
+});

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
+import { syntaxLocation, syntaxSummary, type SyntaxLocation } from './syntax-location';
 
 export interface ToolSettings {
   cliDirectory: string;
@@ -40,16 +41,22 @@ export async function createRunDirectory(root: string, kind: string): Promise<st
 }
 
 export async function checkFlowSyntax(root: string, settings: ToolSettings, file: string, signal?: AbortSignal):
-  Promise<{ valid: boolean; output: string }> {
+  Promise<{ valid: boolean; output: string; location?: SyntaxLocation }> {
   const launch = await javaLaunch(root, settings, ['check-syntax', '--', file]);
   signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
+  const { code, stdout, output } = await new Promise<{ code: number; stdout: string; output: string }>((resolve, reject) => {
     execFile(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, windowsHide: true,
       timeout: 30000, maxBuffer: 256 * 1024, signal }, (error, stdout, stderr) => {
       if (error && (typeof error.code !== 'number' || error.killed)) { reject(error); return; }
-      resolve({ valid: !error, output: [stdout, stderr].map(value => value.trim()).filter(Boolean).join('\n') });
+      resolve({ code: error ? Number(error.code) : 0, stdout, output: [stdout, stderr].map(value => value.trim()).filter(Boolean).join('\n') });
     });
   });
+  if (code === 0 && /^OK\s*$/m.test(stdout)) return { valid: true, output };
+  if (code === 1) {
+    const location = await syntaxLocation(output, file, root);
+    if (location || syntaxSummary(output) === 'Maestro code is empty.') return { valid: false, output, location };
+  }
+  throw new Error(`Maestro 语法检查未返回结果（退出码 ${code}）。${output ? syntaxSummary(output) : ''}`);
 }
 
 export interface ReplayInput { yaml?: string; flowPath?: string; env?: readonly string[] }

@@ -51,7 +51,7 @@ if ($LASTEXITCODE -ne 0) { throw "HAP 检查退出码为 $LASTEXITCODE" }
 Write-Output '已返回外层构建'
 ```
 
-预期依次看到 `3 CLI failure receipts verified.` 和 `已返回外层构建`。完整构建还会运行 `build-snapshot`、打包扩展和 CLI。核对 `artifacts/ci-host/host-job.json` 中的 `status` 为 `passed`，并按同目录的 `SHA256SUMS` 校验 CLI ZIP 和 VSIX。
+预期依次看到 `3 CLI failure receipts verified.` 和 `已返回外层构建`。完整构建还会运行 `build-snapshot`、打包扩展和 CLI。构建会打印实际产物目录，默认目录 `artifacts/ci-host` 已占用时会另建目录。CI 可以给每次作业传入独立的 `-OutputDirectory`。核对该目录下 `host-job.json` 的 `status` 为 `passed`，再按 `SHA256SUMS` 校验 CLI ZIP 和 VSIX。
 
 ## 在 GitHub Actions 上运行
 

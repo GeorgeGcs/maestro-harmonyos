@@ -32,17 +32,24 @@ export function flowReferences(content: string): { flows: string[]; scripts: str
   return { flows, scripts };
 }
 
-export async function listYamlFiles(directory: string): Promise<string[]> {
+export async function listYamlFiles(directory: string, { maxEntries = 50_000, maxDepth = 32 } = {}): Promise<string[]> {
   const out: string[] = [];
-  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) out.push(...await listYamlFiles(full));
-    } else if (/\.ya?ml$/i.test(entry.name)) {
-      out.push(full);
+  let entries = 0;
+  async function visit(folder: string, depth: number): Promise<void> {
+    if (depth > maxDepth) throw new Error('Flow 目录层级过深，请直接打开要运行的 YAML 文件。');
+    for await (const entry of await fs.opendir(folder)) {
+      if (++entries > maxEntries) throw new Error('Flow 目录文件过多，请直接打开要运行的 YAML 文件。');
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) await visit(full, depth + 1);
+      } else if (/\.ya?ml$/i.test(entry.name) && (entry.isFile() ||
+        (entry.isSymbolicLink() && (await fs.stat(full).catch(() => undefined))?.isFile()))) {
+        out.push(full);
+      }
     }
   }
-  return out;
+  await visit(directory, 0);
+  return out.sort();
 }
 
 export async function collectFlowFiles(seeds: string[], read: (file: string) => Promise<string | undefined>, maxFiles = 200):

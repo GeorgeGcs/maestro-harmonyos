@@ -6,6 +6,40 @@ import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { LiveTrace } from '../src/live-trace';
 
+test('drops an old cursor and running steps when a trace is truncated or replaced', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-live-reset-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runId = randomUUID(), attemptId = randomUUID(), flowId = randomUUID();
+  const attempt = path.join(root, runId, attemptId);
+  const directory = path.join(attempt, 'flows', 'sample');
+  const file = path.join(directory, 'retry-trace.jsonl');
+  await fs.mkdir(directory, { recursive: true });
+  const line = (value: object) => JSON.stringify(value) + '\n';
+  const header = (flowExecutionId: string, flowPath: string) => line({
+    event: 'traceStarted', protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, runId, attemptId, flowExecutionId, flowPath,
+  });
+  const finished = line({ event: 'flowFinished', flowExecutionId: flowId, sequence: 0, success: true });
+  const first = header(flowId, 'sample.yaml');
+  await fs.writeFile(file, first + line({
+    event: 'stepStarted', flowExecutionId: flowId, sequence: 0,
+    stepId: randomUUID(), executionSequence: 0, commandName: 'RunFlowCommand',
+  }) + ' '.repeat(8192));
+  const trace = new LiveTrace(attempt);
+  assert.equal((await trace.read()).steps.length, 1);
+
+  await fs.writeFile(file, first + finished);
+  const reset = await trace.read();
+  assert.deepEqual(reset.flows, [{ name: 'sample.yaml', state: '通过', subflows: [] }]);
+  assert.equal(reset.steps.length, 0);
+
+  const replacement = path.join(directory, 'replacement');
+  await fs.writeFile(replacement, header(randomUUID(), 'new-flow.yaml') + ' '.repeat(8192));
+  await fs.rename(replacement, file);
+  const replaced = await trace.read();
+  assert.deepEqual(replaced.flows, [{ name: 'new-flow.yaml', state: '运行中', subflows: [] }]);
+  assert.equal(replaced.steps.length, 0);
+});
+
 test('live trace waits for a complete line and keeps repeated child calls separate', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-live-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

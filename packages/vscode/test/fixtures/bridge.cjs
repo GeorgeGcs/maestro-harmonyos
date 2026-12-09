@@ -7,6 +7,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (request.method === 'invalid') return process.stdout.write('not-json\n');
   if (request.method === 'mismatch') return process.stdout.write(JSON.stringify({ id: request.id + 1, result: {} }) + '\n');
   if (request.method === 'failure') return process.stdout.write(JSON.stringify({ id: request.id, error: { code: 'STALE_SNAPSHOT', message: 'Refresh required' } }) + '\n');
+  if (request.method === 'large-response') {
+    const empty = JSON.stringify({ id: request.id, result: '' });
+    const result = 'a'.repeat(32 * 1024 * 1024 - empty.length + (request.params.overLimit ? 1 : 0));
+    return process.stdout.write(JSON.stringify({ id: request.id, result }) + '\n\n');
+  }
   if (request.method === 'exit') return process.exit(9);
   if (request.method === 'snapshot') return process.stdout.write(JSON.stringify({ id: request.id, result: require('../../dist/test/snapshot.js').snapshot }) + '\n');
   if (request.method === 'action') return process.stdout.write(JSON.stringify({ id: request.id, result: { yaml: '- back' } }) + '\n');

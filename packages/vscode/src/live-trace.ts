@@ -16,11 +16,10 @@ interface Flow {
   steps: Map<number, LiveStep>;
 }
 interface TraceCursor {
-  offset: number; flow?: Flow; partial: Buffer[]; partialLength: number; invalid?: boolean;
+  fileId: string; offset: number; flow?: Flow; partial: Buffer[]; partialLength: number; invalid?: boolean;
 }
 
-async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor): AsyncGenerator<string> {
-  const end = (await handle.stat()).size;
+async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor, end: number): AsyncGenerator<string> {
   while (cursor.offset < end) {
     const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, end - cursor.offset));
     const { bytesRead } = await handle.read(chunk, 0, chunk.length, cursor.offset);
@@ -86,12 +85,27 @@ export class LiveTrace {
       ({ file, created: (await fs.stat(file)).birthtimeMs })));
     const ordered = paths.filter(file => this.files.has(file)).concat(newFiles.sort((a, b) => a.created - b.created).map(entry => entry.file));
     for (const file of ordered) {
-      const cursor: TraceCursor = this.files.get(file) ?? { offset: 0, partial: [], partialLength: 0 };
-      if (cursor.invalid) continue;
-      this.files.set(file, cursor);
       const handle = await fs.open(file, 'r');
       try {
-        for await (const line of traceLines(handle, cursor)) {
+        const stats = await handle.stat();
+        const fileId = `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`;
+        let cursor = this.files.get(file);
+        if (cursor && (cursor.fileId !== fileId || stats.size < cursor.offset)) {
+          if (cursor.flow) {
+            this.flows.delete(cursor.flow.id);
+            const retired = new Set(cursor.flow.steps.values());
+            for (const step of retired) this.running.delete(step);
+            const kept = this.recent.filter(step => !retired.has(step));
+            this.recent.splice(0, this.recent.length, ...kept);
+          }
+          cursor = undefined;
+        }
+        if (!cursor) {
+          cursor = { fileId, offset: 0, partial: [], partialLength: 0 };
+          this.files.set(file, cursor);
+        }
+        if (cursor.invalid) continue;
+        for await (const line of traceLines(handle, cursor, stats.size)) {
           try {
             const event: unknown = JSON.parse(line);
             if (!object(event)) continue;

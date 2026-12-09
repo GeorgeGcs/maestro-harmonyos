@@ -128,8 +128,11 @@ test('listYamlFiles recurses but skips node_modules and hidden directories', asy
     await fs.writeFile(path.join(root, 'nested', 'c.txt'), '');
     await fs.writeFile(path.join(root, 'node_modules', 'pkg', 'd.yaml'), '');
     await fs.writeFile(path.join(root, '.git', 'e.yaml'), '');
+    await fs.symlink(path.join(root, 'nested'), path.join(root, 'alias.yaml'), process.platform === 'win32' ? 'junction' : 'dir');
     const files = (await listYamlFiles(root)).map(file => path.basename(file)).sort();
     assert.deepEqual(files, ['a.yaml', 'b.yml']);
+    await assert.rejects(listYamlFiles(root, { maxEntries: 1 }), /文件过多/);
+    await assert.rejects(listYamlFiles(root, { maxDepth: 0 }), /层级过深/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

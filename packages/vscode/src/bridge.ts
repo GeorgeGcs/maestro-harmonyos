@@ -1,6 +1,6 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { object, Transport } from './protocol';
+import { MAX_BRIDGE_RESPONSE_BYTES, object, Transport } from './protocol';
 import { stopOwnProcess } from './launcher';
 
 export interface Launch { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv }
@@ -12,9 +12,9 @@ interface Pending { id: number; resolve(value: unknown): void; reject(error: Err
 /** One request at a time. Timeouts stop the process; side effects are never retried. */
 export class BridgeClient implements Transport {
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly decoder = new StringDecoder('utf8');
   private readonly diagnosticDecoder = new StringDecoder('utf8');
-  private buffer = '';
+  private fragments: Buffer[] = [];
+  private responseBytes = 0;
   private nextId = 1;
   private pending: Pending | undefined;
   private failed: Error | undefined;
@@ -26,7 +26,7 @@ export class BridgeClient implements Transport {
   constructor(launch: Launch, private readonly log: (message: string) => void, private readonly timeoutMs = 90000) {
     this.child = spawn(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, shell: false, windowsHide: true, stdio: 'pipe' });
     this.exited = new Promise(resolve => this.child.once('close', () => resolve()));
-    this.child.stdout.on('data', (data: Buffer) => this.accept(this.decoder.write(data)));
+    this.child.stdout.on('data', (data: Buffer) => this.accept(data));
     this.child.stderr.on('data', (data: Buffer) => this.log(this.diagnosticDecoder.write(data)));
     this.child.on('error', error => this.fail(error));
     this.child.stdin.on('error', error => this.fail(error));
@@ -61,14 +61,21 @@ export class BridgeClient implements Transport {
     });
   }
 
-  private accept(chunk: string): void {
-    this.buffer += chunk;
-    if (Buffer.byteLength(this.buffer, 'utf8') > 32 * 1024 * 1024) {
-      this.fail(new Error('桥接响应超过 32 MiB，已结束会话。')); void stopOwnProcess(this.child); return;
-    }
-    for (let newline = this.buffer.indexOf('\n'); newline >= 0; newline = this.buffer.indexOf('\n')) {
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
+  private accept(chunk: Buffer): void {
+    if (this.failed) return;
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10, start);
+      const fragment = chunk.subarray(start, newline < 0 ? chunk.length : newline);
+      this.responseBytes += fragment.length;
+      if (this.responseBytes > MAX_BRIDGE_RESPONSE_BYTES) {
+        this.fail(new Error('桥接响应超过 32 MiB，已结束会话。')); void stopOwnProcess(this.child); return;
+      }
+      if (fragment.length) this.fragments.push(fragment);
+      if (newline < 0) return;
+      const line = Buffer.concat(this.fragments, this.responseBytes).toString('utf8').trim();
+      this.fragments = [];
+      this.responseBytes = 0;
+      start = newline + 1;
       if (!line) continue;
       let response: unknown;
       try { response = JSON.parse(line); } catch { this.fail(new Error('桥接输出不是有效 JSON，已结束会话。')); void stopOwnProcess(this.child); return; }
@@ -90,6 +97,8 @@ export class BridgeClient implements Transport {
   private fail(error: Error): void {
     const firstFailure = !this.failed;
     this.failed ??= error;
+    this.fragments = [];
+    this.responseBytes = 0;
     if (this.pending) {
       clearTimeout(this.pending.timer);
       this.pending.reject(error);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "HMOS代码工坊",
-  "repository": "https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos.git",
+  "repository": "https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos.git",
   "commit": "7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6",
   "license": "Apache-2.0",
   "licenseFile": "LICENSE",

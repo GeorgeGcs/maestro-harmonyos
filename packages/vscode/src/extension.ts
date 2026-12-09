@@ -13,7 +13,7 @@ import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
-import { syntaxLocation, syntaxSummary } from './syntax-location';
+import { syntaxSummary } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
 import { collectFlowFiles, listYamlFiles } from './flow-dependencies';
 import { documentFileKey, matchesDocumentPath } from './file-path';
@@ -326,7 +326,10 @@ class Recorder implements vscode.Disposable {
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
     const root = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? await this.workspaceRoot();
     const result = await this.validateSyntax(document, root);
-    if (!result) return;
+    if (!result) {
+      if (document.isDirty) void vscode.window.showInformationMessage('YAML 在检查期间有改动，请保存后重新检查。');
+      return;
+    }
     if (result.valid) void vscode.window.showInformationMessage(`${path.basename(file)} 通过 Maestro 语法检查。`);
     else {
       this.output.show(true);
@@ -347,7 +350,7 @@ class Recorder implements vscode.Disposable {
     this.syntaxChecks.set(key, job);
     try {
       const result = await checkFlowSyntax(root, this.settings(document.uri), document.uri.fsPath, job.signal);
-      const issue = result.valid ? undefined : await syntaxLocation(result.output, document.uri.fsPath, root)
+      const issue = result.valid ? undefined : result.location
         ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
       if (job.signal.aborted || this.disposed || document.isDirty || document.isClosed) return;
       this.output.appendLine(`语法检查 ${path.basename(document.uri.fsPath)}\n${result.output}`);

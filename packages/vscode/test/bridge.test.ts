@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { BridgeClient, BridgeError } from '../src/bridge';
 import { RecorderSession } from '../src/session';
+import { MAX_BRIDGE_RESPONSE_BYTES } from '../src/protocol';
 const fixture = path.resolve(__dirname, '../../test/fixtures/bridge.cjs');
 function bridge(timeout = 3000) { return new BridgeClient({ executable: process.execPath, args: [fixture], cwd: process.cwd(), env: process.env }, () => {}, timeout); }
 test('serializes requests and preserves UTF-8 split inside a code point', async () => {
@@ -36,6 +37,16 @@ test('oversized requests are rejected before writing and do not poison the next 
   const client = bridge();
   try { await assert.rejects(client.request('echo', { text: '熊'.repeat(23000) }), /64 KiB/); assert.deepEqual(await client.request('echo', { ok: true }), { ok: true }); }
   finally { await client.dispose(); }
+});
+test('counts bytes per response without charging the newline to the exact response limit', async () => {
+  const client = bridge(10000);
+  try {
+    const response = await client.request('large-response') as string;
+    assert.equal(Buffer.byteLength(JSON.stringify({ id: 1, result: response })), MAX_BRIDGE_RESPONSE_BYTES);
+    assert.deepEqual(await client.request('echo', { next: true }), { next: true });
+    await assert.rejects(client.request('large-response', { overLimit: true }), /32 MiB/);
+    await assert.rejects(client.request('echo'), /32 MiB/);
+  } finally { await client.dispose(); }
 });
 test('a real bridge timeout clears session state, retains steps and permits direct reconnect', async () => {
   const client = bridge(400), replacement = bridge();

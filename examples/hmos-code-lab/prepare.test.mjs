@@ -48,7 +48,7 @@ function fixture(t, { unsafeSigning = false, signingFile = false } = {}) {
   writeFileSync(path.join(source, 'EntryAbility.ets'), 'foreground = false;\n');
   const spec = {
     schemaVersion: 1,
-    repository: 'https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos.git',
+    repository: 'https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos.git',
     commit,
     license: 'Apache-2.0', licenseFile: 'LICENSE', licenseSha256: hash(license),
     patch: { file: 'patches/keep-awake.patch', sha256: hash(patch), target: 'EntryAbility.ets' },
@@ -87,6 +87,19 @@ test('refuses an existing directory even when it is empty', (t) => {
   mkdirSync(f.app);
   assert.throws(() => prepareSample({ sampleDirectory: f.sample, localSource: f.source }), /already exists/);
   assert.equal(existsSync(path.join(f.app, '.git')), false);
+});
+
+test('keeps checking apps prepared from the previous official address', (t) => {
+  const f = fixture(t);
+  prepareSample({ sampleDirectory: f.sample, localSource: f.source });
+  const recordPath = path.join(f.app, '.maestro-source.json');
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  record.repository = 'https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos.git';
+  writeFileSync(recordPath, JSON.stringify(record));
+  assert.equal(prepareSample({ sampleDirectory: f.sample, checkOnly: true }).checkedOnly, true);
+  record.repository = 'https://example.test/HarmonyOS_Samples/sample_in_harmonyos.git';
+  writeFileSync(recordPath, JSON.stringify(record));
+  assert.throws(() => prepareSample({ sampleDirectory: f.sample, checkOnly: true }), /pinned source/);
 });
 
 test('refuses a local source without the pinned revision before creating app', (t) => {

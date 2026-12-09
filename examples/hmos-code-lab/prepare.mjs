@@ -8,6 +8,8 @@ import { isMain } from '../../scripts/is-main.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const manifestName = '.maestro-source.json';
+const officialRepository = 'https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos.git';
+const previousRepository = 'https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos.git';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function git(cwd, args, binary = false) {
@@ -38,7 +40,7 @@ function childPath(directory, relative) {
 function readSpec(directory) {
   const spec = JSON.parse(readFileSync(path.join(directory, 'source.json'), 'utf8'));
   if (spec.schemaVersion !== 1 || !/^[a-f0-9]{40}$/.test(spec.commit) ||
-      spec.repository !== 'https://gitcode.com/HarmonyOS_Samples/sample_in_harmonyos.git' ||
+      spec.repository !== officialRepository ||
       !/^[a-f0-9]{64}$/.test(spec.licenseSha256) || spec.license !== 'Apache-2.0' ||
       !/^[a-f0-9]{64}$/.test(spec.patch?.sha256)) {
     throw new Error('source.json must identify the pinned official repository and Apache-2.0 license.');
@@ -90,7 +92,7 @@ function checkPrepared(directory, spec, patchFile, patchHash) {
   }
   const record = JSON.parse(readFileSync(path.join(directory, manifestName), 'utf8'));
   if (git(directory, ['rev-parse', 'HEAD']) !== spec.commit ||
-      record.schemaVersion !== 1 || record.repository !== spec.repository || record.commit !== spec.commit ||
+      record.schemaVersion !== 1 || ![officialRepository, previousRepository].includes(record.repository) || record.commit !== spec.commit ||
       record.patch?.file !== spec.patch.file || record.patch?.sha256 !== patchHash ||
       record.patch?.target !== spec.patch.target || record.licenseSha256 !== spec.licenseSha256) {
     throw new Error('The app revision or preparation record does not match the pinned source and patch.');
