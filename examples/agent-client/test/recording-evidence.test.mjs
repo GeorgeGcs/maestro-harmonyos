@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { verifyRecordingResources, verifyRecoveryReport } from '../evidence.mjs';
@@ -9,9 +10,9 @@ import { verifyRecordingResources, verifyRecoveryReport } from '../evidence.mjs'
 const artifacts = fileURLToPath(new URL('../../../artifacts/agent-client-tests/', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function fixture() {
-  await fs.mkdir(artifacts, { recursive: true });
-  const root = await fs.mkdtemp(path.join(artifacts, 'recording-'));
+async function fixture(parent = artifacts) {
+  await fs.mkdir(parent, { recursive: true });
+  const root = await fs.mkdtemp(path.join(parent, 'recording-'));
   const deviceId = 'recording-fixture-device';
   const sessionId = randomUUID();
   const generation = randomUUID();
@@ -58,6 +59,19 @@ test('recording receipt v2 verifies its snapshot and raw archive while receipt v
   assert.deepEqual(await verifyRecordingResources(f.audit, f.reportPath, f.root), { checkedFiles: 2 });
   assert.deepEqual(await verifyRecoveryReport(await f.write(), f.root), { checkedFiles: 3 });
   assert.deepEqual(await verifyRecordingResources({ schemaVersion: 1 }, 'unused', 'unused'), { checkedFiles: 0 });
+});
+
+test('temporary recovery receipts, snapshots and originals share one physical owner', async t => {
+  const f = await fixture(process.platform === 'darwin' ? '/tmp' : os.tmpdir());
+  t.after(() => fs.rm(f.root, { recursive: true, force: true }));
+  const physicalRoot = await fs.realpath(f.root);
+  const receipt = await f.write();
+  assert.deepEqual(await verifyRecordingResources(f.audit, f.reportPath, physicalRoot), { checkedFiles: 2 });
+  assert.deepEqual(await verifyRecoveryReport(receipt, physicalRoot), { checkedFiles: 3 });
+  const userAlias = path.join(f.root, 'custom-receipts');
+  await fs.symlink(path.dirname(f.snapshotPath), userAlias, process.platform === 'win32' ? 'junction' : 'dir');
+  f.audit.recordingResources.path = path.join(userAlias, path.basename(f.snapshotPath));
+  await assert.rejects(verifyRecoveryReport(await f.write(), physicalRoot), /snapshot reference/);
 });
 
 test('recording snapshot v2 accepts a confirmed rejected start without inventing an archived video', async () => {

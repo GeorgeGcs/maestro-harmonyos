@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { noLinks } from '../validation/io.mjs';
 
 const protocol = 'maestro.harmonyos.host-boot-observation';
 const uint64Max = 18446744073709551615n;
@@ -62,10 +63,7 @@ export function parseObservation(value, expectedTools) {
 export async function readObservation(file, expectedTools) {
   tools(expectedTools, 'expectedTools');
   const absolute = path.resolve(file);
-  for (let current = absolute; ; current = path.dirname(current)) {
-    requireValue(!(await fs.lstat(current)).isSymbolicLink(), 'Observation path must not follow links.');
-    if (path.dirname(current) === current) break;
-  }
+  await noLinks(absolute);
   const handle = await fs.open(absolute, 'r');
   try {
     const before = await handle.stat();

@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from '../is-main.mjs';
 import { atomicJson, hash, hashFile, noLinks, readBytes, requireValue, samePath } from '../validation/io.mjs';
 
 const execute = promisify(execFile);
@@ -100,7 +101,7 @@ export async function verifyBuildReference(reference, base, projectRoot) {
     sourceToBinaryCorrespondence: observation ? 'unverified' : 'reported-by-build-record', signedProvenance: false };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     requireValue(process.argv.length === 3 || process.argv.length === 4, 'Usage: node scripts/ci/snapshot-build.mjs NEW_OUTPUT_JSON [PROJECT_ROOT]');
     const root = process.argv[3] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

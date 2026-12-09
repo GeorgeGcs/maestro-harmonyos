@@ -1,10 +1,11 @@
 import * as path from 'node:path';
+import { matchesDocumentPath } from './file-path';
 
 export interface SyntaxLocation { line: number; column: number; message: string }
 
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
-export function syntaxLocation(output: string, file: string, cwd: string): SyntaxLocation | undefined {
+export async function syntaxLocation(output: string, file: string, cwd: string): Promise<SyntaxLocation | undefined> {
   const lines = output.replace(ANSI, '').split(/\r?\n/);
   const root = path.parse(cwd).root;
   for (let index = 0; index < lines.length; index++) {
@@ -14,8 +15,8 @@ export function syntaxLocation(output: string, file: string, cwd: string): Synta
     if (!match) continue;
     const [, message, source, lineText, columnText = '1'] = match;
     // The pinned Maestro parser reports command errors against a synthetic root path.
-    if (!path.isAbsolute(source) || (path.relative(file, source) !== '' &&
-      path.relative(path.join(root, 'syntax-checker'), source) !== '')) continue;
+    if (!path.isAbsolute(source) || (path.relative(path.join(root, 'syntax-checker'), source) !== '' &&
+      !await matchesDocumentPath(file, source))) continue;
     const line = Number(lineText), column = Number(columnText);
     if (Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(column) && column > 0) {
       return { line: line - 1, column: column - 1, message: withDetail(message, lines, index) };

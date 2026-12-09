@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { validateDocument } from '../examples/agent-client/client.mjs';
 import { verifyEvidence, confinedFile } from '../examples/agent-client/evidence.mjs';
 import { inside as within, key as recordingPathKey, noLinks as checkPathComponents, samePath as same, systemPath } from './validation/io.mjs';
@@ -412,7 +412,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
   return report;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const args = process.argv.slice(2);
     requireValue(args.length === 4 && args[0] === '--result' && args[2] === '--output-directory', 'Usage: node scripts/collect-recording-diagnostics.mjs --result <result.json> --output-directory <new-directory>');

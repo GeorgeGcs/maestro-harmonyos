@@ -19,7 +19,7 @@ const toolNames = ['scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1
   'scripts/ci/read-junit.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'scripts/ci/verify-videos.mjs',
   'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
   'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
-  'scripts/verify-recording.ps1', 'scripts/validation/io.mjs',
+  'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
   'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
   'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs',
   'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs'];

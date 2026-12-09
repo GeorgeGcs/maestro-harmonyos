@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient, RequestTimeoutError } from '../client.mjs';
@@ -330,4 +331,20 @@ test('disk handoff metadata bounds apply before parsing and its identity is chec
   await assert.rejects(read(), /structure limit/);
   await fs.truncate(file, 16 * 1024 ** 2 + 1);
   await assert.rejects(read(), /read limit/);
+});
+
+test('agent handoff accepts the physical temporary root while retaining attempt directory identity', async t => {
+  const temp = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'Maestro 证据-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const f = await fixture(t, 'pass');
+  const run = await runWorkflow(configuration(f, { artifactsRoot: temp }));
+  const { result } = run.attempts[0];
+  const registry = path.join(temp, 'server');
+  const physical = await fs.realpath(registry);
+  const { runId, attemptId } = result.data;
+  const index = await readAttemptDocument(physical, runId, attemptId, 'evidenceIndex');
+  assert.ok((await verifyEvidence(result, index, physical)).checkedFiles > 0);
+  const custom = path.join(temp, 'custom-registry');
+  await fs.symlink(physical, custom, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(verifyEvidence(result, index, custom), /unexpected attempt directory/);
 });

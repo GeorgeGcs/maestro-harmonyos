@@ -3,7 +3,8 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
-import { collectFlowFiles, flowReferences as references, listYamlFiles, pathKey } from '../src/flow-dependencies';
+import { collectFlowFiles, flowReferences as references, listYamlFiles } from '../src/flow-dependencies';
+import { documentFileKey, pathKey } from '../src/file-path';
 
 const flowReferences = (content: string) => references(content).flows;
 
@@ -134,6 +135,30 @@ test('listYamlFiles recurses but skips node_modules and hidden directories', asy
   }
 });
 
-test('pathKey normalizes case and separators', () => {
-  assert.equal(pathKey('D:\\Work\\Flow.YAML'), pathKey('d:\\work\\flow.yaml'));
+test('dependency traversal retains differently cased children on POSIX', async () => {
+  const root = path.resolve('project');
+  const upper = path.join(root, 'A.yaml'), lower = path.join(root, 'a.yaml');
+  const sources = new Map([[upper, '- runScript: upper.js'], [lower, '- runScript: lower.js']]);
+  const { files } = await collectFlowFiles([upper, lower], async file => sources.get(file));
+  if (process.platform === 'win32') {
+    assert.equal(pathKey('D:\\Work\\Flow.YAML'), pathKey('d:\\work\\flow.yaml'));
+  } else {
+    assert.deepEqual(files, [upper, lower, path.join(root, 'upper.js'), path.join(root, 'lower.js')]);
+  }
+});
+
+test('editor guard compares the file present on the mounted volume', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-document-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const upper = path.join(root, 'Draft.yaml'), lower = path.join(root, 'draft.yaml');
+  await fs.writeFile(upper, 'one');
+  await fs.writeFile(lower, 'two');
+  assert.equal((await documentFileKey(upper)) === (await documentFileKey(lower)),
+    (await fs.readdir(root)).length === 1);
+  if (process.platform !== 'win32') {
+    const alias = path.join(root, 'alias.yaml');
+    await fs.symlink(upper, alias);
+    assert.equal(await documentFileKey(alias), await documentFileKey(upper));
+    assert.equal(await documentFileKey(upper), await documentFileKey(await fs.realpath(upper)));
+  }
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { hashFile, inside, noLinks, requireValue, samePath } from './validation/io.mjs';
 import { readMetadata } from './ci/snapshot-build.mjs';
 import { commitPattern, execute, filesUnder, gitBlob, newDirectory, safeCli, safeSource, sameFiles, sha256, validateRecords, verifyDirectory, zip } from './agent-bundle.mjs';
@@ -87,7 +87,7 @@ export async function packageBundle(options) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const { values } = parseArgs({ options: Object.fromEntries(['repository','commit','cli-directory','upstream-directory','build-manifest','build-sha256','output','work-directory','git','pwsh'].map(name => [name, { type: 'string' }])) });
     console.log(JSON.stringify(await packageBundle({ repository: values.repository, commit: values.commit, cliDirectory: values['cli-directory'], upstreamDirectory: values['upstream-directory'],

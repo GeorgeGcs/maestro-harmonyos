@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validateDocument } from './client.mjs';
+import { samePath } from '../../scripts/validation/io.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash = /^[0-9a-f]{64}$/;
@@ -82,7 +83,7 @@ export async function verifyEvidence(result, index, artifactsRoot, { maxTotalByt
   }
   const expected = path.resolve(artifactsRoot, 'runs', data.runId, data.attemptId);
   const actual = path.resolve(data.artifacts.baseDir);
-  if (path.relative(expected, actual) !== '') throw new Error('Result belongs to an unexpected attempt directory.');
+  if (!samePath(expected, actual)) throw new Error('Result belongs to an unexpected attempt directory.');
   const root = realpathSync(artifactsRoot);
   const base = realpathSync(expected);
   if (!contained(root, base)) throw new Error('Attempt directory escapes the configured output root.');
@@ -156,7 +157,7 @@ function fields(value, expected) {
 async function checkedRecordingFile(root, expected, limit, collect = false) {
   const absolute = path.resolve(expected);
   const actual = realpathSync(absolute);
-  if (path.relative(absolute, actual) !== '' || !contained(root, actual)) throw new Error('Recording evidence path is linked or escapes its owner.');
+  if (!samePath(absolute, actual) || !contained(root, actual)) throw new Error('Recording evidence path is linked or escapes its owner.');
   const file = await fs.open(actual, 'r');
   try {
     const before = await file.stat();
@@ -192,11 +193,11 @@ export async function verifyRecordingResources(audit, reportPath, recoveryRoot) 
   const root = realpathSync(recoveryRoot);
   const owner = path.resolve(root, createHash('sha256').update(audit.deviceId, 'utf8').digest('hex'), audit.sessionId);
   const expectedReport = path.resolve(owner, 'recoveries', `${audit.recoveryId}.json`);
-  if (path.relative(expectedReport, path.resolve(reportPath)) !== '') throw new Error('Recording receipt is outside its expected owner directory.');
+  if (!samePath(expectedReport, reportPath)) throw new Error('Recording receipt is outside its expected owner directory.');
   const reference = audit.recordingResources;
   const expectedSnapshot = path.resolve(owner, 'recoveries', `${audit.recoveryId}-recordings.json`);
   if (!fields(reference, ['path', 'sha256']) || typeof reference.path !== 'string' || !path.isAbsolute(reference.path) ||
-      path.relative(expectedSnapshot, path.resolve(reference.path)) !== '' || !hash.test(reference.sha256)) {
+      !samePath(expectedSnapshot, reference.path) || !hash.test(reference.sha256)) {
     throw new Error('Invalid recording snapshot reference.');
   }
   const snapshotFile = await checkedRecordingFile(root, expectedSnapshot, 4 * 1024 * 1024, true);

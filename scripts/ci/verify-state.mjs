@@ -2,23 +2,19 @@ import fs from 'node:fs/promises';
 import { createReadStream, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
 import { verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { verifyMaintenanceRelease } from '../recovery/verify-maintenance.mjs';
 import { verifyCleanupFenceGate } from '../recovery/verify-cleanup-fence.mjs';
+import { noLinks, samePath } from '../validation/io.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 async function checkedFile(file) {
   const absolute = path.resolve(file);
-  for (let item = absolute; ; item = path.dirname(item)) {
-    const info = await fs.lstat(item);
-    if (info.isSymbolicLink()) throw new Error(`Metadata cannot follow a link: ${item}`);
-    if (path.dirname(item) === item) break;
-  }
+  await noLinks(absolute);
   const limit = 4 * 1024 * 1024;
   const handle = await fs.open(absolute, 'r');
   let bytes;
@@ -210,7 +206,7 @@ export async function verifyState(input) {
     resultPath: expected, resultSha256, controlSha256, evidence: verification };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const { value: input } = await checkedFile(process.argv[2]);
     const result = await verifyState(input);

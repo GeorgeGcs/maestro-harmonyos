@@ -10,7 +10,7 @@ const document = (kind, data) => ({ protocol: 'maestro.harmonyos.agent', schemaV
 // Synthetic runtime fixtures. Java source-launch runs only this fixture parser, never device commands.
 export async function fixtureRuntime(project) {
   const fixtureRepository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  for (const relative of ['scripts/validation/io.mjs', 'scripts/validation/static-flows.mjs',
+  for (const relative of ['scripts/is-main.mjs', 'scripts/validation/io.mjs', 'scripts/validation/static-flows.mjs',
     'scripts/validation/static-plan.mjs', 'scripts/ci/snapshot-build.mjs',
     'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
     'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs']) {

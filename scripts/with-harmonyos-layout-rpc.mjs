@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { AgentClient } from '../examples/agent-client/client.mjs';
 
 const usage = [
@@ -14,7 +14,7 @@ const usage = [
   'Add [--agent-sha256 <verified hash>] [--require-layout-rpc] -- <command> [arguments] to run a test with UITest RPC.',
 ].join('\n');
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try { process.exitCode = await main(); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }

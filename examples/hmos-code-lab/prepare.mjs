@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from '../../scripts/is-main.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const manifestName = '.maestro-source.json';
@@ -178,7 +179,7 @@ function main(argv) {
   console.log(`${result.checkedOnly ? 'Checked' : 'Prepared'} HMOS code lab at ${result.commit}\n${result.directory}\nOpen this project in DevEco Studio and select the phone run configuration. Device validation is still required.`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   try { main(process.argv.slice(2)); }
   catch (error) { console.error(`HMOS sample setup: ${error.message}`); process.exitCode = 1; }
 }

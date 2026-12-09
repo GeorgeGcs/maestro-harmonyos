@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { buildEvidenceReport, exportRunEvidence } from '../export-run-evidence.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false,
-  resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false } = {}) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-evidence-test-'));
+  resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
+  const directory = await fs.mkdtemp(path.join(temp, 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runId = randomUUID(), attemptId = randomUUID(), flowExecutionId = randomUUID();
   const attempt = path.join(directory, 'runs', runId, attemptId);
@@ -158,6 +161,23 @@ test('publication failure leaves the final name free and a retry publishes a com
   fail.mock.restore();
   await exportRunEvidence(attempt, output);
   assert.equal(await fs.readFile(output, 'utf8'), await buildEvidenceReport(attempt));
+});
+
+test('an exported ZIP in the system temp directory unpacks to the same offline page', async t => {
+  const exec = promisify(execFile);
+  try { await exec('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major']); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return t.skip('ZIP export requires PowerShell 7');
+  }
+  const { attempt } = await fixture(t, { temp: process.platform === 'darwin' ? '/tmp' : os.tmpdir() });
+  const output = path.join(path.dirname(attempt), '测试 report.zip');
+  const extracted = path.join(path.dirname(attempt), 'review');
+  await exportRunEvidence(attempt, output);
+  const unpacker = fileURLToPath(new URL('../agent-bundle-zip.ps1', import.meta.url));
+  await exec('pwsh', ['-NoProfile', '-File', unpacker, '-Mode', 'Extract', '-Archive', output, '-Directory', extracted]);
+  assert.deepEqual(await fs.readdir(extracted), ['index.html']);
+  assert.equal(await fs.readFile(path.join(extracted, 'index.html'), 'utf8'), await buildEvidenceReport(attempt));
 });
 
 test('a single step budgets each image before base64 conversion and counts the complete HTML', async t => {

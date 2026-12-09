@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { flowEnvironment, prepareHandoff, verifyHandoff } from '../handoff.mjs';
@@ -35,6 +36,21 @@ test('native handoff parser snapshots child dependencies without evaluating Java
   assert.equal(plan.env.APP_ID, appId); await verifyHandoff(plan);
   await fs.appendFile(f.flow, '\n# original changed after preparation\n'); await verifyHandoff(plan);
   await fs.appendFile(plan.sources[0].path, '\n# frozen input changed\n'); await assert.rejects(verifyHandoff(plan), /changed/);
+});
+
+test('handoff keeps relative dependency names when the parser and caller use different temp paths', { skip: !enabled }, async t => {
+  const root = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'Maestro 交接-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const sourceRoot = path.join(root, 'source');
+  await fs.mkdir(sourceRoot);
+  const flow = path.join(await fs.realpath(sourceRoot), 'main.yaml');
+  await fs.writeFile(flow, 'appId: ${APP_ID}\n---\n- runFlow: child.yaml\n');
+  await fs.writeFile(path.join(sourceRoot, 'child.yaml'), 'appId: ${APP_ID}\n---\n- assertVisible: Ready\n');
+  const directory = path.join(root, 'inspection');
+  const plan = await prepareHandoff({ flow, sourceRoot, java, cliDirectory, environment: flowEnvironment(appId), directory });
+  assert.deepEqual(plan.sources.map(entry => entry.relative).sort(), ['child.yaml', 'main.yaml']);
+  assert.equal(await fs.realpath(plan.flow), await fs.realpath(path.join(directory, 'sources', 'main.yaml')));
+  await verifyHandoff(plan);
 });
 
 test('handoff preserves explicitly listed script data paths and rejects escaping assets', { skip: !enabled }, async t => {

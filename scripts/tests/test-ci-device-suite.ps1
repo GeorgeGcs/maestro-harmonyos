@@ -66,7 +66,7 @@ try {
     }
     $shell = (Get-Process -Id $PID).Path
     foreach ($file in @('scripts/ci/run-device-suite.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1',
-        'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs', 'scripts/ci/read-junit.ps1', 'scripts/ci/verify-videos.mjs', 'scripts/verify-recording.ps1',
+        'scripts/is-main.mjs', 'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs', 'scripts/ci/read-junit.ps1', 'scripts/ci/verify-videos.mjs', 'scripts/verify-recording.ps1',
         'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
         'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
         'scripts/validation/io.mjs', 'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',

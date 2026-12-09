@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
-import { noLinks, samePath, inside, requireValue, key } from '../validation/io.mjs';
+import { isMain } from '../is-main.mjs';
+import { noLinks, samePath, inside, requireValue, key, systemPath } from '../validation/io.mjs';
 import { readMetadata } from './snapshot-build.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -17,6 +17,10 @@ const uuid = value => typeof value === 'string' && UUID.test(value);
 const digest = value => typeof value === 'string' && HASH.test(value);
 const hash = value => createHash('sha256').update(value).digest('hex');
 export const limits = Object.freeze({ files: 4096, fileBytes: 1024 ** 3, totalBytes: 4 * 1024 ** 3, milliseconds: 120000 });
+
+function relativeReference(root, file) {
+  return path.relative(systemPath(root), systemPath(file)).split(path.sep).join('/');
+}
 
 function relativeFile(root, relative) {
   requireValue(typeof relative === 'string' && relative && !/[\\:\x00-\x1f\x7f]/.test(relative) &&
@@ -254,7 +258,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
         requireValue(typeof observed.path === 'string' && path.isAbsolute(observed.path) && digest(observed.sha256), 'Invalid video observation reference.');
         if (inside(source, observed.path) || inside(attempt, observed.path)) {
           const root = inside(source, observed.path) ? source : attempt;
-          reference(root, { path: path.relative(root, observed.path).split(path.sep).join('/'), sha256: observed.sha256 });
+          reference(root, { path: relativeReference(root, observed.path), sha256: observed.sha256 });
         } else {
           requireValue(inputs?.toolFiles?.some(tool => samePath(tool.path, observed.path) && tool.sha256 === observed.sha256),
             'External video observation is not a frozen tool fingerprint.');
@@ -270,7 +274,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
             const log = video.process[name];
             requireValue(typeof log?.path === 'string' && path.isAbsolute(log.path) && inside(source, log.path) && digest(log.sha256),
               'Video verifier process log has no exact CI reference.');
-            reference(source, { path: path.relative(source, log.path).split(path.sep).join('/'), sha256: log.sha256 });
+            reference(source, { path: relativeReference(source, log.path), sha256: log.sha256 });
           }
         }
         if (!video.pointer && !video.verification) {
@@ -290,7 +294,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
           const log = relativeFile(path.dirname(pointer.reportPath), decoded[name]);
           const observation = videos.originalFiles.find(item => samePath(item.path, log));
           requireValue(observation && digest(observation.sha256), 'Decode log lacks a retained hash observation.');
-          reference(source, { path: path.relative(source, log).split(path.sep).join('/'), sha256: observation.sha256 });
+          reference(source, { path: relativeReference(source, log), sha256: observation.sha256 });
         }
       } catch (error) { issue('video_evidence_not_collected', error.message, video?.path ?? null); }
     }
@@ -498,7 +502,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
   return report;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const options = {}, names = { '--ci-directory': 'ciDirectory', '--output-directory': 'outputDirectory',
       '--state-record': 'stateRecord', '--recovery-state-record': 'recoveryStateRecord', '--expected-launch-id': 'expectedLaunchId' };

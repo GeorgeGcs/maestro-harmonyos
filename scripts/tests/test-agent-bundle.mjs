@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { packageBundle } from '../package-agent-bundle.mjs';
 import { verifyBundle, selfTestPlan } from '../verify-agent-bundle.mjs';
@@ -21,6 +22,19 @@ async function maliciousZip(file, members, symlink = false) {
   const script = "$zip = [IO.Compression.ZipFile]::Open($env:BUNDLE_TEST_ZIP, [IO.Compression.ZipArchiveMode]::Create); try { foreach ($name in ($env:BUNDLE_TEST_MEMBERS | ConvertFrom-Json)) { $entry = $zip.CreateEntry($name); if ($env:BUNDLE_TEST_SYMLINK -eq 'true') { $entry.ExternalAttributes = -1581514752 }; $stream = $entry.Open(); try { $stream.WriteByte(65) } finally { $stream.Dispose() } } } finally { $zip.Dispose() }";
   await execute(pwsh, ['-NoProfile','-NonInteractive','-Command', script], { windowsHide: true, env: { ...process.env, BUNDLE_TEST_ZIP: file, BUNDLE_TEST_MEMBERS: JSON.stringify(members), BUNDLE_TEST_SYMLINK: String(symlink) } });
 }
+
+test('ZIP round trip from the system temporary directory preserves the artifact bytes', async t => {
+  const root = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'maestro-zip-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source'), archive = path.join(root, 'sample.zip'), unpacked = path.join(root, 'unpacked');
+  await write(source, 'case/steps.json', '{"status":"passed"}');
+  await zip('Pack', archive, source, pwsh);
+  await zip('Extract', archive, unpacked, pwsh);
+  assert.equal(await fs.readFile(path.join(unpacked, 'case/steps.json'), 'utf8'), '{"status":"passed"}');
+  const linked = path.join(root, 'linked');
+  await fs.symlink(source, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(zip('Pack', path.join(root, 'linked.zip'), linked, pwsh), /ZIP paths must not follow links/);
+});
 
 test('portable source excludes generated sample projects including IDE signing profiles', () => {
   for (const file of ['examples/hmos-code-lab/app/build-profile.json5', 'EXAMPLES/HMOS-CODE-LAB/APP/AppScope/app.json5']) {

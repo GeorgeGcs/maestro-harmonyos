@@ -15,7 +15,8 @@ import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
 import { syntaxLocation, syntaxSummary } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
-import { collectFlowFiles, listYamlFiles, pathKey } from './flow-dependencies';
+import { collectFlowFiles, listYamlFiles } from './flow-dependencies';
+import { documentFileKey, matchesDocumentPath } from './file-path';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
@@ -31,10 +32,18 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
 }
 export async function deactivate(): Promise<void> { await recorder?.shutdown(); recorder = undefined; }
 
+async function openFileDocuments(file: string, dirtyOnly = false): Promise<vscode.TextDocument[]> {
+  const key = await documentFileKey(file);
+  const documents = vscode.workspace.textDocuments.filter(doc => doc.uri.scheme === 'file' && (!dirtyOnly || doc.isDirty));
+  const keys = await Promise.all(documents.map(doc => documentFileKey(doc.uri.fsPath)));
+  return documents.filter((_, index) => keys[index] === key);
+}
+
 export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): Promise<void> {
-  const existing = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === destination.toString() ||
-    (doc.uri.scheme === 'file' && destination.scheme === 'file' && path.relative(doc.uri.fsPath, destination.fsPath) === ''));
-  if (existing?.isDirty) throw new Error(`目标文件有未保存的编辑，请先保存修改或为录制的 Flow 另选文件名：${destination.fsPath}`);
+  const documents = destination.scheme === 'file' ? await openFileDocuments(destination.fsPath) :
+    vscode.workspace.textDocuments.filter(doc => doc.uri.toString() === destination.toString());
+  if (documents.some(doc => doc.isDirty)) throw new Error(`目标文件有未保存的编辑，请先保存修改或为录制的 Flow 另选文件名：${destination.fsPath}`);
+  const existing = documents[0];
   if (existing) {
     const edit = new vscode.WorkspaceEdit();
     edit.replace(existing.uri, new vscode.Range(new vscode.Position(0, 0), existing.lineAt(existing.lineCount - 1).range.end), yaml);
@@ -54,10 +63,10 @@ export async function assertSavedFlowInputs(flowPath: string): Promise<void> {
     try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
   });
   const dirty = vscode.workspace.textDocuments.filter(isDirty);
-  const dirtyFiles = new Set(dirty.map(document => pathKey(document.uri.fsPath)));
+  const dirtyFiles = new Set(await Promise.all(dirty.map(document => documentFileKey(document.uri.fsPath))));
   if (!dirtyFiles.size) return;
   for (const file of files) {
-    if (dirtyFiles.has(pathKey(file))) throw new Error('请先保存此次运行涉及的文件：' + file);
+    if (dirtyFiles.has(await documentFileKey(file))) throw new Error('请先保存此次运行涉及的文件：' + file);
   }
   if (!complete && dirty.some(doc => /\.(?:ya?ml|js)$/i.test(doc.uri.fsPath) || ['yaml', 'javascript'].includes(doc.languageId))) {
     throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 和 JavaScript 文件，再运行。');
@@ -226,7 +235,7 @@ class Recorder implements vscode.Disposable {
     const request = this.touchFlow;
     if (!request) return;
     const file = request.input.flowPath;
-    if (vscode.workspace.textDocuments.some(document => document.isDirty && document.uri.fsPath === file)) {
+    if (file && (await openFileDocuments(file, true)).length) {
       throw new Error('请先保存对录制 YAML 的修改。');
     }
     await this.prepare(async () => request);
@@ -299,7 +308,7 @@ class Recorder implements vscode.Disposable {
       canSelectMany: false, openLabel: '检查 Flow', filters: { YAML: ['yaml', 'yml'] },
     }))?.find(uri => uri.scheme === 'file')?.fsPath;
     if (!file) return;
-    if (vscode.workspace.textDocuments.some(doc => doc.uri.scheme === 'file' && doc.isDirty && this.matchesSource(doc.uri.fsPath, file))) {
+    if ((await openFileDocuments(file, true)).length) {
       throw new Error('请先保存当前 YAML，再运行语法检查。');
     }
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -326,10 +335,10 @@ class Recorder implements vscode.Disposable {
     this.syntaxChecks.set(key, job);
     try {
       const result = await checkFlowSyntax(root, this.settings(document.uri), document.uri.fsPath, job.signal);
+      const issue = result.valid ? undefined : await syntaxLocation(result.output, document.uri.fsPath, root)
+        ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
       if (job.signal.aborted || this.disposed || document.isDirty || document.isClosed) return;
       this.output.appendLine(`语法检查 ${path.basename(document.uri.fsPath)}\n${result.output}`);
-      const issue = result.valid ? undefined : syntaxLocation(result.output, document.uri.fsPath, root)
-        ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
       if (issue && issue.line < document.lineCount) {
         const line = document.lineAt(issue.line);
         const start = Math.min(issue.column, line.text.length);
@@ -633,9 +642,6 @@ class Recorder implements vscode.Disposable {
     this.syntaxDiagnostics.dispose();
     this.output.dispose();
   }
-  private matchesSource(file: string, source: string): boolean {
-    return path.relative(source, file) === '';
-  }
   private sourceBytes(attempt: string, source: StepSource): Promise<Buffer | undefined> {
     const cached = this.liveSource;
     if (cached && cached.attempt === attempt && cached.snapshot === source.snapshot) return cached.bytes;
@@ -659,8 +665,9 @@ class Recorder implements vscode.Disposable {
     for (const editor of vscode.window.visibleTextEditors) {
       const document = editor.document;
       const snapshot = attempt && source ? path.join(attempt.attemptDir, source.snapshot) : undefined;
-      const match = source && document.uri.scheme === 'file' &&
-        (this.matchesSource(document.uri.fsPath, source.identity) || (snapshot && this.matchesSource(document.uri.fsPath, snapshot)));
+      const match = source && snapshot && document.uri.scheme === 'file' &&
+        await matchesDocumentPath(document.uri.fsPath, source.identity, snapshot);
+      if (this.disposed || revision !== this.decorationRevision) return;
       const lineNo = match && bytes && source ? verifiedYamlLine(bytes, document.getText(), source.offset, source.sha256) : undefined;
       if (step && lineNo !== undefined) {
         visible = true;

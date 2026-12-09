@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as vscode from 'vscode';
 import type { assertSavedFlowInputs as savedFlowCheck } from '../src/extension';
 
@@ -9,6 +10,10 @@ export async function run(): Promise<void> {
   assert.ok(extension, 'The packaged extension is available.');
   assert.equal(path.relative(extension.extensionPath, process.env.MAESTRO_TEST_PACKAGED_EXTENSION!), '');
   await extension.activate();
+  const exporter = path.join(extension.extensionPath, 'dist', 'evidence-report', 'scripts', 'export-run-evidence.mjs');
+  const { exportRunEvidence } = await import(pathToFileURL(exporter).href);
+  assert.equal(typeof exportRunEvidence, 'function');
+  console.log('PASS: the installed offline exporter loads all bundled modules.');
   const { assertSavedFlowInputs }: { assertSavedFlowInputs: typeof savedFlowCheck } =
     require(path.join(extension.extensionPath, extension.packageJSON.main));
 

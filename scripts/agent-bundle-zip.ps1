@@ -7,8 +7,20 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
-$archivePath = [IO.Path]::GetFullPath($Archive)
-$directoryPath = [IO.Path]::GetFullPath($Directory)
+function Get-ZipPath([string]$Value) {
+    $absolute = [IO.Path]::GetFullPath($Value)
+    if ($IsMacOS -and $absolute -cmatch '^(/var|/tmp)(?:/|$)') {
+        $aliasPath = $Matches[1]
+        $aliasTarget = ([IO.FileInfo]::new($aliasPath)).LinkTarget
+        if ($aliasTarget -cin @("private$aliasPath", "/private$aliasPath") -and
+            (& /usr/bin/stat -f %u $aliasPath) -ceq '0') {
+            return "/private$absolute"
+        }
+    }
+    return $absolute
+}
+$archivePath = Get-ZipPath $Archive
+$directoryPath = Get-ZipPath $Directory
 function Assert-NoLink([string]$Target) {
     for ($current = $Target; $current; $current = [IO.Path]::GetDirectoryName($current)) {
         if ((Test-Path -LiteralPath $current) -and ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {

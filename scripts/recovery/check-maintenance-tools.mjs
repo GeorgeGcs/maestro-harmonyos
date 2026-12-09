@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../is-main.mjs';
 import { parseMaintenanceJson } from './verify-maintenance.mjs';
 import { noLinks, readBytes, requireValue } from '../validation/io.mjs';
 
@@ -46,7 +46,7 @@ export async function checkMaintenanceTools(checkpointPath) {
     authorizesRelease: false, tools: results };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta)) {
   try {
     requireValue(process.argv.length === 4 && process.argv[2] === '--checkpoint', 'Use --checkpoint ABSOLUTE_CHECKPOINT_PATH');
     const report = await checkMaintenanceTools(process.argv[3]);

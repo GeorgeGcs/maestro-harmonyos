@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { parseArgs, promisify } from 'node:util';
 import { AgentClient, RemoteError } from '../examples/agent-client/client.mjs';
 
@@ -109,7 +110,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

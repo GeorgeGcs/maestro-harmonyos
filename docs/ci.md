@@ -13,6 +13,14 @@
 
 需要把一次失败交给其他人排查时，对已结束的 `runs/<runId>/<attemptId>` 执行 [离线证据导出](user-guide.md#离线查看运行证据)。HTML 或 ZIP 可作为同一 CI 作业的附加产物。原生退出码、JUnit 和设备释放核验仍由设备作业记录。
 
+### 在 Mac 上复核主机产物
+
+在 GitHub Actions 中手动运行 **macOS host tools**。两个作业分别从默认卷的 `/tmp` 和区分大小写的 APFS 卷检出同一提交，使用 Node.js 22.12 和 PowerShell 7。检查涵盖准备记录、Agent 证据、CI 收尾、HTML/ZIP 导出与读回，以及 VS Code 的子 Flow 和源码行匹配。测试会先在目标卷创建 `a` 和 `A`，确认实际的大小写行为。
+
+本地已装 Node.js、PowerShell 7 和 Git 时，也可以在要检查的文件系统上检出源码，执行 `bash scripts/tests/test-macos-host-tools.sh "$PWD"`。这组检查使用已有记录或本地夹具。连接鸿蒙设备、启动模拟器和运行完整 Flow 仍按前面的 Windows 作业验证。需要 JVM 产生的清理凭据时，CI 归档测试会读取 `MAESTRO_TEST_JAVA`、`MAESTRO_TEST_CLI` 和 `MAESTRO_TEST_BASH`；未配置的项目在 TAP 日志中标为跳过。[工作流](../.github/workflows/macos-host-tools.yml)
+
+12 月 9 日的 macOS 15.8.2 实测中，两种卷各通过 324 项主机检查。另用 JDK 17 和固定的 CLI 成品验证了 17 项 Flow 交接。生成 Java 清理凭据时，既有 CLI 会拒绝穿过系统链接的锁目录。在新建夹具前改用同一目录的物理路径，11 项清理凭据测试通过。顺序重启维护另有 2 项要求 Windows 主机工具路径，仍在 Windows 验证。[主机与交接结果](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/48220425197) · [默认路径](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/48220906125) · [物理路径](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/48221249403)
+
 ### 移植到其他 CI 平台
 
 复用 Windows runner 的脚本调用和证据校验。每次运行使用新的输出目录，同一个模拟器实例串行使用，设备状态目录留在工作区之外。平台将产物目录归档并解析 JUnit；成功条件同时包含 Flow 通过、证据齐全、会话确认释放和模拟器关闭。若平台强制取消导致脚本来不及收尾，先查持久状态、实例和 HDC 端口，确认本轮资源已释放后再调度下一轮。

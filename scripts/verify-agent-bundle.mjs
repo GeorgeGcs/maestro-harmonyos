@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './is-main.mjs';
 import { hashFile, inside, noLinks, requireValue, samePath } from './validation/io.mjs';
 import { newDirectory, sha256, verifyDirectory, zip } from './agent-bundle.mjs';
 
@@ -101,7 +101,7 @@ export async function verifyBundle({ archive, extractTo, directory, expectedSha2
     manifestSha256: before.manifestSha256, archiveTrust: expectedSha256 ? 'caller-supplied-sha256' : 'not-independently-pinned', files: before.files,
     selfTest: tests ?? 'not-requested', deviceCommands: 0 };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const { values } = parseArgs({ options: { ...Object.fromEntries(['archive','extract-to','directory','expected-sha256','pwsh','java','artifacts'].map(name => [name, { type: 'string' }])), 'self-test': { type: 'boolean' } } });
     console.log(JSON.stringify(await verifyBundle({ archive: values.archive, extractTo: values['extract-to'], directory: values.directory, expectedSha256: values['expected-sha256'], pwsh: values.pwsh,

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
 import { verifyDeviceRelease, verifyState } from '../ci/verify-state.mjs';
 import { artifact, canonical, digestPattern, hashFile, inside, key, noLinks, readJson, requireValue, samePath, uuid } from './io.mjs';
@@ -375,7 +375,7 @@ export async function dispatch(input) {
   if (input.operation === 'review') return reviewPlan(input);
   throw new Error('Unknown validation operation.');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try { const input = (await readJson(process.argv[2])).value; process.stdout.write(JSON.stringify(await dispatch(input)) + '\n'); }
   catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
 }

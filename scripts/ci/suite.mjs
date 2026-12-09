@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../is-main.mjs';
 import { artifact, atomicJson, canonical, hash, hashFile, inside, key, noLinks, requireValue, samePath, sourceFiles } from '../validation/io.mjs';
 import { checkFrozen } from '../validation/plan.mjs';
 import { verifyAttemptInput } from '../validation/retry-evidence.mjs';
@@ -88,7 +88,7 @@ export async function freezeSuite({ manifestPath, projectRoot, deviceId, outputD
     'scripts/ci/read-junit.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'scripts/ci/verify-videos.mjs',
     'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
     'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
-    'scripts/verify-recording.ps1', 'scripts/validation/io.mjs',
+    'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
     'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
     'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs',
     'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs',
@@ -195,7 +195,7 @@ export async function verifySuite(input, environment = process.env) {
   return { path: path.resolve(input.outputPath), sha256: await hashFile(input.outputPath), status: report.status, error: report.error };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta)) {
   try {
     const input = (await readJson(process.argv[2])).value;
     let result;

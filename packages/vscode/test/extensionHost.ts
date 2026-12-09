@@ -2,8 +2,9 @@ import * as vscode from 'vscode';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { saveRecordedFlow } from '../src/extension';
+import { assertSavedFlowInputs, saveRecordedFlow } from '../src/extension';
 
 async function testSaveRecordedFlow(workspace: vscode.Uri): Promise<void> {
   const uri = vscode.Uri.joinPath(workspace, `recorded-${randomUUID()}.yaml`);
@@ -19,6 +20,18 @@ async function testSaveRecordedFlow(workspace: vscode.Uri): Promise<void> {
     assert.equal(await fs.readFile(uri.fsPath, 'utf8'), initial, 'A dirty destination must keep its original disk contents');
     assert.match(String(saveError), /未保存/);
     assert.match(document.getText(), /# local draft/);
+    const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-editor-save-'));
+    try {
+      const alias = path.join(temporary, 'opened');
+      await fs.symlink(workspace.fsPath, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      const otherName = vscode.Uri.file(path.join(alias, path.basename(uri.fsPath)));
+      await assert.rejects(saveRecordedFlow(otherName, recorded), /未保存/);
+      await assert.rejects(assertSavedFlowInputs(otherName.fsPath), /请先保存/);
+      assert.equal(await fs.readFile(uri.fsPath, 'utf8'), initial);
+      assert.match(document.getText(), /# local draft/);
+    } finally {
+      await fs.rm(temporary, { recursive: true, force: true });
+    }
     assert.equal(await document.save(), true);
     const other = await vscode.workspace.openTextDocument({ language: 'yaml', content: '# unrelated draft' });
     await vscode.window.showTextDocument(other, { viewColumn: vscode.ViewColumn.Beside });

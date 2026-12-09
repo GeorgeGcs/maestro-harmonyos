@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { verifyState } from '../ci/verify-state.mjs';
@@ -10,8 +11,7 @@ import { hash, hashFile, readJson } from '../validation/io.mjs';
 const document = (kind, data) => ({ protocol: 'maestro.harmonyos.agent', schemaVersion: 1,
   kind, revision: 1, observedAt: new Date().toISOString(), data });
 
-async function fixture(t) {
-  const parent = path.resolve('artifacts/ci-completion-tests');
+async function fixture(t, parent = path.resolve('artifacts/ci-completion-tests')) {
   const root = path.join(parent, randomUUID());
   t.after(async () => {
     assert.equal(path.dirname(root), parent);
@@ -58,8 +58,9 @@ async function fixture(t) {
 }
 
 test('unknown execution with confirmed normal cleanup releases resources without changing the failure', async t => {
-  const f = await fixture(t), before = await hashFile(f.resultPath);
-  const verified = await verifyState(f.input);
+  const f = await fixture(t, os.tmpdir()), before = await hashFile(f.resultPath);
+  // A collector may reopen the attempt via its physical path after it was created under /tmp.
+  const verified = await verifyState({ ...f.input, agentRoot: await fs.realpath(f.input.agentRoot) });
   assert.equal(verified.releaseConfirmed, true);
   assert.equal(verified.status, 'unknown');
   assert.equal(verified.processExitCode, 7);

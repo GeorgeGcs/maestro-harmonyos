@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { noLinks, readBytes, hashFile, inside, samePath } from '../../scripts/validation/io.mjs';
+import { noLinks, readBytes, hashFile, inside, samePath, systemPath } from '../../scripts/validation/io.mjs';
 
 const execute = promisify(execFile);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -27,7 +27,7 @@ export function flowEnvironment(appId, entries = []) {
 /** Parse and copy the exact static dependency set before creating any device session. */
 export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.resolve(flow)), java, cliDirectory, environment,
   directory, assets = [], processEnvironment = process.env, timeoutMs = 20000 }) {
-  flow = path.resolve(flow); sourceRoot = path.resolve(sourceRoot); directory = path.resolve(directory);
+  flow = systemPath(flow); sourceRoot = systemPath(sourceRoot); directory = path.resolve(directory);
   requireValue(inside(sourceRoot, flow), 'Handoff Flow must be below --flow-root.');
   await noLinks(sourceRoot); await readBytes(flow, 4 * 1024 * 1024);
   const helper = fileURLToPath(new URL('./InspectHandoff.java', import.meta.url));
@@ -64,7 +64,7 @@ export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.reso
   for (const entry of dependencies) {
     requireValue(typeof entry.path === 'string' && inside(sourceRoot, entry.path) && /^[a-f0-9]{64}$/.test(entry.sha256) &&
       ['yaml', 'script', 'asset'].includes(entry.kind), 'Dependency escapes the selected Flow root.');
-    const relative = path.relative(sourceRoot, entry.path), key = relative.toLowerCase();
+    const relative = path.relative(sourceRoot, systemPath(entry.path)), key = relative.toLowerCase();
     requireValue(!seen.has(key), 'Duplicate handoff dependency.'); seen.add(key);
     const bytes = await readBytes(entry.path, 4 * 1024 * 1024); total += bytes.length;
     requireValue(total <= 32 * 1024 * 1024 && hash(bytes) === entry.sha256, 'Handoff source changed or exceeds its budget.');

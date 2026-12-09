@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { randomUUID, createHash } from 'node:crypto';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { parseObservation, readObservation, restarted, sameBoot } from '../recovery/windows-boot.mjs';
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const expected = {
   powershell: { path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', sha256: 'a'.repeat(64), bytes: 100, version: '5.1.26100.1' },
   script: { path: 'D:\\checkout\\scripts\\recovery\\observe-windows-boot.ps1', sha256: 'b'.repeat(64), bytes: 200 }
@@ -93,14 +92,19 @@ test('different host, reversed/reused observations and wall-clock rollback do no
 });
 
 test('bounded reader returns the original byte hash and rejects malformed, oversize and directory inputs', async t => {
-  const root = path.join(repo, 'artifacts/windows-boot-tests', randomUUID());
-  await fs.mkdir(root, { recursive: true });
+  const parent = process.platform === 'darwin' ? '/tmp' : os.tmpdir();
+  const root = await fs.mkdtemp(path.join(parent, 'maestro-boot-tests-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'observation.json'), bytes = Buffer.from(JSON.stringify(observation()) + '\n');
   await fs.writeFile(file, bytes);
   const result = await readObservation(file, expected);
   assert.equal(result.sha256, createHash('sha256').update(bytes).digest('hex'));
   assert.equal(result.observation.uptimeMilliseconds, observation().uptimeMilliseconds);
+  const physical = await fs.realpath(file);
+  assert.equal((await readObservation(physical, expected)).sha256, result.sha256);
+  const linkedDirectory = path.join(root, 'linked');
+  await fs.symlink(root, linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(readObservation(path.join(linkedDirectory, 'observation.json'), expected), /link/i);
   await assert.rejects(readObservation(file), /expectedTools/);
   await fs.writeFile(file, Buffer.from([0xff])); await assert.rejects(readObservation(file, expected));
   await fs.writeFile(file, '{}'); await assert.rejects(readObservation(file, expected), /missing/);

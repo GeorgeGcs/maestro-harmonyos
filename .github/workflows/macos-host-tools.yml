@@ -1,0 +1,46 @@
+name: macOS host tools
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  host-files:
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        volume: [default, sensitive]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22.12.0'
+      - name: Run from a temporary checkout on the selected filesystem
+        shell: bash
+        env:
+          VOLUME: ${{ matrix.volume }}
+        run: |
+          set -euo pipefail
+          sw_vers
+          node --version
+          if [[ "$VOLUME" == sensitive ]]; then
+            mount="$RUNNER_TEMP/maestro-apfs"
+            mkdir "$mount"
+            hdiutil create -size 1600m -fs 'Case-sensitive APFS' -type SPARSE -volname MaestroHostQA "$RUNNER_TEMP/qa.sparseimage"
+            hdiutil attach "$RUNNER_TEMP/qa.sparseimage" -nobrowse -mountpoint "$mount"
+            trap 'hdiutil detach "$mount"' EXIT
+            base="$mount/工具 QA"
+          else
+            base="$(mktemp -d /tmp/maestro-host.XXXXXX)/工具 QA"
+          fi
+          mkdir -p "$base/src" "$base/tmp"
+          touch "$base/a" "$base/A"
+          count="$(ls -1 "$base" | grep -Ec '^(a|A)$')"
+          echo "Observed $count distinct spelling(s)"
+          if [[ "$VOLUME" == sensitive ]]; then test "$count" = 2; else test "$count" = 1; fi
+          git -C "$base/src" init --quiet
+          git -C "$base/src" fetch --quiet --depth=1 "$GITHUB_WORKSPACE" "$GITHUB_SHA"
+          git -C "$base/src" checkout --quiet --detach FETCH_HEAD
+          TMPDIR="$base/tmp" bash "$base/src/scripts/tests/test-macos-host-tools.sh" "$base/src"

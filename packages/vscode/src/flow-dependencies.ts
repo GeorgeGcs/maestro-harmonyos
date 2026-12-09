@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { isMap, isSeq, parseAllDocuments } from 'yaml';
+import { pathKey } from './file-path';
 
 export function flowReferences(content: string): { flows: string[]; scripts: string[] } {
   const flows: string[] = [], scripts: string[] = [];
@@ -29,11 +30,6 @@ export function flowReferences(content: string): { flows: string[]; scripts: str
     }
   }
   return { flows, scripts };
-}
-
-// VS Code document paths and path.resolve can disagree on drive-letter casing.
-export function pathKey(file: string): string {
-  return path.normalize(file).toLowerCase();
 }
 
 export async function listYamlFiles(directory: string): Promise<string[]> {

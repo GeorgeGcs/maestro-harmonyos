@@ -8,10 +8,10 @@ import { hash, hashFile } from '../validation/io.mjs';
 
 const testRoot = path.resolve('artifacts/validation-preparation-unit-tests');
 const json = (file, value) => fs.writeFile(file, JSON.stringify(value, null, 2) + '\n');
-async function fixture(t) {
-  await fs.mkdir(testRoot, { recursive: true });
-  const root = await fs.mkdtemp(path.join(testRoot, 'case-'));
-  t.after(async () => { assert.equal(path.dirname(root), testRoot); await fs.rm(root, { recursive: true, force: true }); });
+async function fixture(t, parent = testRoot) {
+  await fs.mkdir(parent, { recursive: true });
+  const root = await fs.mkdtemp(path.join(parent, 'maestro-preparation-'));
+  t.after(async () => { assert.equal(path.dirname(root), parent); await fs.rm(root, { recursive: true, force: true }); });
   const procedure = 'Unlock and authorize the fixture; reset the app to its initial screen.';
   const file = path.join(root, 'preparation.json');
   const files = {};
@@ -43,7 +43,8 @@ async function fixture(t) {
 const review = entry => ({ preparationSha256: entry.reference.sha256, installationUnchanged: true, preparationUnchanged: true });
 
 test('formal preparation binds the real file references but remains operator attested', async t => {
-  const f = await fixture(t), before = await hashFile(f.file);
+  const f = await fixture(t, process.platform === 'darwin' ? '/tmp' : testRoot), before = await hashFile(f.file);
+  f.context.applicationFiles = [{ ...f.files.hap, path: await fs.realpath(f.files.hap.path) }];
   const [entry] = await freezePreparations(f.context);
   assert.equal(entry.state, 'ready'); assert.equal(entry.preparationId, f.record.preparationId);
   assert.deepEqual(entry.reference, { path: f.file, sha256: before });

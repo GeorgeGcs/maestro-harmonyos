@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,7 @@ import { verifyState, verifyDeviceRelease } from '../ci/verify-state.mjs';
 import { collectCleanupFenceEvidence } from '../recovery/cleanup-fence-archive.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const parent = path.join(repo, 'artifacts/ci-archive-tests');
+const parent = os.tmpdir();
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const write = async (file, value) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, typeof value === 'string' ? value : JSON.stringify(value)); };
 const fileHash = async file => hash(await fs.readFile(file));
@@ -542,7 +543,7 @@ test('video archive follows exact reports and logs without collecting external t
     if (mode === 'decode-log-changed') await fs.appendFile(originals[0].path, ' changed');
     if (mode === 'version-log-missing') await fs.unlink(originals[2].path);
     if (mode === 'process-log-missing') await fs.unlink(process.stdout.path);
-    const collected = await f.collect();
+    const collected = await f.collect({ ciDirectory: await fs.realpath(f.ci) });
     assert.equal(collected.status, ['passed', 'failed'].includes(mode) ? 'complete' : 'incomplete', JSON.stringify(collected.issues));
     assert.equal(collected.files.some(file => file.source === tool.path), false);
     assert.equal(collected.originals.ci.execution, 'passed'); assert.equal(collected.originals.ci.state, 'released');

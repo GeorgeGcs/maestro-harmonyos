@@ -88,6 +88,22 @@ test('completed chain confirms release without rewriting the old unknown result 
   await assert.rejects(verifyMaintenanceReport({ ...f.input, responsePath: null }), /saved complete/);
   await assert.rejects(verifyState({ ...f.input, mode: 'completion', runId: randomUUID(), attemptId: randomUUID() }), /original execution/);
 });
+
+test('a saved maintenance chain can be reviewed through the physical path to the temporary directory', async t => {
+  const parent = process.platform === 'darwin' ? '/tmp' : os.tmpdir();
+  const root = await fs.mkdtemp(path.join(parent, 'maestro-maintenance-path-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const { input } = await maintenanceFixture(root);
+  const saved = await verifyMaintenanceRelease(input);
+  const review = await verifyMaintenanceRelease({ ...input, recoveryRoot: await fs.realpath(input.recoveryRoot),
+    responsePath: await fs.realpath(input.responsePath) });
+  assert.equal(review.reportSha256, saved.reportSha256);
+  assert.equal(review.recoveryResponseSha256, saved.recoveryResponseSha256);
+  assert.equal(review.maintenanceCheckedFiles, saved.maintenanceCheckedFiles);
+  const userLink = path.join(root, 'linked-recovery');
+  await fs.symlink(input.recoveryRoot, userLink, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(verifyMaintenanceRelease({ ...input, recoveryRoot: userLink }), /link/i);
+});
 test('registered layout and screenshot paths require complete cleanup evidence and preserve original unknown results', async t => {
   const temporaryNames = [`layout-${randomUUID()}.json`, `screen-${randomUUID()}.png`];
   const f = await fixture(t, undefined, { temporaryNames });
