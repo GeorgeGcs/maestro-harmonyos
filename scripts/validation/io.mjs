@@ -1,10 +1,22 @@
 import fs from 'node:fs/promises';
-import { createReadStream, realpathSync } from 'node:fs';
+import { createReadStream, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-export const key = file => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
+// Darwin exposes temporary directories through two root-owned aliases. Translate only
+// the verified first component, so callers can still inspect every subsequent link.
+export function systemPath(file) {
+  const absolute = path.resolve(file);
+  if (process.platform !== 'darwin') return absolute;
+  const alias = /^\/(?:var|tmp)(?=\/|$)/.exec(absolute)?.[0];
+  if (!alias) return absolute;
+  const entry = lstatSync(alias, { throwIfNoEntry: false });
+  if (!entry?.isSymbolicLink() || entry.uid !== 0) return absolute;
+  const target = readlinkSync(alias);
+  return target === 'private' + alias || target === '/private' + alias ? '/private' + absolute : absolute;
+}
+export const key = file => process.platform === 'win32' ? path.resolve(file).toLowerCase() : systemPath(file);
 export const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && key(a) === key(b);
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
@@ -15,7 +27,7 @@ export function canonical(value) {
   return JSON.stringify(value);
 }
 export async function noLinks(file) {
-  for (let current = path.resolve(file); ; current = path.dirname(current)) {
+  for (let current = systemPath(file); ; current = path.dirname(current)) {
     try { requireValue(!(await fs.lstat(current)).isSymbolicLink(), `Path follows a link: ${current}`); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (path.dirname(current) === current) break;

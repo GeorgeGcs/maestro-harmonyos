@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { collectRecordingDiagnostics } from '../collect-recording-diagnostics.mjs';
@@ -73,8 +74,9 @@ async function manifest(fixture, extra = []) {
   });
 }
 
-async function makeFixture({ duplicateLogs = false, count = 1, edit } = {}) {
-  const root = await newFixtureDirectory(), runId = randomUUID(), attemptId = randomUUID();
+async function makeFixture({ duplicateLogs = false, count = 1, edit, root = null } = {}) {
+  root ??= await newFixtureDirectory();
+  const runId = randomUUID(), attemptId = randomUUID();
   const baseDir = path.join(root, 'agent', 'runs', runId, attemptId);
   await fs.mkdir(baseDir, { recursive: true });
   const resultPath = path.join(baseDir, 'result.json');
@@ -129,6 +131,24 @@ async function collect(fixture, limits) {
     'The returned report must be the same durable report that a later consumer reads.');
   return report;
 }
+
+test('recordings under the system temp directory work with physical or reported paths', async t => {
+  const parents = process.platform === 'darwin' ? ['/tmp', os.tmpdir()] : [os.tmpdir()];
+  for (const parent of new Set(parents)) {
+    const root = await fs.mkdtemp(path.join(parent, 'maestro-recording-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const fixture = await makeFixture({ root });
+    const report = await collectRecordingDiagnostics({
+      resultPath: await fs.realpath(fixture.resultPath), outputDirectory: path.join(root, 'diagnosis'),
+    });
+    assert.equal(report.status, 'complete');
+    assert.equal(report.recordings[0].video.sha256, sha256(fixture.recordings[0].videoBytes));
+    const overlapping = path.join(await fs.realpath(fixture.baseDir), 'overlap');
+    await assert.rejects(collectRecordingDiagnostics({ resultPath: fixture.resultPath, outputDirectory: overlapping }),
+      /outside the original attempt/);
+    await assert.rejects(fs.stat(overlapping), { code: 'ENOENT' });
+  }
+});
 
 function incomplete(report) {
   assert.equal(report.status, 'incomplete');

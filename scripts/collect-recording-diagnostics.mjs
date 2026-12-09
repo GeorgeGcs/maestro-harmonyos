@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { validateDocument } from '../examples/agent-client/client.mjs';
 import { verifyEvidence, confinedFile } from '../examples/agent-client/evidence.mjs';
+import { inside as within, key as recordingPathKey, noLinks as checkPathComponents, samePath as same, systemPath } from './validation/io.mjs';
 
 export const DEFAULT_LIMITS = Object.freeze({ metadataBytes: 4 * 1024 ** 2, fileBytes: 64 * 1024 ** 2,
   totalBytes: 256 * 1024 ** 2, lineBytes: 32 * 1024, files: 2048, lines: 200000, events: 20000, contexts: 128 });
@@ -21,9 +22,6 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 class InputLimitError extends Error {}
-const same = (a, b) => path.relative(path.resolve(a), path.resolve(b)) === '';
-const recordingPathKey = file => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
-const within = (base, file) => { const relative = path.relative(base, file); return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
 function requireValue(condition, message) { if (!condition) throw new Error(message); }
 function relativeFile(value) {
   requireValue(typeof value === 'string' && value.length > 0 && value.length <= 4096 &&
@@ -74,16 +72,13 @@ function validError(value) {
 }
 async function noLinks(file) {
   requireValue(path.resolve(file).length <= 32768, 'Absolute path exceeds the limit.');
-  for (let item = path.resolve(file); ; item = path.dirname(item)) {
-    requireValue(!(await fs.lstat(item)).isSymbolicLink(), 'Linked input/output path is not allowed.');
-    if (path.dirname(item) === item) break;
-  }
+  await checkPathComponents(file);
   requireValue(same(realpathSync(file), file), 'Resolved path differs from its declared path.');
 }
 async function missingBoundOutput(base, file) {
   requireValue(within(base, file), 'Missing output is outside its attempt.');
   await noLinks(base);
-  const parts = relativeFile(path.relative(base, file).split(path.sep).join('/')).split('/');
+  const parts = relativeFile(path.relative(systemPath(base), systemPath(file)).split(path.sep).join('/')).split('/');
   let current = base;
   for (let index = 0; index < parts.length; index++) {
     current = path.join(current, parts[index]);
@@ -184,7 +179,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
     const limit = report.limits;
     let total = 0;
     async function sourceRead(file, sizeLimit) {
-      const absolute = path.resolve(file);
+      const absolute = systemPath(file);
       if (originalFiles.has(absolute)) return originalFiles.get(absolute);
       requireValue(originalFiles.size < limit.files, 'Too many referenced files.');
       const read = await boundedRead(absolute, Math.min(sizeLimit, limit.fileBytes, limit.totalBytes - total));
@@ -258,7 +253,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
     }
     const snapshotResult = structuredClone(result); snapshotResult.data.artifacts.baseDir = snapshotBase;
     await verifyEvidence(snapshotResult, index, path.join(temporary, 'agent'));
-    report.logs = [...logs].map(relative => originalFiles.get(path.resolve(base, relative)).reference);
+    report.logs = [...logs].map(relative => originalFiles.get(systemPath(path.resolve(base, relative))).reference);
 
     const bindings = new Map(), groups = new Map(); let lines = 0, events = 0;
     for (const relative of logs) {
@@ -342,7 +337,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
       if (terminals.length !== 1 || terminals[0] !== last || last.fields.expectedEventCount !== ordered.length) problem('terminal_missing_or_conflicting', 'Expected final event/count is missing or inconsistent.');
       const video = { state: 'missing', path: null, bytes: null, sha256: null };
       if (binding?.pathAvailable) {
-        const absolute = path.resolve(binding.outputPath), relative = path.relative(base, absolute).split(path.sep).join('/');
+        const absolute = systemPath(binding.outputPath), relative = path.relative(systemPath(base), absolute).split(path.sep).join('/');
         video.path = relativeFile(relative);
         if (pathContexts.get(recordingPathKey(absolute))?.size > 1) {
           video.state = 'ambiguous'; problem('output_reused', 'Multiple contexts bind the same output; the current video may overwrite an earlier recording.');

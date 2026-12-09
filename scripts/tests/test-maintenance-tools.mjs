@@ -23,6 +23,16 @@ test('matching tools do not authorize release', async t => {
   assert.equal(report.status, 'unchanged'); assert.equal(report.authorizesRelease, false);
   assert.deepEqual(await fs.readFile(f.checkpoint), before);
 });
+
+test('an ordinary directory link in the temp tree is still rejected', async t => {
+  const f = await fixture(t);
+  const link = path.join(f.root, 'linked-tools');
+  const physical = path.join(f.root, 'tools');
+  await fs.mkdir(physical);
+  await fs.symlink(physical, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await fs.copyFile(f.checkpoint, path.join(physical, 'checkpoint.json'));
+  await assert.rejects(checkMaintenanceTools(path.join(link, 'checkpoint.json')), /Path follows a link/);
+});
 test('same-size system tool replacement is reported without changing the baseline', async t => {
   const f = await fixture(t), before = await fs.readFile(f.checkpoint);
   await fs.writeFile(f.tool, 'replaced');
