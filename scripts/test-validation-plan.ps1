@@ -126,13 +126,26 @@ try {
             if ($null -ne $prepared.profile.moduleName) { $parameters.Module = $prepared.profile.moduleName }
             $batchState.state = 'running'; $batchState.updatedAt = [DateTime]::UtcNow.ToString('o')
             Write-DeviceReservationState $reservation $batchState
-            $global:LASTEXITCODE = $null
+            $matrixCompletion = $null
+            $matrixError = $null
+            $parameters.Completion = [ref]$matrixCompletion
             $matrixWasCalled = $true
-            & (Join-Path $PSScriptRoot 'test-device-matrix.ps1') @parameters *>&1 | Out-File -LiteralPath (Join-Path $batchDirectory 'matrix-runner.log') -Encoding utf8
-            $matrixCode = $LASTEXITCODE
-            if ($null -eq $matrixCode) { throw 'Matrix invocation did not report an exit code.' }
-            $result = Invoke-ValidationHelper @{ operation = 'import'; summaryPath = $summaryPath; batchId = $batch.batchId;
-                matrixExitCode = [int]$matrixCode; recoveryRoot = $trustedRecoveryRoot }
+            & (Join-Path $PSScriptRoot 'test-device-matrix.ps1') @parameters *>&1 | ForEach-Object {
+                if ($_ -is [Management.Automation.ErrorRecord]) { $matrixError = $_.Exception.Message }
+                $_
+            } | Out-File -LiteralPath (Join-Path $batchDirectory 'matrix-runner.log') -Encoding utf8
+            $matrixCode = $matrixCompletion.exitCode
+            if ($matrixCode -isnot [int]) {
+                if ($matrixError) { throw $matrixError }
+                throw 'The matrix did not return a completion result. See matrix-runner.log.'
+            }
+            try {
+                $result = Invoke-ValidationHelper @{ operation = 'import'; summaryPath = $summaryPath; batchId = $batch.batchId;
+                    matrixExitCode = [int]$matrixCode; recoveryRoot = $trustedRecoveryRoot }
+            } catch {
+                if ($matrixCompletion.error) { throw $matrixCompletion.error }
+                throw
+            }
             if ($result.stopRequest) {
                 $stopRequest = $result.stopRequest
                 $confirmedRequest = Read-TestStopRequest $stopControl

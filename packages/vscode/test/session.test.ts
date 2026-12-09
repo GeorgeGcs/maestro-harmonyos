@@ -118,6 +118,23 @@ test('late refresh response after stop cannot restore the old screenshot', async
   assert.equal(session.state.busy, false);
 });
 
+test('records a late device error after stop without overwriting the stop status', async () => {
+  const transport = new FakeTransport();
+  const diagnostics: unknown[] = [];
+  const session = new RecorderSession(() => {}, error => diagnostics.push(error));
+  await session.connect(transport, connection);
+  let rejectAction!: (error: Error) => void;
+  const request = transport.request.bind(transport);
+  transport.request = method => method === 'action' ? new Promise((_, reject) => { rejectAction = reject; }) : request(method);
+  const rejected = assert.rejects(session.action({ type: 'back' }), /停止/);
+  await session.stop();
+  const error = new Error('device did not confirm the action');
+  rejectAction(error);
+  await rejected;
+  assert.deepEqual(diagnostics, [error]);
+  assert.match(session.state.message, /检查手机确认/);
+});
+
 test('stop keeps reconnect and playback busy until the previous transport finishes closing', async () => {
   const session = new RecorderSession(() => {}), old = new FakeTransport(), next = new FakeTransport();
   let finish!: () => void;

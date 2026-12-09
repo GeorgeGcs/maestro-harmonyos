@@ -114,7 +114,7 @@ function Invoke-MatrixNative {
 '@
     Write-TestFile (Join-Path $fixture 'config.local.ps1') $configuration
     $runnerFixture = @'
-param([string]$FlowPath, [string]$BundleId, [string]$AbilityName, [string]$Module, [string]$DeviceId, [hashtable]$Env, [string]$Artifacts, [string]$AgentRoot, [string]$RunId, [string]$AttemptId, [int]$AttemptNo, [int]$RunTimeoutSeconds, [string]$ControlRecordPath)
+param([string]$FlowPath, [string]$BundleId, [string]$AbilityName, [string]$Module, [string]$DeviceId, [hashtable]$Env, [string]$Artifacts, [string]$AgentRoot, [string]$RunId, [string]$AttemptId, [int]$AttemptNo, [int]$RunTimeoutSeconds, [string]$ControlRecordPath, [ref]$Completion)
 $state = Get-Content -LiteralPath $env:MATRIX_FIXTURE_STATE -Raw -Encoding UTF8 | ConvertFrom-Json
 $state.calls = @($state.calls) + @([ordered]@{ device = $DeviceId; flow = $FlowPath; bundle = $BundleId; ability = $AbilityName; module = $Module; env = $Env; artifacts = $Artifacts; runTimeoutSeconds = $RunTimeoutSeconds })
 if ($ControlRecordPath) {
@@ -125,6 +125,11 @@ if ($ControlRecordPath) {
 }
 [IO.File]::WriteAllText($env:MATRIX_FIXTURE_STATE, ($state | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 if ($state.scenario -eq 'cancel') { throw [OperationCanceledException]::new('fixture cancelled') }
+if ($state.scenario -eq 'lost-completion') {
+    Write-Error 'fixture lost its typed completion' -ErrorAction Continue
+    & node -e 'process.exitCode=0'
+    return
+}
 if ($state.scenario -in @('operator-stop', 'invalid-stop')) {
     $request = Request-TestStop -ControlPath $stopControl.path -Reason 'Host fixture stop during the current round.'
     if ($state.scenario -eq 'invalid-stop') {
@@ -147,6 +152,7 @@ $document = @{ protocol = 'maestro.harmonyos.agent'; schemaVersion = 1; kind = '
 if ($state.scenario -eq 'cleanup-unknown') { $document.data.cleanup.state = 'unknown' }
 if ($state.scenario -eq 'cleanup-failed') { $document.data.cleanup.state = 'failed'; $document.data.cleanup.errors = @(@{ kind = 'internal'; code = 'CLEANUP_FAILED'; message = 'fixture cleanup' }) }
 if ($state.scenario -ne 'missing-result') { [IO.File]::WriteAllText((Join-Path $resultDirectory 'result.json'), ($document | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false)) }
+$Completion.Value = @{ exitCode = $exitCode; error = $null }
 if ($state.scenario -eq 'failure' -and $state.calls.Count -eq 2) { Write-Output 'fixture failed'; exit 37 }
 if ($state.scenario -eq 'unsupported') { Write-Output 'operation not supported'; exit 2 }
 exit $exitCode
@@ -179,6 +185,11 @@ exit $exitCode
     Assert-Test (@($result.Report.build.implementationJars | Where-Object { $_.file -like 'third-party*' }).Count -eq 0) 'Third-party files were unnecessarily included in implementation identity.'
     Assert-Test (Test-Path -LiteralPath (Join-Path $result.Directory 'matrix.md')) 'The Markdown summary is missing.'
     Assert-Test (@(Get-ChildItem -LiteralPath $result.Directory -File -Filter '*.tmp').Count -eq 0) 'A completed report retained temporary output.'
+    $passed++
+
+    $result = Invoke-Fixture 'lost-completion' -Rounds 2 -Targets @('fixture-a')
+    Assert-Test ($result.ExitCode -eq 1 -and $result.Report.runs[0].status -eq 'unknown' -and $null -eq $result.Report.runs[0].cliExitCode) 'An unrelated native exit was accepted as runner completion.'
+    Assert-Test ($result.Report.runs[0].reason -match 'fixture lost its typed completion' -and $result.State.calls.Count -eq 1) 'The runner diagnostic or stop of later rounds was lost.'
     $passed++
 
     $stopRoot = Join-Path $testRoot 'stop-before-first'

@@ -65,6 +65,8 @@
 
 ## 导入已有触摸录制
 
+插件会核对已停止录制的归属。原始事件超过 4 MiB 时，插件会把整份记录和同次控件树保留在设备的专属目录，并释放录制入口。面板和输出日志会显示文件路径。可用 `hdc -t <设备序列号> file recv <设备文件路径> <本地文件>` 取回原件，按需要从中整理要导入的片段。
+
 在测试设备上打开目标应用。在终端用 `hdc -t <设备序列号> shell uitest uiRecord record` 开始，执行测试手势后按 Ctrl+C 停止。用 `hdc -t <设备序列号> shell uitest uiRecord read` 读取，保存为 UTF-8 的 `.jsonl` 文件。原始操作记录保存在设备的 `/data/local/tmp/record.csv`，开始前请确认这个文件可以由本次测试使用。[华为 UITest 操作录制说明](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/uitest-guidelines/)
 
 从 VS Code 命令面板运行 **HarmonyOS: 导入设备触摸录制**，选择文件并确认应用包名。插件使用相同规则将单指点击和滑动转换为标准 Maestro YAML，并显示跳过的记录数。如果原始记录由插件保存，可以把同次录制的 `uitest-layouts.json` 放在记录旁边，导入时会校验它与原始记录是否对应。记录中的应用包名为空时，以手动确认的应用为准，请只录制该测试应用。

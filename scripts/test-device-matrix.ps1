@@ -15,7 +15,8 @@ param(
     [string]$StopControlPath,
     [string]$StopControlSha256,
     [ValidatePattern('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')][string]$MatrixInvocationId = [guid]::NewGuid().ToString(),
-    [ValidateRange(0, 86400)][int]$RunTimeoutSeconds = 0
+    [ValidateRange(0, 86400)][int]$RunTimeoutSeconds = 0,
+    [ref]$Completion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $report = $null
 $matrixDirectory = $null
 $matrixExit = 1
+$matrixFailure = $null
 $cleanupUnconfirmed = $false
 $pointerPath = $null
 $controlDirectory = $null
@@ -405,6 +407,9 @@ try {
             if ($CliDir) { $parameters.CliDir = $distribution }
             if ($PSBoundParameters.ContainsKey('Module')) { $parameters.Module = $Module }
             if ($RunTimeoutSeconds -gt 0) { $parameters.RunTimeoutSeconds = $RunTimeoutSeconds }
+            $runnerCompletion = $null
+            $runnerError = $null
+            $parameters.Completion = [ref]$runnerCompletion
             if ($controlIndex) {
                 $controlEntry = $controlIndex.entries | Where-Object { $_.attemptId -ceq $run.attemptId }
                 $parameters.ControlRecordPath = $controlEntry.controlRecordPath
@@ -412,18 +417,29 @@ try {
                 Write-MatrixControlIndex
             }
             try {
-                $global:LASTEXITCODE = $null
-                & $runner @parameters *>&1 | Out-File -LiteralPath $run.log -Encoding utf8
-                $run.cliExitCode = $LASTEXITCODE
+                & $runner @parameters *>&1 | ForEach-Object {
+                    if ($_ -is [Management.Automation.ErrorRecord]) { $runnerError = $_.Exception.Message }
+                    $_
+                } | Out-File -LiteralPath $run.log -Encoding utf8
+                $run.cliExitCode = $runnerCompletion.exitCode
                 if ($controlIndex) {
                     $controlEntry.dispatchState = 'returned'
                     Write-MatrixControlIndex
                 }
-                if ($null -eq $run.cliExitCode) { throw 'The runner did not report an exit code.' }
-                $agentResult = Read-MatrixAgentResult $run
+                if ($run.cliExitCode -isnot [int]) {
+                    if ($runnerError) { throw $runnerError }
+                    throw 'The runner did not return a completion result. See runner.log.'
+                }
+                try { $agentResult = Read-MatrixAgentResult $run }
+                catch {
+                    if ($runnerCompletion.error) { throw $runnerCompletion.error }
+                    throw
+                }
                 $run.status = $agentResult.status
                 if ($null -ne $agentResult.error) { $run.reason = $agentResult.error.kind + '/' + $agentResult.error.code + ': ' + $agentResult.error.message }
-                $cleanHandoff = $agentResult.cleanup.state -ceq 'complete' -and $agentResult.cleanup.errors -is [array] -and $agentResult.cleanup.errors.Count -eq 0
+                $cleanHandoff = -not $runnerCompletion.error -and $agentResult.cleanup.state -ceq 'complete' -and
+                    $agentResult.cleanup.errors -is [array] -and $agentResult.cleanup.errors.Count -eq 0
+                if ($runnerCompletion.error) { $run.reason = $runnerCompletion.error }
                 if (-not $cleanHandoff) {
                     $cleanupUnconfirmed = $true
                     if (-not $run.reason) { $run.reason = 'Device cleanup was not confirmed; see cleanup in matrix.json.' }
@@ -447,8 +463,9 @@ try {
     $report.status = if ($report.stopRequest) { 'stopped' } else { 'completed' }
     $matrixExit = if (-not $report.stopRequest -and -not $cleanupUnconfirmed -and @($report.runs | Where-Object { $_.status -ne 'passed' }).Count -eq 0) { 0 } else { 1 }
 } catch {
-    if ($null -ne $report) { $report.error = $_.Exception.Message; $report.status = 'interrupted' }
-    Write-Error -Message $_.Exception.Message -ErrorAction Continue
+    $matrixFailure = $_.Exception.Message
+    if ($null -ne $report) { $report.error = $matrixFailure; $report.status = 'interrupted' }
+    Write-Error -Message $matrixFailure -ErrorAction Continue
 } finally {
     if ($null -ne $report) {
         foreach ($run in $report.runs) {
@@ -459,7 +476,11 @@ try {
             }
         }
         $report.finishedAt = Get-MatrixTimestamp
-        try { Write-MatrixReport } catch { $matrixExit = 1; Write-Error -Message $_.Exception.Message -ErrorAction Continue }
+        try { Write-MatrixReport } catch {
+            $matrixExit = 1
+            if (-not $matrixFailure) { $matrixFailure = $_.Exception.Message }
+            Write-Error -Message $_.Exception.Message -ErrorAction Continue
+        }
     }
     $currentEnvironment = [Environment]::GetEnvironmentVariables('Process')
     foreach ($name in $currentEnvironment.Keys) {
@@ -468,4 +489,5 @@ try {
     foreach ($name in $originalEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, [string]$originalEnvironment[$name], 'Process') }
     Set-Location -LiteralPath $originalLocation.Path
 }
+if ($null -ne $Completion) { $Completion.Value = @{ exitCode = $matrixExit; error = $matrixFailure } }
 exit $matrixExit

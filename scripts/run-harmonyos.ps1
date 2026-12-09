@@ -17,7 +17,8 @@ param(
     [ValidateRange(1, 300)][int]$TerminationWaitSeconds = 5,
     [ValidateRange(1, 300)][int]$OutputDrainSeconds = 5,
     [string]$ControlRecordPath,
-    [ref]$PreDispatchFailure
+    [ref]$PreDispatchFailure,
+    [ref]$Completion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,8 +26,11 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $originalLocation = Get-Location
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $runProcess = $null
+$runJob = $null
+$jobAttached = $false
 $dispatchAttempted = $false
 $runExitCode = 1
+$failure = $null
 $invocation = $null
 $control = $null
 $controlPath = $null
@@ -62,13 +66,73 @@ function Assert-RunnerControlPath {
     }
 }
 
+function New-RunnerJob {
+    if (-not ('MaestroHarmonyOS.RunnerJob' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace MaestroHarmonyOS {
+    public sealed class RunnerJob : IDisposable {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Accounting {
+            public long TotalUserTime, TotalKernelTime, PeriodUserTime, PeriodKernelTime;
+            public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind,
+            out Accounting info, int length, IntPtr returnedLength);
+
+        private readonly SafeFileHandle handle = CreateJobObject(IntPtr.Zero, null);
+
+        public RunnerJob() {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        public void Attach(Process process) {
+            if (!AssignProcessToJobObject(handle, process.Handle))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        public bool Terminate(int waitMillis) {
+            if (!TerminateJobObject(handle, 1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            var elapsed = Stopwatch.StartNew();
+            while (true) {
+                Accounting info;
+                if (!QueryInformationJobObject(handle, 1, out info, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (info.ActiveProcesses == 0) return true;
+                if (elapsed.ElapsedMilliseconds >= waitMillis) return false;
+                Thread.Sleep(10);
+            }
+        }
+
+        public void Dispose() { handle.Dispose(); }
+    }
+}
+'@
+    }
+    return [MaestroHarmonyOS.RunnerJob]::new()
+}
+
 function Stop-RunnerProcess {
     param([string]$Reason)
-    if ($null -eq $runProcess -or $runProcess.HasExited) { return }
-    if ($null -eq $processIdentity -or $runProcess.Id -ne $processIdentity.pid -or
+    if ($null -eq $runProcess -or ($runProcess.HasExited -and -not $jobAttached)) { return }
+    if (-not $runProcess.HasExited -and ($null -eq $processIdentity -or $runProcess.Id -ne $processIdentity.pid -or
         $runProcess.StartTime.ToUniversalTime().Ticks -ne $processIdentity.startTimeTicks -or
-        -not [string]::Equals($runProcess.MainModule.FileName, $processIdentity.executable, [StringComparison]::OrdinalIgnoreCase)) {
-        throw ('The owned Java process identity could not be confirmed; no termination was sent. PID match=' + ($runProcess.Id -eq $processIdentity.pid) + ', start match=' + ($runProcess.StartTime.ToUniversalTime().Ticks -eq $processIdentity.startTimeTicks) + ', executable match=' + [string]::Equals($runProcess.MainModule.FileName, $processIdentity.executable, [StringComparison]::OrdinalIgnoreCase))
+        -not [string]::Equals($runProcess.MainModule.FileName, $processIdentity.executable, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'The owned Java process identity could not be confirmed; no termination was sent.'
     }
     $control.stopReason = $Reason
     $control.terminationRequested = $true
@@ -76,8 +140,18 @@ function Stop-RunnerProcess {
     $control.phase = 'stopping'
     # Persist intent before Kill. A lost host never implies the device operation stopped.
     try { Write-RunnerControl } catch { $control.error = 'Could not persist termination intent: ' + $_.Exception.Message }
-    $runProcess.Kill()
-    $control.processExitObserved = $runProcess.WaitForExit($TerminationWaitSeconds * 1000)
+    if ($jobAttached) {
+        $control.processTreeExitObserved = $runJob.Terminate($TerminationWaitSeconds * 1000)
+        $control.processExitObserved = $runProcess.HasExited
+        if (-not $control.processTreeExitObserved -and -not $control.error) {
+            $control.error = 'The owned Java process tree did not exit within the termination deadline.'
+        }
+    } else {
+        # The launch reached Java but could not attach it to the job.
+        $runProcess.Kill()
+        $control.processExitObserved = $runProcess.WaitForExit($TerminationWaitSeconds * 1000)
+        $control.processTreeExitObserved = $false
+    }
     if ($control.processExitObserved) { $control.processExitCode = $runProcess.ExitCode }
     $control.phase = 'unknown'
     Write-RunnerControl
@@ -290,7 +364,7 @@ try {
         process = $null; processExitObserved = $false; processExitCode = $null; wrapperExitCode = $null
         runTimeoutSeconds = $RunTimeoutSeconds; terminationWaitSeconds = $TerminationWaitSeconds; outputDrainSeconds = $OutputDrainSeconds
         terminationRequested = $false; terminationRequestedAt = $null; stopReason = $null
-        stdoutComplete = $false; stderrComplete = $false; agentStatus = 'pending'; error = $null
+        stdoutComplete = $false; stderrComplete = $false; processTreeExitObserved = $null; agentStatus = 'pending'; error = $null
         stdoutPath = (Join-Path $artifactDirectory 'stdout.log'); stderrPath = (Join-Path $artifactDirectory 'stderr.log')
     }
     Write-RunnerControl -Create
@@ -315,11 +389,16 @@ try {
     $runProcess.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
     $runProcess.StartInfo.CreateNoWindow = $true
     $runProcess.StartInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $runJob = New-RunnerJob
     $dispatchAttempted = $true
     $null = $runProcess.Start()
     # MainModule can still be null immediately after Start. Check it against this launch target when terminating.
     $processIdentity = [ordered]@{ pid = $runProcess.Id; startTimeTicks = $runProcess.StartTime.ToUniversalTime().Ticks; executable = $control.executable }
     $control.process = $processIdentity
+    if (-not $runProcess.HasExited) {
+        try { $runJob.Attach($runProcess); $jobAttached = $true }
+        catch { if (-not $runProcess.HasExited) { throw } }
+    }
     $control.phase = 'running'
     Write-RunnerControl
     $runClock = [Diagnostics.Stopwatch]::StartNew()
@@ -355,7 +434,7 @@ try {
             }
             if ($null -eq $stdoutTask -and $null -eq $stderrTask) { break }
             if ($exitClock.Elapsed.TotalSeconds -ge $OutputDrainSeconds) {
-                if (-not $control.stopReason) { $control.stopReason = 'output_drain_timeout' }
+                if (-not $control.stopReason) { Stop-RunnerProcess 'output_drain_timeout' }
                 break
             }
         } elseif ($RunTimeoutSeconds -gt 0 -and $runClock.Elapsed.TotalSeconds -ge $RunTimeoutSeconds) {
@@ -367,21 +446,30 @@ try {
     if ($null -ne $processExitCode) { $runExitCode = $processExitCode }
     if ($control.stopReason -or -not $control.processExitObserved) { $runExitCode = 1 }
 } catch {
-    if (-not $dispatchAttempted -and $null -ne $PreDispatchFailure) { $PreDispatchFailure.Value = $_.Exception.Message }
-    if ($null -ne $control) { $control.error = $_.Exception.Message }
-    Write-Error -Message $_.Exception.Message -ErrorAction Continue
+    $failure = $_.Exception.Message
+    if (-not $dispatchAttempted -and $null -ne $PreDispatchFailure) { $PreDispatchFailure.Value = $failure }
+    if ($null -ne $control) { $control.error = $failure }
+    Write-Error -Message $failure -ErrorAction Continue
 } finally {
     if ($null -ne $runProcess) {
         try {
-            if (-not $runProcess.HasExited -and -not $control.terminationRequested) { Stop-RunnerProcess 'runner_error' }
+            if ($dispatchAttempted -and -not $control.terminationRequested -and (-not $runProcess.HasExited -or ($failure -and $jobAttached))) {
+                Stop-RunnerProcess 'runner_error'
+            }
             if ($runProcess.HasExited -and $null -ne $control) {
                 $processExitCode = $runProcess.ExitCode
                 $control.processExitObserved = $true
                 $control.processExitCode = $processExitCode
             }
-        } catch { if ($null -ne $control) { $control.error = $_.Exception.Message; $control.phase = 'unknown' } }
+        } catch {
+            if ($null -ne $control) {
+                $control.error = (@($control.error, $_.Exception.Message) | Where-Object { $_ }) -join ' | '
+                $control.phase = 'unknown'
+            }
+        }
         $runProcess.Dispose()
     }
+    if ($runJob) { $runJob.Dispose() }
     if ($null -ne $stdoutLog) { $stdoutLog.Dispose() }
     if ($null -ne $stderrLog) { $stderrLog.Dispose() }
     if ($null -ne $invocation) {
@@ -404,7 +492,11 @@ try {
         $control.wrapperExitCode = $runExitCode
         $control.agentStatus = $invocation.agentStatus
         $control.phase = if ($control.processExitObserved -and -not $control.stopReason -and -not $control.error) { 'exited' } else { 'unknown' }
-        try { Write-RunnerControl } catch { Write-Error -Message ('Could not persist runner control: ' + $_.Exception.Message) -ErrorAction Continue; $runExitCode = 1 }
+        try { Write-RunnerControl } catch {
+            $failure = 'Could not persist runner control: ' + $_.Exception.Message
+            Write-Error -Message $failure -ErrorAction Continue
+            $runExitCode = 1
+        }
     }
     $currentEnvironment = [Environment]::GetEnvironmentVariables('Process')
     foreach ($name in $currentEnvironment.Keys) {
@@ -414,5 +506,8 @@ try {
         [Environment]::SetEnvironmentVariable($name, [string]$originalEnvironment[$name], 'Process')
     }
     Set-Location -LiteralPath $originalLocation.Path
+}
+if ($null -ne $Completion) {
+    $Completion.Value = @{ exitCode = $runExitCode; error = ($failure, $control.error, $control.stopReason | Where-Object { $_ } | Select-Object -First 1) }
 }
 exit $runExitCode

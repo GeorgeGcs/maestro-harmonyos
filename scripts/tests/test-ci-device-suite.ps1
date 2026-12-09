@@ -130,19 +130,24 @@ await fs.writeFile(process.argv[3], JSON.stringify({protocol:'maestro.harmonyos.
 '@
     Write-TestFile (Join-Path $fixture 'scripts/ci/inspect-flows-fixture.mjs') $fakeInspectionNode
     $fakeRunner = @'
-param($FlowPath, $BundleId, $AbilityName, $DeviceId, $Env, $Artifacts, $AgentRoot, $RunId, $AttemptId, $RunTimeoutSeconds, $TerminationWaitSeconds, $OutputDrainSeconds, $ControlRecordPath, $Module, [ref]$PreDispatchFailure)
+param($FlowPath, $BundleId, $AbilityName, $DeviceId, $Env, $Artifacts, $AgentRoot, $RunId, $AttemptId, $RunTimeoutSeconds, $TerminationWaitSeconds, $OutputDrainSeconds, $ControlRecordPath, $Module, [ref]$PreDispatchFailure, [ref]$Completion)
 $ErrorActionPreference = 'Stop'
-if ($env:CI_FIXTURE_MODE -eq 'preflight-failed') { $PreDispatchFailure.Value = 'fixture encoding'; exit 1 }
+if ($env:CI_FIXTURE_MODE -eq 'preflight-failed') {
+    $PreDispatchFailure.Value = 'fixture encoding'
+    $Completion.Value = @{ exitCode = 1; error = 'fixture encoding' }
+    exit 1
+}
 if ($env:CI_FIXTURE_MODE -eq 'before-control') { [Environment]::Exit(87) }
 $inputFile = Join-Path $env:CI_FIXTURE_ROOT ($DeviceId + '.input.json')
 $value = @{ deviceId=$DeviceId; artifacts=$Artifacts; agentRoot=$AgentRoot; runId=$RunId; attemptId=$AttemptId; controlPath=$ControlRecordPath; mode=$env:CI_FIXTURE_MODE
     flowPath=$FlowPath; bundleId=$BundleId; abilityName=$AbilityName; moduleName=$Module; environment=$Env; javaPath=(Join-Path $env:JAVA_HOME 'bin/java.exe') }
 [IO.File]::WriteAllText($inputFile, ($value | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 & node (Join-Path $env:CI_FIXTURE_ROOT 'fixture.mjs') $inputFile
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$runnerExit = $LASTEXITCODE
 if ($env:CI_FIXTURE_MODE -eq 'hard-stop') { [Environment]::Exit(86) }
-if ($env:CI_FIXTURE_MODE -in @('failed', 'unknown-clean')) { exit 7 }
-exit 0
+if ($runnerExit -eq 0 -and $env:CI_FIXTURE_MODE -in @('failed', 'unknown-clean')) { $runnerExit = 7 }
+$Completion.Value = @{ exitCode = $runnerExit; error = $null }
+exit $runnerExit
 '@
     Write-TestFile (Join-Path $fixture 'scripts/run-harmonyos.ps1') $fakeRunner
     $nodeFixture = @'

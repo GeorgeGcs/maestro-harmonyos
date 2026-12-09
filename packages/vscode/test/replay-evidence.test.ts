@@ -5,6 +5,35 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { evidenceImage, logTail, verifiedEvidenceBytes, replayEvidence, replayFileHash, verifiedYamlLine } from '../src/replay-evidence';
 
+test('assembles partial reads without losing screenshot bytes or the end of a log', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-short-read-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const screenshot = Buffer.from('89504e470d0a1a0a', 'hex');
+  const log = Buffer.from('开始\naction complete\n最后一行\n');
+  const screenshotFile = path.join(root, 'step.png');
+  const logFile = path.join(root, 'stdout.log');
+  await fs.writeFile(screenshotFile, screenshot);
+  await fs.writeFile(logFile, log);
+  const open = fs.open;
+  t.mock.method(require('node:fs/promises'), 'open', async (file: string, flags: string) => {
+    const handle = await open(file, flags);
+    const read = handle.read.bind(handle);
+    Object.assign(handle, {
+      read: (buffer: Buffer, offset: number, length: number, position: number) =>
+        read(buffer, offset, Math.min(5, length), position),
+    });
+    return handle;
+  });
+  const image = { file: screenshotFile, label: 'step', screenshotPhase: 'failure' as const, sha256: replayFileHash(screenshot) };
+  const logLink = { file: logFile, label: 'log' };
+  assert.deepEqual(await verifiedEvidenceBytes(image), screenshot);
+  assert.match((await evidenceImage(image))!.image, /^data:image\/png;base64,/);
+  assert.equal(await logTail({ ...logLink, sha256: replayFileHash(log) }), log.toString().trimEnd());
+  assert.equal(await logTail(logLink), log.toString().trimEnd());
+  await fs.appendFile(screenshotFile, 'unexpected change');
+  await assert.rejects(verifiedEvidenceBytes(image), /摘要不符/);
+});
+
 test('jumps by the archived UTF-16 offset after VS Code normalizes mixed line endings', () => {
   const source = '\uFEFFappId: demo.target\r\n---\r\n- inputText: "🙂"\n- tapOn: "OK"\r\n';
   const bytes = Buffer.from(source);

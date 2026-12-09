@@ -235,6 +235,12 @@ node scripts/with-harmonyos-layout-rpc.mjs --cli-dir $cliDir --device $device --
 
 比较 HDC 与 RPC 时使用同一台设备和同一份 Flow，分别收集后端日志、HDC 取树次数和步骤耗时。RPC 组加 `--require-layout-rpc`，出现转发不可用或 RPC 取树失败时本轮会失败。直接调用 CLI 时可用 `MAESTRO_HARMONYOS_LAYOUT_RPC_REQUIRED=true` 启用同一检查。常规模式仍支持自动回退到 HDC。
 
+只读预检被强制终止后可以重跑。若作业在命令派发或准备代理后中断，脚本会保留主机标记。确认原包装脚本及其启动的命令均已退出后，可运行下方命令归档标记。恢复会重新检查设备会话和 UITest 状态，设备状态不明确时会保留标记。
+
+```powershell
+node scripts/with-harmonyos-layout-rpc.mjs --cli-dir $cliDir --device $device --recover-preparation
+```
+
 ### 显式指定转发
 
 使用包含 RPC 取树及回退逻辑的源码构建。先在专用测试设备上准备支持 `captureLayout` 的 UITest 服务。HarmonyOS 7 平板已验证固定版本 DevEco CLI 配套的 UITest `7.0.0.1`。`setOrientation` 另外要求 RPC 后端提供 `Driver.getDisplayRotation` 和 `Driver.setDisplayRotation`，并让支持旋转的应用页面保持前台。API 26 手机已用 DevEco Testing Hypium 6.1.0.210 配套的代理验证横屏及恢复。服务由测试环境提供并保持在线。[DevEco Testing Hypium](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hypium-python-guidelines/) · [UITest 旋转接口](https://developer.huawei.com/consumer/en/doc/harmonyos-references/js-apis-uitest/)

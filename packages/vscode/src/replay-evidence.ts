@@ -53,15 +53,25 @@ export async function localFile(root: string, relative: unknown): Promise<string
   } catch { /* A capture can be missing or already removed. */ }
 }
 
+async function readRange(handle: fs.FileHandle, position: number, length: number): Promise<Buffer> {
+  const bytes = Buffer.allocUnsafe(length);
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await handle.read(bytes, filled, length - filled, position + filled);
+    if (!bytesRead) break;
+    filled += bytesRead;
+  }
+  return bytes.subarray(0, filled);
+}
+
 export async function boundedRead(file: string, limit: number): Promise<Buffer> {
   const handle = await fs.open(file, 'r');
   try {
     const size = (await handle.stat()).size;
     if (size > limit) throw new Error('回放产物超过读取上限。');
-    const bytes = Buffer.alloc(size + 1);
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-    if (bytesRead !== size) throw new Error('回放产物正在变化。');
-    return bytes.subarray(0, size);
+    const bytes = await readRange(handle, 0, size + 1);
+    if (bytes.length !== size) throw new Error('回放产物正在变化。');
+    return bytes;
   } finally { await handle.close(); }
 }
 
@@ -81,9 +91,8 @@ export async function logTail(link: ReplayEvidenceLink): Promise<string> {
   try {
     const size = (await handle.stat()).size;
     const offset = Math.max(0, size - 16384);
-    const bytes = Buffer.alloc(size - offset);
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
-    const lines = bytes.subarray(0, bytesRead).toString('utf8').trimEnd().split(/\r?\n/);
+    const bytes = await readRange(handle, offset, size - offset);
+    const lines = bytes.toString('utf8').trimEnd().split(/\r?\n/);
     if (offset && lines.length > 1) lines.shift();
     return lines.slice(-12).join('\n').slice(-6000);
   } finally { await handle.close(); }

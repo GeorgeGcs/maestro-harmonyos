@@ -80,10 +80,11 @@ public class AppKt {
             if (mode.equals("closed-streams")) { System.out.close(); System.err.close(); }
             Thread.sleep(10000);
         }
-        if (mode.equals("tail")) {
+        if (mode.equals("tail") || mode.equals("tree")) {
             Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
                 "-classpath", System.getProperty("java.class.path"), "maestro.cli.AppKt", "--hold-pipes").inheritIO().start();
             Files.writeString(capture.resolveSibling("pipe-child.txt"), Long.toString(child.pid()), StandardCharsets.UTF_8);
+            if (mode.equals("tree")) Thread.sleep(10000);
         }
         System.exit(Integer.parseInt(System.getenv().getOrDefault("RUNNER_CAPTURE_EXIT", "0")));
     }
@@ -151,7 +152,7 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
     $parameters.RunTimeoutSeconds = 1
     $parameters.TerminationWaitSeconds = 1
     $parameters.OutputDrainSeconds = 1
-    foreach ($mode in @('hang', 'closed-streams')) {
+    foreach ($mode in @('hang', 'closed-streams', 'tree')) {
         $env:RUNNER_CAPTURE_MODE = $mode
         $timer = [Diagnostics.Stopwatch]::StartNew()
         & $fixtureRunner @parameters | Out-Null
@@ -160,8 +161,14 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
         $record = Get-Content -LiteralPath (Join-Path $capture[9] 'execution-control.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         Assert-Test ($record.phase -eq 'unknown' -and $record.stopReason -eq 'run_timeout' -and $record.terminationRequested -eq $true) 'Hard termination was not recorded as uncertain.'
         Assert-Test ($record.processExitObserved -eq $true -and $null -ne $record.processExitCode -and $record.process.startTimeTicks -gt 0) 'The real process identity and exit were not preserved.'
-        Assert-Test ((Get-Content -LiteralPath $record.stdoutPath -Raw) -match 'before-wait') 'Standard output was not retained.'
-        Assert-Test ((Get-Content -LiteralPath $record.stderrPath -Raw) -match 'fixture-diagnostic') 'Standard error was not retained.'
+        Assert-Test ($record.processTreeExitObserved -eq $true) 'The owned Windows job did not confirm process-tree exit.'
+        if ($mode -eq 'tree') {
+            $childProcess = Get-Process -Id ([int](Get-Content -LiteralPath (Join-Path $fixtureRoot 'pipe-child.txt'))) -ErrorAction SilentlyContinue
+            Assert-Test ($null -eq $childProcess -or $childProcess.HasExited) 'An owned Java descendant survived a run timeout.'
+        } else {
+            Assert-Test ((Get-Content -LiteralPath $record.stdoutPath -Raw) -match 'before-wait') 'Standard output was not retained.'
+            Assert-Test ((Get-Content -LiteralPath $record.stderrPath -Raw) -match 'fixture-diagnostic') 'Standard error was not retained.'
+        }
         $passed++
     }
     $env:RUNNER_CAPTURE_MODE = 'tail'
@@ -170,9 +177,10 @@ $env:RUNNER_CONFIG_MARKER = 'loaded'
     Assert-Test ($LASTEXITCODE -ne 0 -and $timer.Elapsed.TotalSeconds -lt 5) 'A descendant holding output pipes blocked the runner.'
     $capture = Read-Capture $capturePath
     $record = Get-Content -LiteralPath (Join-Path $capture[9] 'execution-control.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    Assert-Test ($record.processExitCode -eq 0 -and $record.wrapperExitCode -ne 0 -and $record.stopReason -eq 'output_drain_timeout' -and $record.terminationRequested -eq $false) 'Output loss rewrote the real zero process exit.'
-    $childProcess = [Diagnostics.Process]::GetProcessById([int](Get-Content -LiteralPath (Join-Path $fixtureRoot 'pipe-child.txt')))
-    try { Assert-Test (-not $childProcess.HasExited) 'The runner terminated a process other than its owned Java process.'; $null = $childProcess.WaitForExit(7000) } finally { $childProcess.Dispose() }
+    Assert-Test ($record.processExitCode -eq 0 -and $record.wrapperExitCode -ne 0 -and $record.stopReason -eq 'output_drain_timeout') 'Output loss rewrote the real zero process exit.'
+    Assert-Test ($record.terminationRequested -eq $true -and $record.processTreeExitObserved -eq $true) 'The runner did not confirm termination of its remaining process tree.'
+    $childProcess = Get-Process -Id ([int](Get-Content -LiteralPath (Join-Path $fixtureRoot 'pipe-child.txt'))) -ErrorAction SilentlyContinue
+    Assert-Test ($null -eq $childProcess -or $childProcess.HasExited) 'A descendant survived with the output pipes after the root exited.'
     $passed++
     $env:RUNNER_CAPTURE_MODE = 'burst'
     $parameters.RunTimeoutSeconds = 15

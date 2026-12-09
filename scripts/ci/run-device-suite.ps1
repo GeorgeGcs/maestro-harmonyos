@@ -238,8 +238,11 @@ try {
         Write-DeviceReservationState $reservation $state
         $ownedLaunch = $true
         $preDispatchFailure = $null
+        $runnerCompletion = $null
+        $runnerError = $null
         $arguments = @{
             PreDispatchFailure = [ref]$preDispatchFailure
+            Completion = [ref]$runnerCompletion
             FlowPath = $flow; BundleId = $profile.bundleId; AbilityName = $profile.abilityName; DeviceId = $DeviceId; Env = $variables
             Artifacts = $directory; AgentRoot = $state.agentRoot; RunId = $state.runId; AttemptId = $state.attemptId
             RunTimeoutSeconds = $RunTimeoutSeconds; TerminationWaitSeconds = $TerminationWaitSeconds; OutputDrainSeconds = $OutputDrainSeconds
@@ -252,10 +255,15 @@ try {
         $log = [IO.StreamWriter]::new((Join-Path $directory 'runner.log'), $false, $utf8)
         try {
             & (Join-Path $projectRoot 'scripts/run-harmonyos.ps1') @arguments 2>&1 | ForEach-Object {
+                if ($_ -is [Management.Automation.ErrorRecord]) { $runnerError = $_.Exception.Message }
                 $log.WriteLine($_.ToString()); $log.Flush(); Write-Output $_
             }
-            $state.wrapperExitCode = $LASTEXITCODE
+            $state.wrapperExitCode = $runnerCompletion.exitCode
         } finally { $log.Dispose() }
+        if ($state.wrapperExitCode -isnot [int]) {
+            if ($runnerError) { throw $runnerError }
+            throw 'The runner did not return a completion result. See runner.log.'
+        }
         # Only the returning runner can attest that it never attempted to start the device process.
         if ($preDispatchFailure -and $state.wrapperExitCode -ne 0) {
             $state.execution = 'blocked'
@@ -263,6 +271,7 @@ try {
             $state.resolution = @{ status = 'preflight_failed'; dispatched = $false; reason = $preDispatchFailure }
             throw ('Runner preflight failed before dispatch: ' + $preDispatchFailure)
         }
+        if ($runnerCompletion.error) { throw $runnerCompletion.error }
         $verification = Invoke-StateVerification @{
             mode = 'completion'; deviceId = $DeviceId; runId = $state.runId; attemptId = $state.attemptId
             agentRoot = $state.agentRoot; recoveryRoot = $trustedRecoveryRoot; createdAt = $state.createdAt

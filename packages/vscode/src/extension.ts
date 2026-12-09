@@ -114,7 +114,8 @@ class Recorder implements vscode.Disposable {
     }),
   ];
   private readonly output = vscode.window.createOutputChannel('HarmonyOS Recorder');
-  private readonly session = new RecorderSession(() => this.render());
+  private readonly session = new RecorderSession(() => this.render(),
+    error => this.output.appendLine('已结束的录制操作返回错误。' + errorMessage(error)));
   private root: string | undefined;
   private connecting = false;
   private connectionAttempt = 0;
@@ -193,6 +194,10 @@ class Recorder implements vscode.Disposable {
           const result = await recorder.result;
           if (result.busy) throw new Error('设备已有录制或遗留录制文件，请检查归属后重试。');
           if (!result.released) throw new Error(result.detail ? `设备释放未确认。 ${result.detail}` : '录制进程或文件未确认清理，请检查设备后再试。');
+          if (result.retainedPath) {
+            this.touchStatus = this.reportRetainedTouch(result.retainedPath);
+            return;
+          }
           if (!result.started) throw new Error(result.detail ?? '录制未启动，请检查测试应用是否在前台。');
           let flow: ReturnType<typeof importTouchRecording>;
           try { flow = importTouchRecording(appId, result.events, result.layouts); }
@@ -251,6 +256,12 @@ class Recorder implements vscode.Disposable {
       }), { flag: 'wx', flush: true });
     }
   }
+  private reportRetainedTouch(file: string): string {
+    const message = `录制超过 4 MiB，设备已释放。原始记录保留在设备 ${file}`;
+    this.output.appendLine(message);
+    void vscode.window.showInformationMessage(message);
+    return message;
+  }
   private async recoverTouch(root: string, tools: ToolSettings, deviceId: string): Promise<void> {
     let savedFile: string | undefined;
     const result = await verifyTouchIdle(this.hdc(tools), deviceId, async (events, layouts) => {
@@ -260,7 +271,8 @@ class Recorder implements vscode.Disposable {
       this.output.appendLine(`恢复的 UITest 记录：${savedFile}`);
     });
     if (!result.recovered) return;
-    this.touchStatus = savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
+    this.touchStatus = result.retainedPath ? this.reportRetainedTouch(result.retainedPath)
+      : savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
     this.render();
     if (savedFile) {
       const uri = vscode.Uri.file(savedFile);

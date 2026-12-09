@@ -7,7 +7,7 @@ export interface SessionState {
   replayFailure?: ReplayFailure;
 }
 export class OperationStopped extends Error { constructor() { super('任务已停止。'); this.name = 'OperationStopped'; } }
-interface Operation { signal: AbortSignal; current(): boolean; check(): void }
+interface Operation { signal: AbortSignal; current(): boolean; check(error?: unknown): void }
 
 export class RecorderSession {
   readonly state: SessionState = { connected: false, busy: false, snapshot: null, steps: [], appId: '', message: '连接手机后开始录制。', artifactsDir: null };
@@ -17,7 +17,7 @@ export class RecorderSession {
   private generation = 0;
   private cancellation: AbortController | undefined;
   private stopping?: Promise<void>;
-  constructor(private readonly changed: (state: SessionState) => void) {}
+  constructor(private readonly changed: (state: SessionState) => void, private readonly lateError = (_error: unknown) => {}) {}
 
   async connect(transport: Transport, connection: Connection): Promise<void> {
     await this.perform(async operation => {
@@ -159,7 +159,7 @@ export class RecorderSession {
       operation.check();
       this.state.snapshot = parseSnapshot(result);
     } catch (error) {
-      operation.check();
+      operation.check(error);
       this.state.snapshot = null; this.state.message = `${prefix}，但画面刷新失败。请手动刷新，不要重复该操作。${errorMessage(error)}`;
     }
   }
@@ -168,10 +168,14 @@ export class RecorderSession {
     const generation = ++this.generation;
     const cancellation = new AbortController(); this.cancellation = cancellation;
     const operation: Operation = { signal: cancellation.signal, current: () => generation === this.generation && !cancellation.signal.aborted,
-      check: () => { if (!operation.current()) throw new OperationStopped(); } };
+      check: error => {
+        if (operation.current()) return;
+        if (error !== undefined && !(error instanceof OperationStopped)) this.lateError(error);
+        throw new OperationStopped();
+      } };
     this.state.busy = true; this.changed(this.state);
     try { await action(operation); }
-    catch (error) { operation.check(); this.state.message = errorMessage(error); throw error; }
+    catch (error) { operation.check(error); this.state.message = errorMessage(error); throw error; }
     finally { if (operation.current()) { this.cancellation = undefined; this.state.busy = false; this.changed(this.state); } }
   }
 }

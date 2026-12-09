@@ -18,10 +18,11 @@ const processCheck = `active() {
 }`;
 
 type ArchiveRecording = (events: Buffer, layouts: TouchLayouts) => Promise<void>;
+interface RecoveredRecording { recovered: boolean; events: Buffer; layouts: TouchLayouts; retainedPath?: string }
 
 // Older versions did not hold a lock. Require their stop marker and wait out
 // their original HDC deadline before treating the directory as abandoned.
-const withStoppedRecording = `set -f
+const ownedRecording = `set -f
 dir=${directory}
 file=${recordFile}
 ${processCheck}
@@ -46,7 +47,7 @@ test -d "$dir" && test ! -L "$dir" || exit 1
     test "$((now - started))" -ge 132 || exit 1
   fi
   entries=$(ls -A "$dir") || exit 1
-  if printf '%s\\n' "$entries" | grep -Ev "^(owner|managed|initial[.]json|${layoutPattern}|$owner[.]stop)$" | grep -q .; then exit 1; fi
+  if printf '%s\\n' "$entries" | grep -Ev "^(owner|managed|record[.]csv|initial[.]json|${layoutPattern}|$owner[.]stop)$" | grep -q .; then exit 1; fi
   if active; then exit 1; fi
   fingerprint() {
     test -f "$1" && test ! -L "$1" || return 1
@@ -65,14 +66,37 @@ test -d "$dir" && test ! -L "$dir" || exit 1
       proof=$(fingerprint "$dir/$name") || return 1
       printf '%s %s\\n' "$name" "$proof"
     done
-  }
-  before=$(record_fingerprint) && inventory=$(layout_inventory) || exit 1
+  }`;
+
+const captureInventory = `  before=$(record_fingerprint) && inventory=$(layout_inventory) || exit 1
   inventory_sum=$(printf '%s' "$inventory" | sha256sum) || exit 1`;
 
 export async function verifyTouchIdle(hdc: string, serial: string, archive: ArchiveRecording,
-  expectedOwner?: string): Promise<{ recovered: boolean; events: Buffer; layouts: TouchLayouts }> {
+  expectedOwner?: string): Promise<RecoveredRecording> {
   if (!deviceSerial.test(serial) || /\.(bat|cmd)$/i.test(hdc)) throw new Error('HDC 路径或设备序列号无效。');
-  const read = `${withStoppedRecording}
+  if (expectedOwner && !new RegExp(`^${ownerPattern}$`).test(expectedOwner)) throw new Error('录制归属无效。');
+  const checkOwner = expectedOwner ? `test "$owner" = '${expectedOwner}' || exit 1` : '';
+  const read = `${ownedRecording}
+  ${checkOwner}
+  staged="$dir/record.csv"
+  retained="$dir.$owner.oversized"
+  if test -e "$file" || test -L "$file"; then
+    test ! -e "$staged" && test ! -L "$staged" && test -f "$file" && test ! -L "$file" || exit 1
+    size=$(wc -c < "$file") || exit 1
+    if test "$size" -gt ${limit}; then
+      test ! -e "$retained" && test ! -L "$retained" && ! active || exit 1
+      mv -T "$file" "$staged" || exit 1
+    fi
+  fi
+  if test -e "$staged" || test -L "$staged"; then
+    # A previous host may have stopped after moving the record into the guard.
+    test -f "$staged" && test ! -L "$staged" && test ! -e "$retained" && test ! -L "$retained" && ! active || exit 1
+    size=$(wc -c < "$staged") && test "$size" -gt ${limit} || exit 1
+    mv -T "$dir" "$retained" || exit 1
+    printf 'MAESTRO_RETAINED\\n%s\\n' "$owner"
+    exit 0
+  fi
+${captureInventory}
   printf 'MAESTRO_CAPTURE\\n%s\\n%s\\n' "$owner" "$before"
   if test "$before" != absent; then base64 -w 0 "$file" || exit 1; fi
   echo
@@ -102,11 +126,14 @@ export async function verifyTouchIdle(hdc: string, serial: string, archive: Arch
   const layouts: TouchLayouts = { after: {} };
   if (lines.length === 1 && lines[0] === 'MAESTRO_IDLE') return { recovered: false, events: Buffer.alloc(0), layouts };
   const [marker, owner, fingerprint, encoded] = lines;
+  const validOwner = new RegExp(`^${ownerPattern}$`).test(owner) && (!expectedOwner || expectedOwner === owner);
+  if (lines.length === 2 && marker === 'MAESTRO_RETAINED' && validOwner) {
+    return { recovered: true, events: Buffer.alloc(0), layouts, retainedPath: `${directory}.${owner}.oversized/record.csv` };
+  }
   const inventoryDigest = /^MAESTRO_CAPTURE_END ([a-f0-9]{64})$/.exec(lines.at(-1) ?? '')?.[1];
   const events = Buffer.from(encoded ?? '', 'base64');
   const digest = createHash('sha256').update(events).digest('hex');
-  if (marker !== 'MAESTRO_CAPTURE' || !new RegExp(`^${ownerPattern}$`).test(owner) ||
-      (expectedOwner && expectedOwner !== owner) || !inventoryDigest ||
+  if (marker !== 'MAESTRO_CAPTURE' || !validOwner || !inventoryDigest ||
       events.toString('base64') !== encoded ||
       (fingerprint === 'absent' ? events.length !== 0 : !new RegExp(`^\\d+:\\d+:${digest}$`).test(fingerprint))) {
     throw new Error('触摸录制仍在进行或无法核对录制文件。设备上的文件已保留。');
@@ -127,7 +154,9 @@ export async function verifyTouchIdle(hdc: string, serial: string, archive: Arch
     else layouts.after[name] = tree;
   }
   if (events.length) await archive(events, layouts);
-  const release = `${withStoppedRecording}
+  const release = `${ownedRecording}
+  test ! -e "$dir/record.csv" && test ! -L "$dir/record.csv" || exit 1
+${captureInventory}
   test "$owner" = '${owner}' && test "$before" = '${fingerprint}' &&
     test "\${inventory_sum%% *}" = '${inventoryDigest}' || exit 1
   retired="$dir.$owner.released"
@@ -200,7 +229,7 @@ export class TouchRecording {
   private readonly token = randomUUID();
   private readonly args: string[];
   private stopping?: Promise<void>;
-  readonly result: Promise<{ events: string; layouts?: TouchLayouts; released: boolean; started: boolean; busy: boolean; detail?: string }>;
+  readonly result: Promise<{ events: string; layouts?: TouchLayouts; released: boolean; started: boolean; busy: boolean; detail?: string; retainedPath?: string }>;
 
   constructor(private readonly hdc: string, serial: string, app: string,
     onRecording: () => void, onCount: (count: number) => void, onProblem: (error: unknown) => void,
@@ -245,7 +274,7 @@ export class TouchRecording {
         if (tail) inspect((tail + decoder.end()).trimEnd());
         if (!owned) { resolve({ events: '', released: false, started, busy, detail }); return; }
         void verifyTouchIdle(hdc, serial, archive, this.token).then(
-          result => resolve({ events: result.events.toString('utf8'), layouts: result.layouts, released: true, started, busy, detail }),
+          result => resolve({ events: result.events.toString('utf8'), layouts: result.layouts, released: true, started, busy, detail, retainedPath: result.retainedPath }),
           reject,
         );
       });

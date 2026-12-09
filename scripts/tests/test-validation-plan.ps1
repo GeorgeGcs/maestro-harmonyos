@@ -65,7 +65,7 @@ try {
     $null = & node (Join-Path $fixture 'scripts/tests/validation-fixture.mjs') $runtimeRequest
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the synthetic runtime and static parser.' }
     $matrix = @'
-param($FlowPath, $BundleId, $AbilityName, $Module, $DeviceIds, $Env, $Artifacts, $Repeat, $ReportPointerPath, $ControlRecordDirectory, $MatrixInvocationId, $RunTimeoutSeconds, $StopControlPath, $StopControlSha256)
+param($FlowPath, $BundleId, $AbilityName, $Module, $DeviceIds, $Env, $Artifacts, $Repeat, $ReportPointerPath, $ControlRecordDirectory, $MatrixInvocationId, $RunTimeoutSeconds, $StopControlPath, $StopControlSha256, [ref]$Completion)
 $ErrorActionPreference = 'Stop'
 [IO.File]::AppendAllText((Join-Path $env:VALIDATION_FIXTURE_ROOT 'calls.txt'), "called`n")
 if ($env:VALIDATION_FIXTURE_MODE -eq 'hard-stop') { [Environment]::Exit(87) }
@@ -75,6 +75,7 @@ $value = @{ artifacts=$Artifacts; flowPath=$FlowPath; repeat=[int]$Repeat; devic
     controlDirectory=$ControlRecordDirectory; invocationId=$MatrixInvocationId; recoveryRoot=$env:VALIDATION_FIXTURE_RECOVERY; modes=@($modes) }
 [IO.File]::WriteAllText($request, ($value | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
 & node (Join-Path $PSScriptRoot 'tests/validation-fixture.mjs') $request
+$matrixExit = $LASTEXITCODE
 if ($env:VALIDATION_FIXTURE_MODE -in @('operator-stop', 'operator-stop-unknown')) {
     . (Join-Path $PSScriptRoot 'test-stop-control.ps1')
     $control = Get-TestStopControl $StopControlPath
@@ -85,9 +86,10 @@ if ($env:VALIDATION_FIXTURE_MODE -in @('operator-stop', 'operator-stop-unknown')
     $report | Add-Member -NotePropertyName stopControl -NotePropertyValue @{path=$control.path;sha256=$control.sha256}
     $report | Add-Member -NotePropertyName stopRequest -NotePropertyValue $stop
     [IO.File]::WriteAllText($pointer.reportPath, ($report | ConvertTo-Json -Depth 30), [Text.UTF8Encoding]::new($false))
-    exit 1
+    $matrixExit = 1
 }
-exit $LASTEXITCODE
+$Completion.Value = @{ exitCode = $matrixExit; error = $null }
+exit $matrixExit
 '@
     [IO.File]::WriteAllText((Join-Path $fixture 'scripts/test-device-matrix.ps1'), $matrix, $utf8)
     $flowPaths = @('feature__smoke.yaml', 'feature/smoke.yaml')

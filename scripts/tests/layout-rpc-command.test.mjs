@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runLayoutCommand } from '../with-harmonyos-layout-rpc.mjs';
 
 for (const [signal, exit] of [['SIGTERM', 143], ['SIGINT', 130]]) {
@@ -12,3 +19,84 @@ for (const [signal, exit] of [['SIGTERM', 143], ['SIGINT', 130]]) {
     assert.equal(await runLayoutCommand(['missing-child'], process.env, abort.signal), exit);
   });
 }
+
+test('retains leases only during RPC dispatch and recovers an abandoned marker after idle verification', { timeout: 25000 }, async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'maestro-rpc-preparation-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const device = randomUUID();
+  const marker = 'maestro-harmonyos-rpc-' + createHash('sha256').update(device).digest('hex') + '.lock';
+  await mkdir(path.join(temp, 'lib'));
+  const fixture = path.join(temp, 'preflight.mjs');
+  const client = new URL('../../examples/agent-client/client.mjs', import.meta.url).href;
+  await writeFile(fixture, 'import { AgentClient } from ' + JSON.stringify(client) + `
+AgentClient.spawn = () => ({
+  async request() {
+    if (process.env.RPC_FIXTURE_HANG === 'yes') {
+      console.log('preflight ready');
+      await new Promise(resolve => setTimeout(resolve, 15000));
+    }
+    return { data: { checks: [
+      { name: 'deviceLock', code: process.env.RPC_FIXTURE_LOCK || 'DEVICE_LOCK_AVAILABLE' },
+      { name: 'layoutRpcListener', code: 'UITEST_RPC_LISTENER_PRESENT' },
+    ] } };
+  },
+  async close() {},
+});
+`);
+  const script = fileURLToPath(new URL('../with-harmonyos-layout-rpc.mjs', import.meta.url));
+  const command = ['--', process.execPath, '-e', 'process.exit(13)'];
+  const start = (args, env = {}, id = device) => {
+    const child = spawn(process.execPath, ['--import', pathToFileURL(fixture).href, script, '--cli-dir', temp, '--device', id, ...args], {
+      env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, ...env },
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    return { child, result: once(child, 'close').then(([code]) => ({ code, stdout, stderr })) };
+  };
+  const watching = start(command, { RPC_FIXTURE_HANG: 'yes' });
+  t.after(() => { if (watching.child.exitCode === null && !watching.child.signalCode) watching.child.kill('SIGKILL'); });
+  const [ready] = await Promise.race([
+    once(watching.child.stdout, 'data'),
+    watching.result.then(result => { throw new Error(result.stderr || 'Preflight fixture ended before becoming ready.'); }),
+  ]);
+  assert.match(ready, /preflight ready/);
+  const contender = await start(command).result;
+  assert.equal(contender.code, 1);
+  assert.match(contender.stderr, /host lease/);
+  assert.equal((await start([]).result).code, 0);
+  assert.equal((await start(command, {}, randomUUID()).result).code, 13);
+  assert.ok(!(await readdir(temp)).includes(marker));
+  watching.child.kill('SIGKILL');
+  await watching.result;
+  assert.equal((await start(command).result).code, 13);
+  assert.ok(!(await readdir(temp)).includes(marker));
+
+  await writeFile(path.join(temp, marker), '');
+  const refused = await start(command).result;
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /--recover-preparation/);
+  const busy = await start(['--recover-preparation'], { RPC_FIXTURE_LOCK: 'DEVICE_LOCK_BUSY' }).result;
+  assert.match(busy.stderr, /unavailable/);
+  assert.ok((await readdir(temp)).includes(marker));
+  const recovered = await start(['--recover-preparation']).result;
+  assert.equal(recovered.code, 0, recovered.stderr);
+  assert.ok((await readdir(temp)).some(name => name.startsWith(marker + '.recovered-')));
+  assert.equal((await start(command).result).code, 13);
+
+  const running = start(['--', process.execPath, '-e', "console.log('command dispatched'); setTimeout(() => {}, 1800)"]);
+  t.after(() => { if (running.child.exitCode === null && !running.child.signalCode) running.child.kill('SIGKILL'); });
+  const [dispatched] = await Promise.race([
+    once(running.child.stdout, 'data'),
+    running.result.then(result => { throw new Error(result.stderr || 'Wrapped command ended before dispatch.'); }),
+  ]);
+  assert.match(dispatched, /command dispatched/);
+  assert.ok((await readdir(temp)).includes(marker));
+  assert.match((await start(['--recover-preparation']).result).stderr, /host lease/);
+  running.child.kill('SIGKILL');
+  await running.result;
+  assert.match((await start(command).result).stderr, /--recover-preparation/);
+  assert.equal((await start(['--recover-preparation']).result).code, 0);
+  assert.equal((await start(command).result).code, 13);
+});
