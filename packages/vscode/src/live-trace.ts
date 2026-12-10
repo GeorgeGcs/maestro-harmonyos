@@ -1,10 +1,12 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { object } from './protocol';
-import { boundedRead, localFile } from './replay-evidence';
+import { boundedRead, localFile, readRange } from './replay-evidence';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{64}$/;
+const headerBytes = 512;
+const cursorBytes = 64;
 
 export interface StepSource { identity: string; snapshot: string; sha256: string; offset: number }
 export interface LiveStep {
@@ -17,6 +19,7 @@ interface Flow {
 }
 interface TraceCursor {
   fileId: string; offset: number; flow?: Flow; partial: Buffer[]; partialLength: number; invalid?: boolean;
+  header: Buffer; tail: Buffer;
 }
 
 async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor, end: number): AsyncGenerator<string> {
@@ -26,6 +29,12 @@ async function* traceLines(handle: fs.FileHandle, cursor: TraceCursor, end: numb
     if (!bytesRead) return;
     cursor.offset += bytesRead;
     const data = chunk.subarray(0, bytesRead);
+    if (cursor.header.length < headerBytes) {
+      cursor.header = Buffer.concat([cursor.header, data.subarray(0, headerBytes - cursor.header.length)]);
+    }
+    cursor.tail = data.length >= cursorBytes
+      ? Buffer.from(data.subarray(-cursorBytes))
+      : Buffer.concat([cursor.tail.subarray(Math.max(0, cursor.tail.length + data.length - cursorBytes)), data]);
     for (let start = 0; start < bytesRead;) {
       const newline = data.indexOf(10, start);
       const fragment = data.subarray(start, newline < 0 ? bytesRead : newline);
@@ -90,7 +99,10 @@ export class LiveTrace {
         const stats = await handle.stat();
         const fileId = `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`;
         let cursor = this.files.get(file);
-        if (cursor && (cursor.fileId !== fileId || stats.size < cursor.offset)) {
+        // A writer can truncate and regrow the same file before the next poll.
+        if (cursor && (cursor.fileId !== fileId || stats.size < cursor.offset ||
+            !cursor.header.equals(await readRange(handle, 0, cursor.header.length)) ||
+            !cursor.tail.equals(await readRange(handle, cursor.offset - cursor.tail.length, cursor.tail.length)))) {
           if (cursor.flow) {
             this.flows.delete(cursor.flow.id);
             const retired = new Set(cursor.flow.steps.values());
@@ -101,7 +113,7 @@ export class LiveTrace {
           cursor = undefined;
         }
         if (!cursor) {
-          cursor = { fileId, offset: 0, partial: [], partialLength: 0 };
+          cursor = { fileId, offset: 0, partial: [], partialLength: 0, header: Buffer.alloc(0), tail: Buffer.alloc(0) };
           this.files.set(file, cursor);
         }
         if (cursor.invalid) continue;

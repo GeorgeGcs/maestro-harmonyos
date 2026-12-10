@@ -159,6 +159,28 @@ exit $exitCode
 '@
     Write-TestFile (Join-Path $fixtureScripts 'run-harmonyos.ps1') $runnerFixture
 
+    $emptyFlows = Join-Path $fixture 'no flows'
+    $null = [IO.Directory]::CreateDirectory($emptyFlows)
+    Write-TestFile (Join-Path $emptyFlows 'helper.js') 'output.fixture = true'
+    Write-TestFile (Join-Path $emptyFlows 'config.yaml') "flows:`n  - '**'`n"
+    $result = Invoke-Fixture 'pass' -Extra @{ FlowPath = $emptyFlows }
+    Assert-Test ($result.ExitCode -ne 0 -and ($result.Output -join ' ') -match 'does not contain any' -and
+        $result.State.discoveries -eq 0 -and $result.State.calls.Count -eq 0) 'A directory containing only configuration and a script reached device discovery or dispatch.'
+    $passed++
+
+    $result = Invoke-Fixture 'pass' -Targets @('a' * 257)
+    Assert-Test ($result.ExitCode -ne 0 -and ($result.Output -join ' ') -match '256 characters' -and
+        $result.State.discoveries -eq 0 -and $result.State.calls.Count -eq 0) 'An oversized device identifier reached discovery or dispatch.'
+    $passed++
+
+    $nestedFlows = Join-Path $emptyFlows 'nested'
+    $null = [IO.Directory]::CreateDirectory($nestedFlows)
+    Write-TestFile (Join-Path $nestedFlows 'flow.yml') "appId: org.example.matrix`n---`n- launchApp`n"
+    $result = Invoke-Fixture 'pass' -Targets @('fixture-a') -Extra @{ FlowPath = $emptyFlows }
+    Assert-Test ($result.ExitCode -eq 0 -and $result.State.calls[0].flow -ceq $emptyFlows -and
+        $result.Report.input.files.Count -eq 3) 'Directory input lost the nested .yml Flow, its JavaScript dependency, or workspace configuration.'
+    $passed++
+
     $result = Invoke-Fixture 'pass' -Rounds 2
     Assert-Test ($result.ExitCode -eq 0) ('The successful matrix did not exit zero: ' + ($result.Output -join ' ') + '; ' + ($result.Report | ConvertTo-Json -Depth 12 -Compress))
     Assert-Test ($result.Report.summary.planned -eq 4 -and $result.Report.summary.passed -eq 4) 'Planned invocations were not counted correctly.'

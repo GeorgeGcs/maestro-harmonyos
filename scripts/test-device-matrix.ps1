@@ -24,6 +24,7 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $originalLocation = Get-Location
 $utf8 = [Text.UTF8Encoding]::new($false)
+$deviceIdPattern = '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\z'
 $report = $null
 $matrixDirectory = $null
 $matrixExit = 1
@@ -137,7 +138,7 @@ function Get-MatrixTargets {
     $lines = @($result.Stdout -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($lines.Count -eq 0 -or ($lines.Count -eq 1 -and $lines[0] -eq '[Empty]')) { return @() }
     foreach ($line in $lines) {
-        if ($line -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]*$' -or $line -match '^(error|fail|failed|warning|usage|help|hdc)$') {
+        if ($line -notmatch $deviceIdPattern -or $line -match '^(error|fail|failed|warning|usage|help|hdc)$') {
             throw 'Unexpected HDC device-list output; no device was selected.'
         }
     }
@@ -288,6 +289,12 @@ try {
     if (Test-Path -LiteralPath $localConfig -PathType Leaf) { . $localConfig }
     $flowItem = Get-Item -LiteralPath $FlowPath
     if ($flowItem.PSProvider.Name -ne 'FileSystem') { throw 'FlowPath must be a local file or directory.' }
+    $flowFiles = if ($flowItem.PSIsContainer) { @(Get-ChildItem -LiteralPath $flowItem.FullName -Recurse -File | Where-Object { $_.Extension -in @('.yaml', '.yml', '.js') } | Sort-Object FullName) } else { @($flowItem) }
+    if ($flowItem.PSIsContainer -and -not ($flowFiles | Where-Object {
+        $_.Extension -in '.yaml', '.yml' -and ($_.DirectoryName -ne $flowItem.FullName -or $_.Name -notin 'config.yaml', 'config.yml')
+    } | Select-Object -First 1)) {
+        throw 'FlowPath directory does not contain any .yaml or .yml Flows.'
+    }
     if ([string]::IsNullOrWhiteSpace($BundleId) -or [string]::IsNullOrWhiteSpace($AbilityName)) { throw 'BundleId and AbilityName must not be blank.' }
     if ($PSBoundParameters.ContainsKey('Module') -and [string]::IsNullOrWhiteSpace($Module)) { throw 'Module must not be blank when supplied.' }
     foreach ($key in $Env.Keys) {
@@ -295,7 +302,7 @@ try {
     }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($target in $DeviceIds) {
-        if ($target -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]*$' -or -not $seen.Add($target)) { throw 'DeviceIds must contain distinct HDC target identifiers.' }
+        if ($target -notmatch $deviceIdPattern -or -not $seen.Add($target)) { throw 'DeviceIds must contain distinct HDC target identifiers of 1 to 256 characters.' }
     }
     if (-not $DeviceIds.Count) { throw 'Specify at least one device.' }
     $runner = Join-Path $projectRoot 'scripts/run-harmonyos.ps1'
@@ -319,7 +326,6 @@ try {
     if ($stopControl.value.kind -eq 'matrix' -and $stopControl.value.invocationId -cne $MatrixInvocationId) { throw 'Stop control belongs to another matrix invocation.' }
     if ($stopControl.value.kind -eq 'validation' -and ($stopControl.sha256 -cne $StopControlSha256 -or -not $ControlRecordDirectory)) { throw 'Validation stop control requires the parent identity and durable dispatch records.' }
     Write-Output ('Stop control: ' + $stopControl.path)
-    $flowFiles = if ($flowItem.PSIsContainer) { @(Get-ChildItem -LiteralPath $flowItem.FullName -Recurse -File | Where-Object { $_.Extension -in @('.yaml', '.yml', '.js') } | Sort-Object FullName) } else { @($flowItem) }
     $hashes = @($flowFiles | ForEach-Object { [ordered]@{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() } })
     $upstreamFile = Join-Path $projectRoot 'upstream.lock.json'
     $upstreamCommit = if (Test-Path -LiteralPath $upstreamFile) { (Get-Content -LiteralPath $upstreamFile -Raw -Encoding UTF8 | ConvertFrom-Json).commit } else { $null }

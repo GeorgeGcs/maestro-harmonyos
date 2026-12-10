@@ -53,7 +53,7 @@ export async function localFile(root: string, relative: unknown): Promise<string
   } catch { /* A capture can be missing or already removed. */ }
 }
 
-async function readRange(handle: fs.FileHandle, position: number, length: number): Promise<Buffer> {
+export async function readRange(handle: fs.FileHandle, position: number, length: number): Promise<Buffer> {
   const bytes = Buffer.allocUnsafe(length);
   let filled = 0;
   while (filled < length) {

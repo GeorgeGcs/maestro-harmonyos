@@ -39,20 +39,31 @@ if ($Mode -eq 'Pack') {
     $temporaryDirectory = [IO.Path]::Combine([IO.Path]::GetDirectoryName($archivePath), '.maestro-pack-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporaryDirectory -ErrorAction Stop | Out-Null
     $partial = [IO.Path]::Combine($temporaryDirectory, 'archive.zip')
+    $packError = $null
     try {
         [IO.Compression.ZipFile]::CreateFromDirectory($directoryPath, $partial, [IO.Compression.CompressionLevel]::Fastest, $false)
         $digest = (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash.ToLowerInvariant()
         [IO.File]::Move($partial, $archivePath)
         Write-Output $digest
+    } catch {
+        $packError = $_
+        throw
     } finally {
-        if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
-        [IO.Directory]::Delete($temporaryDirectory)
+        try {
+            if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
+            [IO.Directory]::Delete($temporaryDirectory)
+        } catch {
+            if (!$packError) { throw }
+            Write-Warning ('Could not remove the temporary ZIP directory: ' + $_.Exception.Message) -WarningAction Continue
+        }
     }
     exit 0
 }
 if (Test-Path -LiteralPath $directoryPath) { throw 'Extraction destination must not exist.' }
+if (!(Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'ZIP archive must be an existing file.' }
 if ((Get-Item -LiteralPath $archivePath).Length -gt 2GB) { throw 'ZIP exceeds 2 GiB.' }
 $ownedStaging = $false
+$extractError = $null
 $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
 try {
     $members = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -109,14 +120,22 @@ try {
     }
     [IO.Directory]::Move($staging, $directoryPath)
     $ownedStaging = $false
+} catch {
+    $extractError = $_
+    throw
 } finally {
-    $zip.Dispose()
-    if ($ownedStaging) {
-        Assert-NoLink $staging
-        $resolved = (Get-Item -LiteralPath $staging -Force).FullName
-        if ([IO.Path]::GetDirectoryName($resolved) -ne $destinationParent -or [IO.Path]::GetFileName($resolved) -ne $stagingName) {
-            throw 'Unexpected extraction staging directory during cleanup.'
+    try {
+        $zip.Dispose()
+        if ($ownedStaging) {
+            Assert-NoLink $staging
+            $resolved = (Get-Item -LiteralPath $staging -Force).FullName
+            if ([IO.Path]::GetDirectoryName($resolved) -ne $destinationParent -or [IO.Path]::GetFileName($resolved) -ne $stagingName) {
+                throw 'Unexpected extraction staging directory during cleanup.'
+            }
+            Remove-Item -LiteralPath $resolved -Recurse -Force
         }
-        Remove-Item -LiteralPath $resolved -Recurse -Force
+    } catch {
+        if (!$extractError) { throw }
+        Write-Warning ('Could not remove the extraction staging directory: ' + $_.Exception.Message) -WarningAction Continue
     }
 }

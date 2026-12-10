@@ -49,15 +49,15 @@ export class BridgeClient implements Transport {
     if (this.closing) return Promise.reject(new Error('本地会话已关闭。'));
     if (this.failed) return Promise.reject(this.failed);
     const id = this.nextId++;
-    const line = JSON.stringify({ id, method, params }) + '\n';
-    if (Buffer.byteLength(line, 'utf8') > 64 * 1024) return Promise.reject(new Error('操作参数超过 64 KiB。'));
+    const request = JSON.stringify({ id, method, params });
+    if (Buffer.byteLength(request, 'utf8') > 64 * 1024) return Promise.reject(new Error('操作参数超过 64 KiB。'));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.fail(new Error('设备操作超时，执行结果不确定。已结束会话；请检查手机后重新连接，勿直接重复操作。'));
         void stopOwnProcess(this.child);
       }, this.timeoutMs);
       this.pending = { id, resolve, reject, timer };
-      this.child.stdin.write(line, 'utf8', error => { if (error) this.fail(error); });
+      this.child.stdin.write(request + '\n', 'utf8', error => { if (error) this.fail(error); });
     });
   }
 

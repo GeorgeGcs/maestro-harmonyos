@@ -235,8 +235,8 @@ try {
     if ($PSBoundParameters.ContainsKey('Module') -and [string]::IsNullOrWhiteSpace($Module)) {
         throw 'Module must not be blank when supplied.'
     }
-    if ($PSBoundParameters.ContainsKey('DeviceId') -and [string]::IsNullOrWhiteSpace($DeviceId)) {
-        throw 'DeviceId must not be blank when supplied.'
+    if ($PSBoundParameters.ContainsKey('DeviceId') -and $DeviceId -notmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\z') {
+        throw 'DeviceId must be a valid HDC target identifier of 1 to 256 characters.'
     }
     foreach ($key in $Env.Keys) {
         if ($key -isnot [string] -or $key -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {

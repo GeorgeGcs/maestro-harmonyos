@@ -163,6 +163,17 @@ test('publication failure leaves the final name free and a retry publishes a com
   assert.equal(await fs.readFile(output, 'utf8'), await buildEvidenceReport(attempt));
 });
 
+test('Windows publishes a complete report without hard links and still refuses to replace a file', { skip: process.platform !== 'win32' }, async t => {
+  const { attempt } = await fixture(t);
+  const output = path.join(path.dirname(attempt), 'report [fallback].html');
+  t.mock.method(fs, 'link', async () => { throw Object.assign(new Error('Hard links unsupported'), { code: 'EPERM' }); });
+  const twoExports = await Promise.allSettled([exportRunEvidence(attempt, output), exportRunEvidence(attempt, output)]);
+  assert.equal(twoExports.filter(result => result.status === 'fulfilled').length, 1);
+  const rejected = twoExports.find(result => result.status === 'rejected');
+  assert.equal(rejected.reason.code, 'EEXIST');
+  assert.equal(await fs.readFile(output, 'utf8'), await buildEvidenceReport(attempt));
+});
+
 test('an exported ZIP in the system temp directory unpacks to the same offline page', async t => {
   const exec = promisify(execFile);
   try { await exec('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major']); }

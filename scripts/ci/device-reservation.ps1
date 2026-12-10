@@ -92,7 +92,7 @@ function Close-DeviceReservation {
 
 function Select-RegisteredDevice {
     param([string]$Inventory, [string]$DeviceStateDirectory, [string]$ProjectRoot,
-        [string]$Kind, [string]$System, [int]$MinApi, [int]$MaxApi, [int]$WaitSeconds)
+        [string]$Kind, [string]$System, [int]$MinApi, [int]$MaxApi, [int]$WaitSeconds, [string]$DiagnosticsRoot)
     $inventoryPath = (Get-Item -LiteralPath $Inventory -ErrorAction Stop).FullName
     $state = (Get-Item -LiteralPath $DeviceStateDirectory -ErrorAction Stop).FullName
     $lib = Join-Path $ProjectRoot '.upstream/maestro/maestro-cli/build/install/maestro/lib'
@@ -108,13 +108,38 @@ function Select-RegisteredDevice {
     $analytics = $env:MAESTRO_CLI_NO_ANALYTICS
     try {
         $env:MAESTRO_CLI_NO_ANALYTICS = '1'
+        $PSNativeCommandUseErrorActionPreference = $false
         $response = & $java @option
         $code = $LASTEXITCODE
     } finally { $env:MAESTRO_CLI_NO_ANALYTICS = $analytics }
-    $decision = ($response -join "`n") | ConvertFrom-Json
-    if ($code -ne 0 -or $decision.protocol -ne 'maestro.harmonyos.device-pool' -or $decision.schemaVersion -ne 1 -or
-        $decision.status -ne 'selected' -or $decision.device.id -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$') {
-        throw ('Device allocation failed: ' + $decision.error.code)
+    $stdout = $response -join "`n"
+    $decision = $null
+    if ($stdout.TrimStart().StartsWith('{')) {
+        try { $decision = $stdout | ConvertFrom-Json -ErrorAction Stop } catch { }
     }
-    return $decision.device.id
+    if ($decision -and $decision.protocol -is [string] -and $decision.protocol -ceq 'maestro.harmonyos.device-pool' -and
+        ($decision.schemaVersion -is [int] -or $decision.schemaVersion -is [long]) -and $decision.schemaVersion -eq 1) {
+        if ($code -eq 0 -and $decision.status -is [string] -and $decision.status -ceq 'selected' -and
+            $decision.device -and $decision.device.id -is [string] -and
+            $decision.device.id -match '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\z') {
+            return $decision.device.id
+        }
+        if ($decision.error -and $decision.error.code -is [string] -and $decision.error.code -cmatch '\A[A-Z][A-Z0-9_]{0,99}\z') {
+            throw ("Device allocation failed: {0} (exit code {1})." -f $decision.error.code, $code)
+        }
+    }
+    $reason = "Invalid device-pool response (exit code $code)."
+    if ($DiagnosticsRoot) {
+        try {
+            $null = [IO.Directory]::CreateDirectory($DiagnosticsRoot)
+            $name = 'device-pool-' + [guid]::NewGuid().ToString('N') + '.stdout.log'
+            $stream = [IO.File]::Open((Join-Path $DiagnosticsRoot $name), 'CreateNew', 'Write', 'Read')
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($stdout)
+                $stream.Write($bytes, 0, $bytes.Length)
+            } finally { $stream.Dispose() }
+            $reason += " See $name in the local artifact directory."
+        } catch { $reason += ' The local device-pool diagnostic could not be saved.' }
+    }
+    throw $reason
 }

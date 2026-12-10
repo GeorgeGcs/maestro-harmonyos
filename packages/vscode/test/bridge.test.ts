@@ -33,9 +33,16 @@ test('timeout and explicit stop reject requests without replaying them', async (
   const rejected = assert.rejects(request);
   await stopped.dispose(); await rejected;
 });
-test('oversized requests are rejected before writing and do not poison the next request', async () => {
+test('the exact request byte limit excludes the separator and an oversized request leaves the bridge usable', async () => {
   const client = bridge();
-  try { await assert.rejects(client.request('echo', { text: '熊'.repeat(23000) }), /64 KiB/); assert.deepEqual(await client.request('echo', { ok: true }), { ok: true }); }
+  try {
+    const prefix = '熊';
+    const fixedBytes = Buffer.byteLength(JSON.stringify({ id: 1, method: 'echo', params: { text: prefix } }));
+    const text = prefix + 'x'.repeat(64 * 1024 - fixedBytes);
+    assert.deepEqual(await client.request('echo', { text }), { text });
+    await assert.rejects(client.request('echo', { text: text + 'x' }), /64 KiB/);
+    assert.deepEqual(await client.request('echo', { ok: true }), { ok: true });
+  }
   finally { await client.dispose(); }
 });
 test('counts bytes per response without charging the newline to the exact response limit', async () => {

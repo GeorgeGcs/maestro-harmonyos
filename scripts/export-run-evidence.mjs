@@ -209,6 +209,34 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   return parts.join('');
 }
 
+async function publishReport(prepared, output) {
+  try {
+    await fs.link(prepared, output);
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      throw Object.assign(new Error('A file already exists at the report path.', { cause: error }), { code: 'EEXIST' });
+    }
+    if (process.platform !== 'win32' || !process.env.SystemRoot ||
+        !['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].includes(error.code)) throw error;
+    // Windows File.Move uses a same-volume rename and refuses to replace an existing destination.
+    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const move = 'try { [IO.File]::Move($env:MAESTRO_REPORT_STAGING, $env:MAESTRO_REPORT_OUTPUT) } ' +
+      'catch { $cause = $_.Exception.GetBaseException(); ' +
+      'if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -in 80, 183) { exit 3 }; throw }';
+    try {
+      await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command', move], {
+        env: { ...process.env, MAESTRO_REPORT_STAGING: prepared, MAESTRO_REPORT_OUTPUT: output },
+        windowsHide: true, timeout: 30_000,
+      });
+    } catch (moveError) {
+      if (moveError.code === 3) {
+        throw Object.assign(new Error('A file already exists at the report path.', { cause: moveError }), { code: 'EEXIST' });
+      }
+      throw moveError;
+    }
+  }
+}
+
 export async function exportRunEvidence(attempt, destination) {
   if (!attempt || !destination || !/\.(?:html|zip)$/i.test(destination)) {
     throw new Error('Choose an attempt and a new output ending in .html or .zip.');
@@ -229,8 +257,8 @@ export async function exportRunEvidence(attempt, destination) {
     }
     const file = await fs.open(prepared, 'r+');
     try { await file.sync(); } finally { await file.close(); }
-    // The scratch file is on the destination volume. Publish the complete inode without overwriting a racing export.
-    await fs.link(prepared, output);
+    // The scratch file is on the destination volume. Publish it in one operation.
+    await publishReport(prepared, output);
   } finally {
     // Delete only the fresh scratch tree allocated by mkdtemp above.
     await fs.rm(folder, { recursive: true, force: true });

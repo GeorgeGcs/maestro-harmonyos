@@ -27,6 +27,15 @@ test('drops an old cursor and running steps when a trace is truncated or replace
   const trace = new LiveTrace(attempt);
   assert.equal((await trace.read()).steps.length, 1);
 
+  const before = await fs.stat(file);
+  await fs.writeFile(file, first + finished + '\t'.repeat(16384));
+  const regrown = await fs.stat(file);
+  assert.equal(regrown.ino, before.ino);
+  assert.ok(regrown.size > before.size);
+  const rewritten = await trace.read();
+  assert.deepEqual(rewritten.flows, [{ name: 'sample.yaml', state: '通过', subflows: [] }]);
+  assert.equal(rewritten.steps.length, 0);
+
   await fs.writeFile(file, first + finished);
   const reset = await trace.read();
   assert.deepEqual(reset.flows, [{ name: 'sample.yaml', state: '通过', subflows: [] }]);

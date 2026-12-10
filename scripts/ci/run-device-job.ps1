@@ -82,10 +82,45 @@ try {
     if ($MinDeviceApi) { $targetOptions += @('-MinDeviceApi', $MinDeviceApi) }
     if ($MaxDeviceApi) { $targetOptions += @('-MaxDeviceApi', $MaxDeviceApi) }
     if ($DeviceWaitSeconds) { $targetOptions += @('-DeviceWaitSeconds', $DeviceWaitSeconds) }
-    & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run-device-suite.ps1') -SuiteManifest $manifest @targetOptions `
-        -ArtifactsRoot $privateRun -DeviceStateDirectory $stateRoot -RunTimeoutSeconds $RunTimeoutSeconds `
-        -JobTimeoutSeconds $JobTimeoutSeconds *>&1 | Out-File -LiteralPath (Join-Path $privateRun 'device-suite.log') -Encoding utf8
-    $jobExit = $LASTEXITCODE
+    $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'run-device-suite.ps1'),
+        '-SuiteManifest', $manifest) + $targetOptions + @('-ArtifactsRoot', $privateRun, '-DeviceStateDirectory', $stateRoot,
+        '-RunTimeoutSeconds', $RunTimeoutSeconds, '-JobTimeoutSeconds', $JobTimeoutSeconds)
+    foreach ($argument in $arguments) { $start.ArgumentList.Add([string]$argument) }
+    $child = $null
+    $stdout = $null
+    $stderr = $null
+    try {
+        $stdout = [IO.File]::Open((Join-Path $privateRun 'device-suite.log'), 'CreateNew', 'Write', 'Read')
+        $stderr = [IO.File]::Open((Join-Path $privateRun 'device-suite.stderr.log'), 'CreateNew', 'Write', 'Read')
+        $child = [Diagnostics.Process]::Start($start)
+        $drain = [Threading.Tasks.Task[]]@($child.StandardOutput.BaseStream.CopyToAsync($stdout),
+            $child.StandardError.BaseStream.CopyToAsync($stderr))
+        if (!$child.WaitForExit($JobTimeoutSeconds * 1000)) {
+            # A stopped host process does not confirm device release. Keep the durable launch record for reconciliation.
+            Stop-DeviceJob 'Device suite exceeded its process deadline. Device release is unconfirmed.'
+        }
+        if (![Threading.Tasks.Task]::WaitAll($drain, 5000)) {
+            Stop-DeviceJob 'Device suite output did not close. Check the runner-local logs.'
+        }
+        $jobExit = $child.ExitCode
+    } finally {
+        if ($null -ne $child) {
+            try {
+                if (!$child.HasExited) {
+                    $child.Kill($true)
+                    if (!$child.WaitForExit(5000)) { Write-Warning 'Device suite process termination is unconfirmed.' }
+                }
+            } catch { Write-Warning 'Could not confirm termination of the device suite process.' }
+            finally { $child.Dispose() }
+        }
+        if ($null -ne $stderr) { $stderr.Dispose() }
+        if ($null -ne $stdout) { $stdout.Dispose() }
+    }
     $report.exitCode = $jobExit
     $invocations = @(Get-ChildItem -LiteralPath $privateRun -Directory -Filter 'ci-*')
     if ($invocations.Count -eq 1) {
@@ -120,7 +155,7 @@ try {
 } finally {
     $report.exitCode = $jobExit
     if ($jobExit -ne 0 -and !$report.error) {
-        $report.error = @{ stage = $report.stage; message = 'Device execution or its result verification failed. See the runner-local device-suite.log.' }
+        $report.error = @{ stage = $report.stage; message = 'Device execution or its result verification failed. See runner-local device-suite.log and device-suite.stderr.log.' }
     }
     try { $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $reportDir 'device-job.json') -Encoding utf8NoBOM }
     catch {

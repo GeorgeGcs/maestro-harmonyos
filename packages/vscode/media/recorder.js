@@ -25,7 +25,7 @@
     element('assertNode').disabled = !ready || !selectedNode || !state.snapshot;
     element('coordinate').disabled = !ready || !selectedPoint || !state.snapshot;
     element('copySelector').disabled = !ready || !selectorPreview?.selected?.unique;
-    for (const id of ['save', 'replay', 'clear']) element(id).disabled = state.busy || !state.steps.length;
+    for (const id of ['save', 'replay', 'clear']) element(id).disabled = state.busy || !state.stepCount;
     element('artifacts').disabled = !state.artifactsDir;
     element('replayFailure').hidden = !state.hasReplayFailure;
     element('replayFailure').disabled = state.busy;
@@ -230,8 +230,8 @@
     element('status').textContent = state.message;
     element('touchStatus').textContent = state.touch?.status ?? '';
     element('status').classList.toggle('busy', state.busy);
-    element('yaml').value = state.yaml;
-    element('stepCount').textContent = `${state.steps.length} 步`;
+    if (typeof state.yaml === 'string') element('yaml').value = state.yaml;
+    element('stepCount').textContent = `${state.stepCount} 步`;
     element('screen').hidden = !state.snapshot;
     element('empty').hidden = !!state.snapshot;
     element('dimensions').textContent = state.snapshot ? `${state.snapshot.width} × ${state.snapshot.height}` : '';

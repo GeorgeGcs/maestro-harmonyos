@@ -116,6 +116,7 @@ class Recorder implements vscode.Disposable {
   private readonly output = vscode.window.createOutputChannel('HarmonyOS Recorder');
   private readonly session = new RecorderSession(() => this.render(),
     error => this.output.appendLine('已结束的录制操作返回错误。' + errorMessage(error)));
+  private displayedRecording?: { appId: string; count: number; steps: readonly string[] };
   private root: string | undefined;
   private connecting = false;
   private connectionAttempt = 0;
@@ -138,6 +139,7 @@ class Recorder implements vscode.Disposable {
     this.panel.onDidChangeViewState(() => { void this.run?.syncPreview().catch(error => this.output.appendLine(errorMessage(error))); this.render(); });
     this.panel.onDidDispose(() => {
       this.panel = undefined;
+      this.displayedRecording = undefined;
       void this.run?.syncPreview().catch(error => this.output.appendLine(errorMessage(error)));
       if (!this.run?.active) void this.stop().catch(error => this.output.appendLine(errorMessage(error)));
     });
@@ -718,7 +720,7 @@ class Recorder implements vscode.Disposable {
   private async message(message: unknown): Promise<void> {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
     switch (message.type) {
-      case 'ready': this.render(); return;
+      case 'ready': this.displayedRecording = undefined; this.render(); return;
       case 'connect': await this.connect(); return;
       case 'disconnect': await this.session.disconnect(); return;
       case 'refresh': await this.session.refresh(); return;
@@ -778,16 +780,26 @@ class Recorder implements vscode.Disposable {
     }
   }
   private render(): void {
-    const { replayFailure, ...state } = this.session.state;
-    void this.panel?.webview.postMessage({ type: 'state', ...state, hasReplayFailure: !!replayFailure,
-      busy: this.busy, yaml: this.session.yaml(),
+    const panel = this.panel;
+    if (!panel) return;
+    const { replayFailure, steps, ...state } = this.session.state;
+    const recording = this.displayedRecording;
+    const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length || recording.steps !== steps;
+    const sent = panel.webview.postMessage({ type: 'state', ...state, hasReplayFailure: !!replayFailure,
+      busy: this.busy, stepCount: steps.length, yaml: recordingChanged ? this.session.yaml() : undefined,
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
       run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.active,
         canPreview: this.run.canStop,
         release: this.run.releaseConfirmed, progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
         preview: this.run.previewEnabled, artifacts: !!this.run.attempt,
-        frame: this.run.previewEnabled && this.panel?.visible ? this.run.frame : undefined } : undefined });
+        frame: this.run.previewEnabled && panel.visible ? this.run.frame : undefined } : undefined });
+    if (recordingChanged) {
+      const update = this.displayedRecording = { appId: state.appId, count: steps.length, steps };
+      void sent.then(delivered => {
+        if (!delivered && this.displayedRecording === update) this.displayedRecording = undefined;
+      });
+    }
   }
   private html(webview: vscode.Webview): string {
     const nonce = randomBytes(24).toString('hex');
