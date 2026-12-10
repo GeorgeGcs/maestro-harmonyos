@@ -1,0 +1,59 @@
+name: 建议 / 功能请求
+description: 提出新能力、改进或与上游对齐的增强建议（不是缺陷，请勿用 Bug 模板）
+title: "[Suggestion] "
+labels: ["suggestion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 提交前自查
+
+        - [ ] 我已搜索过现有 Issue，确认没有重复建议
+        - [ ] 我区分了 **Bug 与建议**：行为与预期不符 = Bug（用 Bug 模板）；新增/增强能力 = 本模板
+        - [ ] 若是与上游对齐类建议：已确认**锁定上游**（`upstream.lock.json` 提交）确实支持该能力，或说明对齐理由
+        - [ ] 若是新能力：说明目标使用场景（谁会用、解决什么问题）
+
+  - type: input
+    id: title
+    attributes:
+      label: 标题
+      description: 一句话概括建议
+      placeholder: 例如：建议 check-syntax 校验 runFlow 引用文件存在性
+    validations:
+      required: true
+
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景 / 使用场景
+      description: 谁在什么场景遇到什么不便（可附真实例子）
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议内容
+      description: 期望的行为/能力/接口，越具体越好（可附伪代码或示例）
+    validations:
+      required: true
+
+  - type: textarea
+    id: alignment
+    attributes:
+      label: 与上游/现有行为的关系
+      description: |
+        1. 上游对齐类：锁定上游已支持（给出上游证据），本仓缺失
+        2. 修复现状类：当前行为导致不便，但按设计意图不算 Bug（说明理由）
+        3. 全新能力：与上游无关（说明必要性）
+    validations:
+      required: true
+
+  - type: input
+    id: priority
+    attributes:
+      label: 优先级（自评）
+      description: P2（边界增强）/ P3（一般建议）——P0/P1 的缺陷请走 Bug 模板
+      placeholder: P3
+    validations:
+      required: true
