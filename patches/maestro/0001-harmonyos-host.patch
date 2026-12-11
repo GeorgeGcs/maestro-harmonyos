@@ -224,10 +224,10 @@ index 0000000..d6f032b
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsDevicePoolCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsDevicePoolCommand.kt
 new file mode 100644
-index 0000000..7d33fb0
+index 0000000..f276aec
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsDevicePoolCommand.kt
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,71 @@
 +package maestro.cli.command
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -253,18 +253,29 @@ index 0000000..7d33fb0
 +    @CommandLine.Option(names = ["--system"]) private var system: String? = null
 +    @CommandLine.Option(names = ["--min-api"]) private var minApi: Int? = null
 +    @CommandLine.Option(names = ["--max-api"]) private var maxApi: Int? = null
-+    @CommandLine.Option(names = ["--wait-seconds"]) private var waitSeconds: Long = 0
++    @CommandLine.Option(names = ["--wait-seconds"],
++        description = ["Selection budget in seconds. Zero performs one bounded probe without polling."])
++    private var waitSeconds: Long = 0
++    @CommandLine.Option(names = ["--exclude-device"], description = ["Skip this exact device ID. May be repeated."])
++    private var excludedDevices: List<String> = emptyList()
 +
 +    override fun call(): Int {
 +        val result: Map<String, Any?>
 +        val exit: Int
++        var configurationHint = "Check --platform, device pool filters and wait budget."
 +        try {
 +            require(parent?.platform == "harmonyos" && parent?.deviceId == null) {
 +                "Use --platform harmonyos; --device bypasses the pool."
 +            }
 +            HarmonyOsSessionSupport.validateOptions(host = parent?.host, port = parent?.port, driverHostPort = parent?.driverHostPort)
-+            val devices = HarmonyOsDevicePool.readInventory(inventory)
-+            val picked = HarmonyOsDevicePool.select(devices, HarmonyOsDevicePool.Filter(kind, system, minApi, maxApi),
++            val filter = HarmonyOsDevicePool.Filter(kind, system, minApi, maxApi)
++            val exclusions = excludedDevices.toSet()
++            require(exclusions.all(HarmonyOsDevicePool::validDeviceId)) { "Invalid excluded device ID." }
++            require(waitSeconds in 0..120) { "Invalid selection wait budget." }
++            configurationHint = "Check the local device inventory file."
++            val devices = HarmonyOsDevicePool.readInventory(inventory).filterNot { it.id in exclusions }
++            configurationHint = "Check the shared device state directory."
++            val picked = HarmonyOsDevicePool.select(devices, filter,
 +                stateDirectory, Duration.ofSeconds(waitSeconds), HdcClient(commandTimeout = Duration.ofSeconds(3)))
 +            return respond(mapOf("status" to "selected", "device" to picked), 0)
 +        } catch (error: AgentProtocolException) {
@@ -274,7 +285,7 @@ index 0000000..7d33fb0
 +            result = mapOf("code" to "HDC_DISCOVERY_FAILED", "message" to "HDC discovery could not confirm connected devices.")
 +            exit = 2
 +        } catch (_: Exception) {
-+            result = mapOf("code" to "DEVICE_POOL_CONFIGURATION_INVALID", "message" to "Check the local inventory, state directory and filters.")
++            result = mapOf("code" to "DEVICE_POOL_CONFIGURATION_INVALID", "message" to configurationHint)
 +            exit = 1
 +        }
 +        return respond(mapOf("status" to "blocked", "error" to result), exit)
@@ -290,10 +301,10 @@ index 0000000..7d33fb0
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt
 new file mode 100644
-index 0000000..d159e90
+index 0000000..a0ec95c
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,98 @@
 +package maestro.cli.command
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -304,6 +315,7 @@ index 0000000..d159e90
 +import maestro.drivers.HarmonyOSDriver
 +import maestro.harmonyos.driver.HarmonyOSHap
 +import maestro.harmonyos.hdc.HdcClient
++import org.slf4j.LoggerFactory
 +import picocli.CommandLine
 +import java.nio.file.Files
 +import java.nio.file.Path
@@ -334,6 +346,7 @@ index 0000000..d159e90
 +            HarmonyOsSessionSupport.validateOptions(host = parent?.host, port = parent?.port, driverHostPort = parent?.driverHostPort)
 +            val staging = Files.createTempDirectory("maestro-harmonyos-hap-")
 +            val stagedFile = staging.resolve("application.hap")
++            var stagingOperationError: Throwable? = null
 +            try {
 +                val hap = HarmonyOSHap.stage(file, stagedFile, bundle, sha256)
 +                receipt.putAll(mapOf("bundleId" to hap.bundleId, "versionCode" to hap.versionCode, "sha256" to hap.sha256))
@@ -357,9 +370,18 @@ index 0000000..d159e90
 +                    throw it
 +                }
 +                code = "HAP_STAGING_CLEANUP_FAILED"
++            } catch (error: Throwable) {
++                stagingOperationError = error
++                throw error
 +            } finally {
-+                Files.deleteIfExists(stagedFile)
-+                Files.deleteIfExists(staging)
++                try {
++                    Files.deleteIfExists(stagedFile)
++                    Files.deleteIfExists(staging)
++                } catch (error: Exception) {
++                    val original = stagingOperationError ?: throw error
++                    original.addSuppressed(error)
++                    logger.warn("Could not clean up the staged HAP after the preparation failed.", error)
++                }
 +            }
 +            receipt["status"] = "installed"
 +        } catch (error: Exception) {
@@ -375,6 +397,10 @@ index 0000000..d159e90
 +        output.write('\n'.code)
 +        output.flush()
 +        return if (receipt["status"] == "installed") 0 else 1
++    }
++
++    private companion object {
++        val logger = LoggerFactory.getLogger(HarmonyOsPrepareAppCommand::class.java)
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsRecoveryCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsRecoveryCommand.kt
@@ -3174,13 +3200,16 @@ index 0000000..675f205
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsInteractiveRun.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsInteractiveRun.kt
 new file mode 100644
-index 0000000..1154671
+index 0000000..f97a260
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsInteractiveRun.kt
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,70 @@
 +package maestro.cli.harmonyos
 +
++import maestro.cli.CliError
++import org.slf4j.LoggerFactory
 +import java.io.IOException
++import java.nio.file.FileAlreadyExistsException
 +import java.nio.file.Files
 +import java.nio.file.LinkOption
 +import java.nio.file.Path
@@ -3199,10 +3228,20 @@ index 0000000..1154671
 +        private set
 +
 +    init {
-+        Files.createFile(root.resolve("$attemptId.interactive"))
++        try {
++            Files.createFile(root.resolve("$attemptId.interactive"))
++        } catch (_: FileAlreadyExistsException) {
++            throw CliError("The interactive marker for this attempt already exists. Start a new attempt with a fresh output directory.")
++        }
 +    }
 +
-+    fun markReleased() { try { Files.createFile(release) } catch (_: IOException) { /* Release is unconfirmed for the caller. */ } }
++    fun markReleased() {
++        try {
++            Files.createFile(release)
++        } catch (error: IOException) {
++            logger.warn("Could not write the HarmonyOS interactive release marker. Device release is unconfirmed for the caller.", error)
++        }
++    }
 +
 +    fun shouldStop(): Boolean {
 +        if (Files.isRegularFile(stopFile, LinkOption.NOFOLLOW_LINKS)) stopRequested = true
@@ -3216,9 +3255,8 @@ index 0000000..1154671
 +    }
 +
 +    fun preview(bytes: ByteArray) {
-+        if (!wantsPreview()) return
++        if (bytes.size > 4 * 1024 * 1024 || !wantsPreview()) return
 +        lastPreview = System.nanoTime()
-+        if (bytes.size > 4 * 1024 * 1024) return
 +        try {
 +            val staging = Files.createTempFile(frame.parent, ".preview-", ".tmp")
 +            try {
@@ -3230,6 +3268,10 @@ index 0000000..1154671
 +        } catch (_: IOException) {
 +            // A dropped preview frame must not change a Flow's outcome.
 +        }
++    }
++
++    private companion object {
++        val logger = LoggerFactory.getLogger(HarmonyOsInteractiveRun::class.java)
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
@@ -4696,10 +4738,10 @@ index 0000000..9126e95
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt
 new file mode 100644
-index 0000000..6aa5389
+index 0000000..e29077d
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,206 @@
 +package maestro.cli.session
 +
 +import com.fasterxml.jackson.core.JsonParser
@@ -4747,6 +4789,8 @@ index 0000000..6aa5389
 +
 +    data class CiAttempt(val runId: String, val attemptId: String)
 +
++    fun validDeviceId(id: String): Boolean = id.matches(deviceIdPattern)
++
 +    fun readInventory(path: Path): List<Device> {
 +        val input = readDocument(path.toAbsolutePath().normalize(), 256 * 1024)
 +        val rows = input.path("devices")
@@ -4761,7 +4805,7 @@ index 0000000..6aa5389
 +            val kind = row.path("kind").asText()
 +            val system = row.path("system").asText()
 +            val api = row.path("api")
-+            require(row.path("id").isTextual && id.matches(deviceIdPattern) && kind in deviceTypes && system in systems &&
++            require(row.path("id").isTextual && validDeviceId(id) && kind in deviceTypes && system in systems &&
 +                api.isIntegralNumber && api.canConvertToInt() && api.asInt() in 1..999) { "Invalid device inventory entry." }
 +            Device(id, kind, system, api.asInt())
 +        }.also { devices -> require(devices.distinctBy { it.id }.size == devices.size) { "Duplicate device inventory entry." } }
@@ -4840,7 +4884,9 @@ index 0000000..6aa5389
 +        do {
 +            val roundEnds = System.nanoTime() + Duration.ofSeconds(10).toNanos()
 +            val attemptEnd = if (wait.isZero) roundEnds else minOf(roundEnds, stop)
-+            val available = hdc.listDevices().toSet()
++            val discoveryBudget = attemptEnd - System.nanoTime()
++            if (discoveryBudget <= 0) break
++            val available = hdc.listDevices(Duration.ofNanos(discoveryBudget)).toSet()
 +            for (candidate in matching) {
 +                if (candidate.id !in available ||
 +                    HarmonyOsSessionSupport.probeDeviceLock(candidate.id) != HarmonyOsSessionSupport.DeviceLockStatus.AVAILABLE) continue
@@ -9334,6 +9380,50 @@ index 0000000..50a439f
 +        assertThat(mapper.readTree(report.directory.resolve("result.json").toFile())["data"]["status"].asText()).isEqualTo("passed")
 +    }
 +}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsInteractiveRunTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsInteractiveRunTest.kt
+new file mode 100644
+index 0000000..ed5dc5f
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsInteractiveRunTest.kt
+@@ -0,0 +1,38 @@
++package maestro.cli.harmonyos
++
++import maestro.cli.CliError
++import org.junit.jupiter.api.Assertions.assertArrayEquals
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsInteractiveRunTest {
++    @TempDir lateinit var output: Path
++
++    @Test
++    fun `oversized preview leaves the next frame eligible`() {
++        val run = HarmonyOsInteractiveRun(output, "attempt")
++        Files.createFile(output.resolve("attempt.preview"))
++        run.preview(ByteArray(4 * 1024 * 1024 + 1))
++
++        assertTrue(run.wantsPreview())
++        assertFalse(Files.exists(output.resolve("attempt.png")))
++        val frame = byteArrayOf(1, 2, 3)
++        run.preview(frame)
++        assertArrayEquals(frame, Files.readAllBytes(output.resolve("attempt.png")))
++    }
++
++    @Test
++    fun `an existing interactive marker keeps its original owner`() {
++        val marker = output.resolve("attempt.interactive")
++        Files.writeString(marker, "first attempt")
++        val error = assertThrows(CliError::class.java) { HarmonyOsInteractiveRun(output, "attempt") }
++        assertTrue(error.message.contains("fresh output directory"))
++        assertEquals("first attempt", Files.readString(marker))
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsPreflightProcessTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsPreflightProcessTest.kt
 new file mode 100644
 index 0000000..a26b8eb
@@ -11644,6 +11734,60 @@ index c956fee..1743497 100644
      @Test
      fun `will delete old files`() {
          // Create directory structure, and an old test directory
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsDevicePoolTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsDevicePoolTest.kt
+new file mode 100644
+index 0000000..4432005
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsDevicePoolTest.kt
+@@ -0,0 +1,48 @@
++package maestro.cli.session
++
++import maestro.cli.harmonyos.AgentProtocolException
++import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.hdc.HdcCommandResult
++import maestro.harmonyos.hdc.HdcCommandRunner
++import maestro.harmonyos.hdc.HdcTimeoutException
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Path
++import java.time.Duration
++
++class HarmonyOsDevicePoolTest {
++    @TempDir lateinit var stateDirectory: Path
++
++    @Test
++    fun `positive selection budget bounds initial discovery`() {
++        val timeout = Duration.ofMillis(300)
++        val device = HarmonyOsDevicePool.Device("phone-a", "phone", "harmonyos", 26)
++        val hdc = HdcClient("fixture-hdc", HdcCommandRunner { command, budget ->
++            assertEquals(listOf("fixture-hdc", "list", "targets"), command)
++            throw HdcTimeoutException(budget)
++        }, Duration.ofSeconds(3))
++
++        val failure = assertThrows(HdcTimeoutException::class.java) {
++            HarmonyOsDevicePool.select(listOf(device), HarmonyOsDevicePool.Filter(), stateDirectory, timeout, hdc)
++        }
++        assertTrue(failure.timeout > Duration.ZERO && failure.timeout <= timeout)
++    }
++
++    @Test
++    fun `zero selection budget runs one discovery using the HDC bound`() {
++        val device = HarmonyOsDevicePool.Device("phone-a", "phone", "harmonyos", 26)
++        val observed = mutableListOf<Duration>()
++        val hdc = HdcClient("fixture-hdc", HdcCommandRunner { _, budget ->
++            observed += budget
++            HdcCommandResult(0, "[Empty]", "")
++        }, Duration.ofSeconds(3))
++
++        assertThrows(AgentProtocolException::class.java) {
++            HarmonyOsDevicePool.select(listOf(device), HarmonyOsDevicePool.Filter(), stateDirectory, Duration.ZERO, hdc)
++        }
++        assertEquals(listOf(Duration.ofSeconds(3)), observed)
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsMaintenanceHostBootTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsMaintenanceHostBootTest.kt
 new file mode 100644
 index 0000000..c8dfcae
@@ -13924,10 +14068,10 @@ index 0000000..efbe1dd
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt
 new file mode 100644
-index 0000000..17c611b
+index 0000000..beebe3d
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,168 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.ScreenRecording
@@ -13952,7 +14096,7 @@ index 0000000..17c611b
 +internal class HarmonyOSHostFrameRecording(
 +    private val out: Sink,
 +    private val ffmpeg: Path,
-+    private val maxDuration: Duration,
++    maxDuration: Duration,
 +    private val maxBytes: Long,
 +    private val stopTimeout: Duration,
 +    private val deduplicateFrames: Boolean,
@@ -14011,13 +14155,14 @@ index 0000000..17c611b
 +    override fun close() {
 +        if (!accepting) return
 +        synchronized(pending) { accepting = false }
-+        val finishedAt = System.nanoTime()
-+        val deadline = System.nanoTime() + stopTimeout.toNanos()
++        val closedAt = System.nanoTime()
++        val finishedAt = minOf(closedAt, endNanos)
++        val truncatedByDuration = closedAt >= endNanos
++        val deadline = closedAt + stopTimeout.toNanos()
 +        try {
 +            writer.join(stopTimeout.toMillis().coerceAtLeast(1))
 +            if (writer.isAlive) throw IOException("Host recording could not flush its frame queue.")
 +            failure?.let { throw it }
-+            if (finishedAt > endNanos) throw IOException("Host recording exceeded its configured duration.")
 +            if (frames.isEmpty()) throw IOException("Host recording did not capture a frame.")
 +            val manifest = directory.resolve("frames.ffconcat")
 +            Files.writeString(manifest, buildString {
@@ -14039,8 +14184,9 @@ index 0000000..17c611b
 +                sink.writeAll(source)
 +                sink.flush()
 +            }
-+            logger.info("HarmonyOS host recording: frames={} duplicates={} deduplicateFrames={} dropped={} durationMs={}",
-+                frames.size, duplicates, deduplicateFrames, dropped.get(), Duration.ofNanos(finishedAt - startNanos).toMillis())
++            logger.info("HarmonyOS host recording: frames={} duplicates={} deduplicateFrames={} dropped={} durationMs={} truncatedByDuration={}",
++                frames.size, duplicates, deduplicateFrames, dropped.get(), Duration.ofNanos(finishedAt - startNanos).toMillis(),
++                truncatedByDuration)
 +        } finally {
 +            if (writer.isAlive) writer.interrupt()
 +            if (!writer.isAlive) directory.toFile().deleteRecursively()
@@ -17827,10 +17973,10 @@ index 0000000..8621fca
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
 new file mode 100644
-index 0000000..5f7d63d
+index 0000000..f854a3b
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,414 @@
 +package maestro.harmonyos.hdc
 +
 +import java.nio.file.Path
@@ -17876,8 +18022,10 @@ index 0000000..5f7d63d
 +
 +    internal fun forgetTemporaryFile(path: String) { recoveryJournal?.forgetTemporaryFile(path) }
 +
-+    fun listDevices(): List<String> {
-+        val result = execute(listOf("list", "targets"), commandTimeout, category = HdcCommandCategory.LIST_TARGETS)
++    @JvmOverloads
++    fun listDevices(timeout: Duration = commandTimeout): List<String> {
++        require(!timeout.isZero && !timeout.isNegative) { "Timeout must be positive" }
++        val result = execute(listOf("list", "targets"), minOf(timeout, commandTimeout), category = HdcCommandCategory.LIST_TARGETS)
 +        if (result.stderr.isNotBlank()) {
 +            throw HdcException("HDC device listing returned diagnostics: ${result.stderr.trim().take(2048)}")
 +        }
@@ -19366,6 +19514,182 @@ index 0000000..7670c31
 +}
 +
 +class UitestLayoutException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+diff --git a/maestro-client/src/main/resources/maestro-web.js b/maestro-client/src/main/resources/maestro-web.js
+index 6dc68a9..a479de1 100644
+--- a/maestro-client/src/main/resources/maestro-web.js
++++ b/maestro-client/src/main/resources/maestro-web.js
+@@ -89,6 +89,24 @@
+         return typeof attribute === 'string' && attribute !== '' ? attribute : null
+     }
+ 
++    // ArkWeb reinjects this script for every read. Keep identity across reads without retaining detached nodes.
++    const arkWebNodeId = (node) => {
++        if (!maestro.arkWebNodeIds) {
++            maestro.arkWebNodeIds = {
++                nodes: new WeakMap(),
++                prefix: crypto.getRandomValues(new Uint32Array(4)).join('-'),
++                next: 0,
++            }
++        }
++        const state = maestro.arkWebNodeIds
++        let id = state.nodes.get(node)
++        if (!id) {
++            id = state.prefix + '-' + (++state.next)
++            state.nodes.set(node, id)
++        }
++        return id
++    }
++
+     const traverse = (node, includeChildren = true, iframeOffsetX = 0, iframeOffsetY = 0) => {
+       if (!node || isInvalidTag(node)) return null
+ 
+@@ -129,6 +147,9 @@
+           text: getNodeText(node),
+           bounds: getNodeBounds(node, iframeOffsetX, iframeOffsetY),
+       }
++      if (maestro.arkWebTapIdentityEnabled) {
++          attributes['arkweb-node-id'] = arkWebNodeId(node)
++      }
+ 
+       // If this is an <option> element, we only want to include it if the parent <select> element is focused.
+       if (node.tagName.toLowerCase() === 'option' && !node.parentElement.matches(':focus-within')) {
+@@ -195,6 +216,27 @@
+         });
+     }
+ 
++    maestro.arkWebTapHit = (selector, nodeId, physicalX, physicalY) => {
++        if (!maestro.arkWebTapIdentityEnabled || !nodeId) return 'target identity unavailable'
++        const nodes = maestro.arkWebNodeIds?.nodes
++        const target = Array.from(document.querySelectorAll(selector)).find(node => nodes?.get(node) === nodeId)
++        if (!target) return 'target changed or no longer matches'
++
++        const width = maestro.viewportWidth || window.innerWidth
++        const height = maestro.viewportHeight || window.innerHeight
++        const x = (physicalX - maestro.viewportX) * window.innerWidth / width
++        const y = (physicalY - maestro.viewportY) * window.innerHeight / height
++        if (!(x >= 0 && x < window.innerWidth && y >= 0 && y < window.innerHeight)) {
++            return 'tap point outside WebView'
++        }
++        const receiver = document.elementFromPoint(x, y)
++        if (!receiver) return 'no element at tap point'
++        if (Node.prototype.contains.call(target, receiver)) return 'hit'
++        const tag = receiver.localName.slice(0, 32)
++        const id = Element.prototype.getAttribute.call(receiver, 'id') || ''
++        return 'blocked by ' + tag + (id ? '#' + id.slice(0, 64).replace(/[^a-zA-Z0-9_-]/g, '_') : '')
++    }
++
+     maestro.tapOnSyntheticElement = (x, y) => {
+         // This function is used to tap on synthetic elements like <option> that do not have a visual representation.
+         // It will return the bounds of the synthetic element in a special coordinate space.
+diff --git a/maestro-client/src/test/js/arkweb-tap-hit.test.cjs b/maestro-client/src/test/js/arkweb-tap-hit.test.cjs
+new file mode 100644
+index 0000000..90acae8
+--- /dev/null
++++ b/maestro-client/src/test/js/arkweb-tap-hit.test.cjs
+@@ -0,0 +1,103 @@
++const { test } = require('node:test');
++const assert = require('node:assert/strict');
++const { webcrypto } = require('node:crypto');
++const { readFileSync } = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++const script = readFileSync(path.resolve(__dirname, '../../main/resources/maestro-web.js'), 'utf8');
++const selector = '.action';
++
++class Element {
++    constructor(tag, id = '', children = []) {
++        this.localName = tag;
++        this.tagName = tag.toUpperCase();
++        this.id = id;
++        this.attributes = {};
++        this.children = children;
++    }
++    getAttribute(name) { return name === 'id' ? this.id : null; }
++    getBoundingClientRect() { return { x: 10, y: 20, width: 40, height: 40 }; }
++    contains(other) { return this === other || this.children.some(child => child.contains(other)); }
++}
++
++function page() {
++    const label = new Element('span');
++    const button = new Element('button', '', [label]);
++    const sibling = new Element('button');
++    const overlay = new Element('div', 'cover');
++    const body = new Element('body', '', [sibling, button, overlay]);
++    const hits = { receiver: label, points: [], matches: [sibling, button] };
++    const document = {
++        body,
++        readyState: 'complete',
++        querySelectorAll(css) { return css === selector ? hits.matches : []; },
++        elementFromPoint(x, y) { hits.points.push([x, y]); return hits.receiver; },
++    };
++    const window = { innerWidth: 200, innerHeight: 100 };
++    function inject(arkWeb = true) {
++        vm.runInNewContext(script, { window, document, Node: Element, Element, crypto: webcrypto });
++        Object.assign(window.maestro, { viewportX: 30, viewportY: 400, viewportWidth: 600, viewportHeight: 200 });
++        window.maestro.arkWebTapIdentityEnabled = arkWeb;
++        return window.maestro;
++    }
++    return { window, inject, hits, button, sibling, overlay };
++}
++
++test('only ArkWeb opts into stable DOM identity across queries and reinjection', () => {
++    const { inject } = page();
++    const first = inject(false).queryCss(selector);
++    assert.equal(first[1].attributes['arkweb-node-id'], undefined);
++    const web = inject();
++    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
++    assert.ok(id);
++    assert.equal(inject().getContentDescription().children[1].attributes['arkweb-node-id'], id);
++    assert.notEqual(web.queryCss(selector)[0].attributes['arkweb-node-id'], id);
++});
++
++test('checks the actual physical tap point, including offsets and independent viewport scales', () => {
++    const { inject, hits, button } = page();
++    const web = inject();
++    const match = web.queryCss(selector)[1].attributes;
++    assert.equal(match.bounds, '[60,440][180,520]');
++    assert.equal(web.arkWebTapHit(selector, match['arkweb-node-id'], 120, 480), 'hit'); // label inside the button
++    hits.receiver = button;
++    assert.equal(web.arkWebTapHit(selector, match['arkweb-node-id'], 90, 450), 'hit');
++    assert.deepEqual(hits.points, [[30, 40], [20, 25]]);
++});
++
++test('overlays and another match under the pointer block the originally selected button', () => {
++    const { inject, hits, overlay, sibling } = page();
++    const web = inject();
++    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
++    hits.receiver = overlay;
++    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'blocked by div#cover');
++    hits.receiver = sibling;
++    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'blocked by button');
++});
++
++test('a replacement or a new page at the same location cannot inherit the target identity', () => {
++    const { window, inject, hits } = page();
++    const web = inject();
++    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
++    hits.matches[1] = new Element('button');
++    hits.receiver = hits.matches[1];
++    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'target changed or no longer matches');
++    delete window.maestro;
++    const newPage = inject();
++    newPage.queryCss(selector);
++    assert.equal(newPage.arkWebTapHit(selector, id, 120, 480), 'target changed or no longer matches');
++});
++
++test('out-of-bounds points and missing receivers never pass the hit check', () => {
++    const { inject, hits } = page();
++    const web = inject();
++    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
++    for (const [x, y] of [[29, 480], [630, 480], [120, 399], [120, 600], [NaN, 480]]) {
++        assert.equal(web.arkWebTapHit(selector, id, x, y), 'tap point outside WebView');
++    }
++    assert.equal(hits.points.length, 0);
++    hits.receiver = null;
++    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'no element at tap point');
++    assert.equal(web.arkWebTapHit(selector, '', 120, 480), 'target identity unavailable');
++});
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/HarmonyOsHostCliTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/HarmonyOsHostCliTest.kt
 new file mode 100644
 index 0000000..7785dcd
@@ -20450,6 +20774,61 @@ index 0000000..0bcda3c
 +        assertThat(report.events).containsExactly(
 +            HarmonyOSFlowFault("JS_ERROR", 160, "threw", mapOf("PID" to "1234", "STACK" to "details"), true),
 +        )
++    }
++}
+diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt
+new file mode 100644
+index 0000000..05b86b9
+--- /dev/null
++++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt
+@@ -0,0 +1,49 @@
++package maestro.harmonyos.driver
++
++import okio.Buffer
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import java.io.IOException
++import java.nio.ByteBuffer
++import java.nio.file.Files
++import java.nio.file.Path
++import java.time.Duration
++
++class HarmonyOSHostFrameRecordingTest {
++    @TempDir lateinit var temp: Path
++
++    @Test
++    fun `recording reaches the encoder with previously staged frames after being capped`() {
++        // A missing encoder makes reaching the encode stage observable without provisioning FFmpeg.
++        val encoder = temp.resolve("missing-ffmpeg")
++        val recording = HarmonyOSHostFrameRecording(Buffer(), encoder, Duration.ofMillis(750),
++            1024 * 1024, Duration.ofSeconds(3), deduplicateFrames = false)
++        val header = ByteBuffer.allocate(24).putInt(16, 2).putInt(20, 2).array()
++        recording.offer(HarmonyOSScreenFrame(header))
++        Thread.sleep(800)
++        assertFalse(recording.wantsFrame())
++        val error = assertThrows(IOException::class.java) { recording.close() }
++        assertTrue(error.message.orEmpty().contains(encoder.fileName.toString()), error.message)
++    }
++
++    @Test
++    fun `concat resolves frames inside a recording directory containing spaces and a hash`() {
++        val directory = Files.createDirectory(temp.resolve("recording #1"))
++        val ffmpeg = temp.resolve("encoder tools").resolve("ffmpeg")
++        val manifest = directory.resolve("frames.ffconcat")
++        val output = directory.resolve("recording.mp4")
++        val process = hostFrameEncoder(ffmpeg, manifest, output, 32, 32)
++        val args = process.command()
++        assertEquals(directory, process.directory().toPath())
++        assertEquals(ffmpeg.toString(), args.first())
++        assertEquals("frames.ffconcat", args[args.indexOf("-i") + 1])
++        assertEquals("recording.mp4", args.last())
++        assertThrows(IllegalArgumentException::class.java) {
++            hostFrameEncoder(ffmpeg, manifest, temp.resolve("recording.mp4"), 32, 32)
++        }
 +    }
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSPlatformTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSPlatformTest.kt
@@ -30703,214 +31082,3 @@ index 0000000..60d3752
 +- startRecording: unsupported-recording
 +- tapOn:
 +    id: open-form
-diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt
-new file mode 100644
-index 0000000..c15989c
---- /dev/null
-+++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSHostFrameRecordingTest.kt
-@@ -0,0 +1,29 @@
-+package maestro.harmonyos.driver
-+
-+import org.junit.jupiter.api.Assertions.assertEquals
-+import org.junit.jupiter.api.Assertions.assertThrows
-+import org.junit.jupiter.api.Test
-+import org.junit.jupiter.api.io.TempDir
-+import java.nio.file.Files
-+import java.nio.file.Path
-+
-+class HarmonyOSHostFrameRecordingTest {
-+    @TempDir lateinit var temp: Path
-+
-+    @Test
-+    fun `concat resolves frames inside a recording directory containing spaces and a hash`() {
-+        val directory = Files.createDirectory(temp.resolve("recording #1"))
-+        val ffmpeg = temp.resolve("encoder tools").resolve("ffmpeg")
-+        val manifest = directory.resolve("frames.ffconcat")
-+        val output = directory.resolve("recording.mp4")
-+        val process = hostFrameEncoder(ffmpeg, manifest, output, 32, 32)
-+        val args = process.command()
-+        assertEquals(directory, process.directory().toPath())
-+        assertEquals(ffmpeg.toString(), args.first())
-+        assertEquals("frames.ffconcat", args[args.indexOf("-i") + 1])
-+        assertEquals("recording.mp4", args.last())
-+        assertThrows(IllegalArgumentException::class.java) {
-+            hostFrameEncoder(ffmpeg, manifest, temp.resolve("recording.mp4"), 32, 32)
-+        }
-+    }
-+}
-diff --git a/maestro-client/src/main/resources/maestro-web.js b/maestro-client/src/main/resources/maestro-web.js
-index 6dc68a9..a479de1 100644
---- a/maestro-client/src/main/resources/maestro-web.js
-+++ b/maestro-client/src/main/resources/maestro-web.js
-@@ -89,6 +89,24 @@
-         return typeof attribute === 'string' && attribute !== '' ? attribute : null
-     }
- 
-+    // ArkWeb reinjects this script for every read. Keep identity across reads without retaining detached nodes.
-+    const arkWebNodeId = (node) => {
-+        if (!maestro.arkWebNodeIds) {
-+            maestro.arkWebNodeIds = {
-+                nodes: new WeakMap(),
-+                prefix: crypto.getRandomValues(new Uint32Array(4)).join('-'),
-+                next: 0,
-+            }
-+        }
-+        const state = maestro.arkWebNodeIds
-+        let id = state.nodes.get(node)
-+        if (!id) {
-+            id = state.prefix + '-' + (++state.next)
-+            state.nodes.set(node, id)
-+        }
-+        return id
-+    }
-+
-     const traverse = (node, includeChildren = true, iframeOffsetX = 0, iframeOffsetY = 0) => {
-       if (!node || isInvalidTag(node)) return null
- 
-@@ -129,6 +147,9 @@
-           text: getNodeText(node),
-           bounds: getNodeBounds(node, iframeOffsetX, iframeOffsetY),
-       }
-+      if (maestro.arkWebTapIdentityEnabled) {
-+          attributes['arkweb-node-id'] = arkWebNodeId(node)
-+      }
- 
-       // If this is an <option> element, we only want to include it if the parent <select> element is focused.
-       if (node.tagName.toLowerCase() === 'option' && !node.parentElement.matches(':focus-within')) {
-@@ -195,6 +216,27 @@
-         });
-     }
- 
-+    maestro.arkWebTapHit = (selector, nodeId, physicalX, physicalY) => {
-+        if (!maestro.arkWebTapIdentityEnabled || !nodeId) return 'target identity unavailable'
-+        const nodes = maestro.arkWebNodeIds?.nodes
-+        const target = Array.from(document.querySelectorAll(selector)).find(node => nodes?.get(node) === nodeId)
-+        if (!target) return 'target changed or no longer matches'
-+
-+        const width = maestro.viewportWidth || window.innerWidth
-+        const height = maestro.viewportHeight || window.innerHeight
-+        const x = (physicalX - maestro.viewportX) * window.innerWidth / width
-+        const y = (physicalY - maestro.viewportY) * window.innerHeight / height
-+        if (!(x >= 0 && x < window.innerWidth && y >= 0 && y < window.innerHeight)) {
-+            return 'tap point outside WebView'
-+        }
-+        const receiver = document.elementFromPoint(x, y)
-+        if (!receiver) return 'no element at tap point'
-+        if (Node.prototype.contains.call(target, receiver)) return 'hit'
-+        const tag = receiver.localName.slice(0, 32)
-+        const id = Element.prototype.getAttribute.call(receiver, 'id') || ''
-+        return 'blocked by ' + tag + (id ? '#' + id.slice(0, 64).replace(/[^a-zA-Z0-9_-]/g, '_') : '')
-+    }
-+
-     maestro.tapOnSyntheticElement = (x, y) => {
-         // This function is used to tap on synthetic elements like <option> that do not have a visual representation.
-         // It will return the bounds of the synthetic element in a special coordinate space.
-diff --git a/maestro-client/src/test/js/arkweb-tap-hit.test.cjs b/maestro-client/src/test/js/arkweb-tap-hit.test.cjs
-new file mode 100644
-index 0000000..90acae8
---- /dev/null
-+++ b/maestro-client/src/test/js/arkweb-tap-hit.test.cjs
-@@ -0,0 +1,103 @@
-+const { test } = require('node:test');
-+const assert = require('node:assert/strict');
-+const { webcrypto } = require('node:crypto');
-+const { readFileSync } = require('node:fs');
-+const path = require('node:path');
-+const vm = require('node:vm');
-+
-+const script = readFileSync(path.resolve(__dirname, '../../main/resources/maestro-web.js'), 'utf8');
-+const selector = '.action';
-+
-+class Element {
-+    constructor(tag, id = '', children = []) {
-+        this.localName = tag;
-+        this.tagName = tag.toUpperCase();
-+        this.id = id;
-+        this.attributes = {};
-+        this.children = children;
-+    }
-+    getAttribute(name) { return name === 'id' ? this.id : null; }
-+    getBoundingClientRect() { return { x: 10, y: 20, width: 40, height: 40 }; }
-+    contains(other) { return this === other || this.children.some(child => child.contains(other)); }
-+}
-+
-+function page() {
-+    const label = new Element('span');
-+    const button = new Element('button', '', [label]);
-+    const sibling = new Element('button');
-+    const overlay = new Element('div', 'cover');
-+    const body = new Element('body', '', [sibling, button, overlay]);
-+    const hits = { receiver: label, points: [], matches: [sibling, button] };
-+    const document = {
-+        body,
-+        readyState: 'complete',
-+        querySelectorAll(css) { return css === selector ? hits.matches : []; },
-+        elementFromPoint(x, y) { hits.points.push([x, y]); return hits.receiver; },
-+    };
-+    const window = { innerWidth: 200, innerHeight: 100 };
-+    function inject(arkWeb = true) {
-+        vm.runInNewContext(script, { window, document, Node: Element, Element, crypto: webcrypto });
-+        Object.assign(window.maestro, { viewportX: 30, viewportY: 400, viewportWidth: 600, viewportHeight: 200 });
-+        window.maestro.arkWebTapIdentityEnabled = arkWeb;
-+        return window.maestro;
-+    }
-+    return { window, inject, hits, button, sibling, overlay };
-+}
-+
-+test('only ArkWeb opts into stable DOM identity across queries and reinjection', () => {
-+    const { inject } = page();
-+    const first = inject(false).queryCss(selector);
-+    assert.equal(first[1].attributes['arkweb-node-id'], undefined);
-+    const web = inject();
-+    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
-+    assert.ok(id);
-+    assert.equal(inject().getContentDescription().children[1].attributes['arkweb-node-id'], id);
-+    assert.notEqual(web.queryCss(selector)[0].attributes['arkweb-node-id'], id);
-+});
-+
-+test('checks the actual physical tap point, including offsets and independent viewport scales', () => {
-+    const { inject, hits, button } = page();
-+    const web = inject();
-+    const match = web.queryCss(selector)[1].attributes;
-+    assert.equal(match.bounds, '[60,440][180,520]');
-+    assert.equal(web.arkWebTapHit(selector, match['arkweb-node-id'], 120, 480), 'hit'); // label inside the button
-+    hits.receiver = button;
-+    assert.equal(web.arkWebTapHit(selector, match['arkweb-node-id'], 90, 450), 'hit');
-+    assert.deepEqual(hits.points, [[30, 40], [20, 25]]);
-+});
-+
-+test('overlays and another match under the pointer block the originally selected button', () => {
-+    const { inject, hits, overlay, sibling } = page();
-+    const web = inject();
-+    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
-+    hits.receiver = overlay;
-+    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'blocked by div#cover');
-+    hits.receiver = sibling;
-+    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'blocked by button');
-+});
-+
-+test('a replacement or a new page at the same location cannot inherit the target identity', () => {
-+    const { window, inject, hits } = page();
-+    const web = inject();
-+    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
-+    hits.matches[1] = new Element('button');
-+    hits.receiver = hits.matches[1];
-+    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'target changed or no longer matches');
-+    delete window.maestro;
-+    const newPage = inject();
-+    newPage.queryCss(selector);
-+    assert.equal(newPage.arkWebTapHit(selector, id, 120, 480), 'target changed or no longer matches');
-+});
-+
-+test('out-of-bounds points and missing receivers never pass the hit check', () => {
-+    const { inject, hits } = page();
-+    const web = inject();
-+    const id = web.queryCss(selector)[1].attributes['arkweb-node-id'];
-+    for (const [x, y] of [[29, 480], [630, 480], [120, 399], [120, 600], [NaN, 480]]) {
-+        assert.equal(web.arkWebTapHit(selector, id, x, y), 'tap point outside WebView');
-+    }
-+    assert.equal(hits.points.length, 0);
-+    hits.receiver = null;
-+    assert.equal(web.arkWebTapHit(selector, id, 120, 480), 'no element at tap point');
-+    assert.equal(web.arkWebTapHit(selector, '', 120, 480), 'target identity unavailable');
-+});

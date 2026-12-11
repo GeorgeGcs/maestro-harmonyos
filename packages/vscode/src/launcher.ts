@@ -105,7 +105,6 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const child = spawn(launch.executable, launch.args, { cwd: root, env: launch.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stopping: Promise<string> | undefined;
   const stop = () => stopping ??= stopOwnProcess(child);
-  const abort = () => { void stop(); };
   const flushed = new Promise<void>((resolve, reject) => {
     output.once('finish', resolve);
     output.once('error', reject);
@@ -116,7 +115,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const stderrDecoder = new StringDecoder('utf8');
   const appendOutput = (text: string) => {
     if (!text) return;
-    if (!output.destroyed) output.write(text, 'utf8');
+    if (!output.destroyed && !output.writableEnded) output.write(text, 'utf8');
     log(text);
   };
   for (const source of [child.stdout, child.stderr]) {
@@ -130,21 +129,49 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
     output.end();
     resolve(code ?? (exitSignal ? 130 : 1));
   }));
-  signal?.addEventListener('abort', abort, { once: true });
-  onProcess(child);
-  if (signal?.aborted) abort();
-  try {
-    const [exitCode] = await Promise.all([exit, flushed]);
-    if (spawnError) throw spawnError;
-    return { exitCode, artifactsDir, attemptDir };
-  } catch (error) {
-    if (error === spawnError) throw error;
+  async function stopAndObserve(): Promise<string> {
     const scope = await stop();
     let timer: NodeJS.Timeout | undefined;
     const closed = await Promise.race([exit.then(() => true), new Promise<false>(resolve => {
       timer = setTimeout(() => resolve(false), 3000);
     })]).finally(() => clearTimeout(timer));
-    throw new Error(`cli.log 写入失败：${error instanceof Error ? error.message : error}。终止结果：${scope}；CLI 退出${closed ? '已确认' : '未确认'}。`);
+    if (!closed) {
+      // Do not let a stuck child or its inherited output pipes keep the extension waiting.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      output.end();
+    }
+    return `终止结果为「${scope}」。CLI 退出${closed ? '已确认' : '未确认'}。`;
+  }
+  let completed = false;
+  const completion = Promise.all([exit, flushed]).then(result => {
+    completed = true;
+    return result;
+  });
+  let forcedStop = false;
+  let reportStop!: (error: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => { reportStop = reject; });
+  const abort = () => {
+    if (completed || forcedStop) return;
+    forcedStop = true;
+    const reason = signal?.reason;
+    const message = reason instanceof Error && reason.name !== 'AbortError'
+      ? reason.message : '已请求结束本地回放进程，设备释放未确认。';
+    void stopAndObserve().then(detail => reportStop(new Error(`${message}${detail}`)), reportStop);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  onProcess(child);
+  if (signal?.aborted) abort();
+  try {
+    const [exitCode] = await Promise.race([completion, aborted]);
+    if (spawnError) throw spawnError;
+    if (forcedStop) await aborted;
+    return { exitCode, artifactsDir, attemptDir };
+  } catch (error) {
+    if (error === spawnError || forcedStop) throw error;
+    const detail = await stopAndObserve();
+    throw new Error(`cli.log 写入失败：${error instanceof Error ? error.message : error}。${detail}`);
   } finally { signal?.removeEventListener('abort', abort); }
 }
 

@@ -15,7 +15,10 @@ if ([IO.Path]::IsPathRooted($upstreamSpec.checkoutPath)) { throw 'The checkout p
 $upstreamRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.upstream'))
 $checkoutPath = [IO.Path]::GetFullPath((Join-Path $projectRoot $upstreamSpec.checkoutPath))
 $allowedPrefix = $upstreamRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-if (-not $checkoutPath.StartsWith($allowedPrefix, [StringComparison]::Ordinal)) {
+$pathComparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    [StringComparison]::OrdinalIgnoreCase
+} else { [StringComparison]::Ordinal }
+if (-not $checkoutPath.StartsWith($allowedPrefix, $pathComparison)) {
     throw 'The checkout must remain inside this repository .upstream directory.'
 }
 

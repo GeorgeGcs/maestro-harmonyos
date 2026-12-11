@@ -20,18 +20,24 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test the CLI
+        id: build
         shell: pwsh
         timeout-minutes: 45
-        run: pwsh -NoProfile -File scripts/ci/build-windows.ps1
+        run: |
+          $outputDirectory = "artifacts/ci-device-$([guid]::NewGuid().ToString('N'))"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "output_dir=$outputDirectory" -Encoding utf8NoBOM
+          ./scripts/ci/build-windows.ps1 -OutputDirectory "$outputDirectory/build"
       - name: Run the device suite and verify release
         shell: pwsh
         timeout-minutes: 22
-        run: pwsh -NoProfile -File scripts/ci/run-device-job.ps1
+        env:
+          BUILD_OUTPUT: ${{ steps.build.outputs.output_dir }}
+        run: pwsh -NoProfile -File scripts/ci/run-device-job.ps1 -ReportDirectory "$env:BUILD_OUTPUT/device"
       - name: Upload the CI summary
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outputs.output_dir != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-device-smoke
           path: |
-            artifacts/ci-host/host-job.json
-            artifacts/ci-device-report/device-job.json
+            ${{ steps.build.outputs.output_dir }}/build/host-job.json
+            ${{ steps.build.outputs.output_dir }}/device/device-job.json

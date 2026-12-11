@@ -13,25 +13,31 @@ concurrency:
 
 jobs:
   smoke:
-    if: ${{ vars.MAESTRO_WINDOWS_DEVICE_CI_ENABLED == 'true' }}
+    if: ${{ atomgit.ref == 'refs/heads/main' && atomgit.event.repository.private == true && vars.MAESTRO_WINDOWS_DEVICE_CI_ENABLED == 'true' }}
     runs-on: [self-hosted, Windows, maestro-harmonyos-device]
     timeout-minutes: 75
     steps:
       - uses: checkout
       - name: 构建当前提交的 CLI
+        id: build
         shell: pwsh
         timeout-minutes: 45
-        run: pwsh -NoProfile -File scripts/ci/build-windows.ps1
+        run: |
+          $outputDirectory = "artifacts/ci-device-$([guid]::NewGuid().ToString('N'))"
+          Add-Content -LiteralPath $env:ATOMGIT_OUTPUT -Value "output_dir=$outputDirectory" -Encoding utf8NoBOM
+          ./scripts/ci/build-windows.ps1 -OutputDirectory "$outputDirectory/build"
       - name: 运行固定套件并核验设备释放
         shell: pwsh
         # The inner device job has a 20-minute budget. Allow time to persist its final report.
         timeout-minutes: 22
-        run: pwsh -NoProfile -File scripts/ci/run-device-job.ps1
+        env:
+          BUILD_OUTPUT: ${{ steps.build.outputs.output_dir }}
+        run: pwsh -NoProfile -File scripts/ci/run-device-job.ps1 -ReportDirectory "$env:BUILD_OUTPUT/device"
       - name: 上传构建报告和设备结果摘要
-        if: ${{ always() }}
+        if: ${{ always() && steps.build.outputs.output_dir != '' }}
         uses: upload-artifact
         with:
           name: windows-device-smoke
           path: |
-            artifacts/ci-host/host-job.json
-            artifacts/ci-device-report/
+            ${{ steps.build.outputs.output_dir }}/build/host-job.json
+            ${{ steps.build.outputs.output_dir }}/device/device-job.json

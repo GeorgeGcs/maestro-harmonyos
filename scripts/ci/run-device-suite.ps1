@@ -120,11 +120,14 @@ try {
     if ($DeviceInventory) {
         $configuration = Join-Path $projectRoot 'config.local.ps1'
         if (Test-Path -LiteralPath $configuration -PathType Leaf) { . $configuration }
-        $DeviceId = Select-RegisteredDevice $DeviceInventory $DeviceStateDirectory $projectRoot $DeviceKind $DeviceSystem $MinDeviceApi $MaxDeviceApi $DeviceWaitSeconds -DiagnosticsRoot $artifactRoot
+        $reservation = Open-RegisteredDeviceReservation $DeviceInventory $DeviceStateDirectory $projectRoot $artifactRoot `
+            $DeviceKind $DeviceSystem $MinDeviceApi $MaxDeviceApi $DeviceWaitSeconds
+        $DeviceId = $reservation.DeviceId
     } elseif (!$DeviceId -or $DeviceKind -or $DeviceSystem -or $MinDeviceApi -or $MaxDeviceApi -or $DeviceWaitSeconds) {
         throw 'Supply DeviceId, or DeviceInventory with optional filters.'
+    } else {
+        $reservation = Open-DeviceReservation -DeviceId $DeviceId -DeviceStateDirectory $DeviceStateDirectory -ProjectRoot $projectRoot -ArtifactsRoot $artifactRoot
     }
-    $reservation = Open-DeviceReservation -DeviceId $DeviceId -DeviceStateDirectory $DeviceStateDirectory -ProjectRoot $projectRoot -ArtifactsRoot $artifactRoot
     $stateDirectory = $reservation.Directory
     $statePath = $reservation.StatePath
     $state = $reservation.State

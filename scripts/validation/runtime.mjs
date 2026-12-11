@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { hashFile, key, noLinks, requireValue, samePath } from './io.mjs';
+import { hashFile, key, noLinks, physicalPath, requireValue, samePath } from './io.mjs';
 
 const execute = promisify(execFile);
 const MAX_JARS = 4096;
@@ -52,7 +52,7 @@ async function javaPath(projectRoot, powershellPath, environment) {
   if (environment.JAVA_HOME) {
     requireValue(absolute(environment.JAVA_HOME), 'Use an absolute JAVA_HOME for a frozen runtime.');
     // The runner does not fall back to PATH when JAVA_HOME is nonempty but invalid.
-    return path.resolve(environment.JAVA_HOME, 'bin/java.exe');
+    return physicalPath(path.resolve(environment.JAVA_HOME, 'bin/java.exe'));
   }
   const locations = (environment.PATH ?? '').split(path.delimiter).filter(value => value !== '');
   requireValue(locations.every(absolute), 'Relative PATH entries cannot be frozen reliably; set an absolute JAVA_HOME.');
@@ -65,7 +65,9 @@ async function javaPath(projectRoot, powershellPath, environment) {
     { cwd: projectRoot, env: environment, windowsHide: true, timeout: 10000, maxBuffer: 65536, encoding: 'utf8' });
   const selected = stdout.trim();
   requireValue(!stderr.trim() && absolute(selected) && !/[\r\n\x00]/.test(selected), 'PowerShell did not return one absolute Java application path.');
-  return path.resolve(selected);
+  // PowerShell reports the spelling of the PATH entry it matched, including 8.3 short
+  // names; freeze the physical spelling so it matches staticFlow inspection.
+  return physicalPath(path.resolve(selected));
 }
 
 async function classpath(cliHome) {

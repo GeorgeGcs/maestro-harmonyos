@@ -13,7 +13,10 @@ if ([IO.Path]::IsPathRooted($upstreamSpec.checkoutPath)) { throw 'The checkout p
 $upstreamRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.upstream'))
 $checkoutPath = [IO.Path]::GetFullPath((Join-Path $projectRoot $upstreamSpec.checkoutPath))
 $allowedPrefix = $upstreamRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-if (-not $checkoutPath.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+$pathComparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    [StringComparison]::OrdinalIgnoreCase
+} else { [StringComparison]::Ordinal }
+if (-not $checkoutPath.StartsWith($allowedPrefix, $pathComparison)) {
     throw 'The checkout must remain inside this repository .upstream directory.'
 }
 if (-not (Test-Path -LiteralPath $checkoutPath -PathType Container)) { throw 'Run scripts/prepare-upstream.ps1 first.' }
@@ -54,7 +57,7 @@ function Get-RequiredGitOutput {
 }
 
 $topLevel = [IO.Path]::GetFullPath((Get-RequiredGitOutput -Arguments @('rev-parse', '--show-toplevel')))
-if (-not $topLevel.Equals($checkoutPath, [StringComparison]::OrdinalIgnoreCase)) { throw 'The checkout path is not the upstream Git root.' }
+if (-not $topLevel.Equals($checkoutPath, $pathComparison)) { throw 'The checkout path is not the upstream Git root.' }
 $origin = Get-RequiredGitOutput -Arguments @('remote', 'get-url', 'origin')
 if ($origin -ne $expectedRepository) { throw 'Existing checkout origin does not match upstream.lock.json.' }
 $headCommit = Get-RequiredGitOutput -Arguments @('rev-parse', 'HEAD')

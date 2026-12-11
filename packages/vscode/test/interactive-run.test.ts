@@ -9,6 +9,7 @@ import { InteractiveRun } from '../src/interactive-run';
 const processes = require('node:child_process') as typeof import('node:child_process');
 
 test('stop during CLI initialization writes the cooperative request before readiness', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-stop-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const run = new InteractiveRun({ root: dir, tools: { javaPath: '', hdcPath: '', cliDirectory: '' },
@@ -63,6 +64,77 @@ test('an exited playback process still needs a cleanup receipt before rerun', as
   assert.equal(run.status, '结果未确认');
   assert.equal(run.releaseConfirmed, false);
   assert.ok(run.attempt);
+});
+
+test('a ready CLI that never acknowledges stop exits the panel wait without proving device release', { timeout: 10_000 }, async t => {
+  const run = await startupFixture(t, 'fixture-java.exe');
+  let notifySpawn!: () => void;
+  const spawned = new Promise<void>(resolve => { notifySpawn = resolve; });
+  let stops = 0;
+  const child = Object.assign(new EventEmitter(), {
+    pid: 12345, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough(),
+    kill() { stops++; return true; }, unref() {},
+  });
+  t.mock.method(processes, 'spawn', (executable: string, args: string[]) => {
+    if (executable !== 'taskkill.exe') {
+      notifySpawn();
+      return child;
+    }
+    assert.deepEqual(args, ['/PID', String(child.pid), '/T', '/F']);
+    stops++;
+    const killer = new EventEmitter();
+    setImmediate(() => killer.emit('close', 0));
+    return killer;
+  });
+  const execution = run.execute();
+  await spawned;
+  run.canStop = true;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await run.stop();
+  assert.equal(run.status, '正在停止');
+  const attempt = run.attempt!;
+  assert.equal(await fs.readFile(path.join(attempt.agent, attempt.attemptId + '.stop'), 'utf8'), '');
+  t.mock.timers.tick(44_999);
+  assert.equal(stops, 0);
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(3_000);
+  await execution;
+  assert.equal(stops, 1);
+  assert.equal(run.status, '结果未确认');
+  assert.equal(run.releaseConfirmed, false);
+  assert.match(run.failureReason ?? '', /等待回放停止超时.*CLI 退出未确认/);
+});
+
+test('stop preserves an existing Flow failure and confirmed release when the CLI finishes in time', async t => {
+  const run = await startupFixture(t, 'fixture-java.exe');
+  let notifySpawn!: () => void;
+  const spawned = new Promise<void>(resolve => { notifySpawn = resolve; });
+  const child = Object.assign(new EventEmitter(), { pid: 12345, stdout: new PassThrough(), stderr: new PassThrough() });
+  t.mock.method(processes, 'spawn', (executable: string) => {
+    assert.notEqual(executable, 'taskkill.exe');
+    notifySpawn();
+    return child;
+  });
+  const execution = run.execute();
+  await spawned;
+  run.canStop = true;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await run.stop();
+  const attempt = run.attempt!;
+  await fs.mkdir(attempt.attemptDir, { recursive: true });
+  await fs.writeFile(path.join(attempt.attemptDir, 'result.json'), JSON.stringify({
+    protocol: 'maestro.harmonyos.agent', schemaVersion: 1, kind: 'runResult',
+    data: { runId: path.basename(path.dirname(attempt.attemptDir)), attemptId: attempt.attemptId, deviceId: 'fixture',
+      cleanup: { state: 'complete' }, status: 'failed', error: { message: 'Flow assertion failed.' } },
+  }));
+  await fs.writeFile(path.join(attempt.agent, attempt.attemptId + '.released'), '');
+  child.emit('close', 1, null);
+  await execution;
+  t.mock.timers.tick(45_000);
+  assert.equal(run.status, '失败');
+  assert.equal(run.releaseConfirmed, true);
+  assert.equal(run.failureReason, 'Flow assertion failed.');
 });
 
 test('a missing Java executable fails before device use and allows rerun', async t => {

@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0) { throw '请先补齐环境。' }
 ./scripts/test-host.ps1
 ```
 
-环境检查只定位工具和读取版本，不修改系统配置。HDC 不在 PATH 时，可给检查脚本传入 `-HdcPath`。个人工具路径放在被 Git 忽略的 `config.local.ps1` 中，只设置当前 PowerShell 进程的环境变量。
+环境检查只定位工具和读取版本。HDC 不在 PATH 时，可给检查脚本传入 `-HdcPath`。仅准备 Windows 构建时，运行 `./scripts/check-environment.ps1 -Scope Build`，核对 `JAVA_HOME` 下的 JDK 17、Node.js 22.12+、npm、PowerShell 7 和 Git Bash，无需 HDC。个人工具路径放在被 Git 忽略的 `config.local.ps1` 中，只设置当前 PowerShell 进程的环境变量。
 
 `prepare-upstream.ps1` 按 `upstream.lock.json` 获取固定提交到 `.upstream/maestro`。该目录不提交到本仓；已有改动时脚本会保留目录并报错。`apply-upstream-patches.ps1` 应用 `patches/maestro/0001-harmonyos-host.patch`，内容包括 HDC、布局解析、驱动、CLI 和测试。完整补丁已存在时不重复应用。
 
@@ -150,7 +150,7 @@ $env:MAESTRO_HARMONYOS_FFMPEG = 'C:/tools/ffmpeg/bin/ffmpeg.exe'
 
 主机录屏默认保留所有已接收的帧。设置 `MAESTRO_HARMONYOS_HOST_RECORDING_DEDUPLICATE_FRAMES=true` 可跳过连续且字节相同的 PNG，减少临时帧写入和送入编码器的帧数。静止画面的停留时长延续到下一张不同画面或录屏结束。设为 `false` 即关闭。此开关仅用于主机录屏，设备采集频率、预览和显式截图沿用各自的设置。运行日志分别记录合并帧数和队列丢帧数。
 
-主机录像沿用 180 秒录制时长和 512 MiB 上限，时长可用 `MAESTRO_HARMONYOS_RECORDING_MAX_SECONDS` 调整。采样间隔受设备截图速度影响，适合回归证据和故障回看。需要系统帧率或音轨时可以使用 Huawei 系统录屏。
+主机录像默认采集最多 180 秒，文件上限为 512 MiB。可用 `MAESTRO_HARMONYOS_RECORDING_MAX_SECONDS` 调整采集时长。到达时长上限后停止采集，结束录屏时把已采帧编码成 MP4，并在日志记录截断。采样间隔受设备截图速度影响。需要系统帧率或音轨时可以使用 Huawei 系统录屏。
 
 ### Huawei 系统录屏
 

@@ -1,6 +1,6 @@
 # HMOS代码工坊样例
 
-[HMOS代码工坊](https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos)是华为开源的 HarmonyOS 示例应用。本目录提供固定版本获取脚本、前台常亮补丁和四条 Maestro YAML 用例，方便在相同页面上验证按钮、输入框与弹窗操作。
+HMOS 代码工坊是华为开源的 HarmonyOS 示例应用。本目录提供固定版本获取脚本、前台常亮补丁和五条独立 Maestro YAML 用例，覆盖按钮、输入框、弹窗、按钮样式和列表预览。 [上游仓库](https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos)
 
 官方源码固定到 `7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6`，来源、SDK 配置和补丁校验值记录在 [source.json](source.json)。源码下载到本目录的 `app/`，不随适配层仓库提交。上游代码采用 [Apache-2.0 许可证](LICENSE)，保留华为版权声明；前台常亮补丁是本仓维护的改动。
 

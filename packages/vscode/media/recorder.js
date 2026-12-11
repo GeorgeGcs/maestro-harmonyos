@@ -49,7 +49,7 @@
     element('runStatus').textContent = run
       ? run.status + (run.active ? '' : run.release ? ' · 设备已释放' : ' · 设备释放未确认')
       : '尚未运行';
-    element('runReason').textContent = run?.status === '失败' ? run.failureReason || '' : '';
+    element('runReason').textContent = run?.failureReason || '';
     element('runReason').hidden = !element('runReason').textContent;
     element('runPreview').checked = !!run?.preview;
     element('runPreviewStatus').hidden = !run?.preview || !!run.frame;

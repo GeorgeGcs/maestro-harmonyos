@@ -19,13 +19,15 @@ Write-Output ('CI build output: ' + $output)
 
 function Invoke-BuildStep {
     param([string]$Name, [scriptblock]$Action)
+    $report.step = $Name
     $global:LASTEXITCODE = 0
     try { & $Action 2>&1 | Tee-Object -FilePath (Join-Path $output "$Name.log") | Out-Host }
     catch { throw "$Name failed. $($_.Exception.Message)" }
     if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE." }
+    $report.step = $null
 }
 
-$report = [ordered]@{ commit = $null; status = 'running'; startedAt = [DateTime]::UtcNow.ToString('o'); stage = 'preflight' }
+$report = [ordered]@{ commit = $null; status = 'running'; startedAt = [DateTime]::UtcNow.ToString('o'); stage = 'preflight'; step = $null }
 try {
     if (!$IsWindows) { throw 'The current Maestro host tests require Windows.' }
     $report.commit = (& git -C $root rev-parse HEAD)

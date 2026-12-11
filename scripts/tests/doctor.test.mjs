@@ -68,3 +68,30 @@ test('preflight distinguishes rejected input from a transport failure', async t 
   assert.equal(unknown.readiness, 'unknown');
   assert.equal(unknown.checks.find(check => check.name === 'preflight').code, 'PREFLIGHT_UNCONFIRMED');
 });
+
+test('a usable CLI is ready without auto-detected HDC, and an explicit HDC check still fails', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'doctor-host-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'lib'));
+  await writeFile(path.join(root, 'lib', 'fixture.jar'), '');
+  const execTool = async tool => {
+    if (tool === 'fixture-java') return { stdout: '', stderr: 'openjdk version "17.0.10"' };
+    throw new Error('No HDC in the fixture');
+  };
+  t.mock.method(AgentClient, 'spawn', () => ({
+    async request(method) {
+      assert.equal(method, 'agent.describe');
+      return { data: { methods: ['agent.preflight'] } };
+    },
+    async close() {},
+  }));
+  const options = { java: 'fixture-java', 'cli-dir': root };
+  const host = await inspect(options, execTool);
+  assert.equal(host.readiness, 'ready');
+  assert.equal(host.checks.find(check => check.code === 'HDC_UNAVAILABLE').required, false);
+  for (const required of [{ hdc: 'missing-hdc' }, { device: 'fixture-device' }]) {
+    const result = await inspect({ ...options, ...required }, execTool);
+    assert.equal(result.readiness, 'blocked');
+    assert.equal(result.checks.find(check => check.code === 'HDC_REQUIRED').required, true);
+  }
+});

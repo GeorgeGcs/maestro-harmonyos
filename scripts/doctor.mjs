@@ -15,13 +15,14 @@ const help = `Usage: node scripts/doctor.mjs --cli-dir <distribution> [--device 
   --module <name>       Optional launch module
   --command <name>      Repeatable; defaults to launchApp, tapOn and assertVisible
   --json                Print structured results
-Without --device, only the host tools and CLI are checked.
+Without --device, Java and the CLI are required. HDC is checked and reported,
+and is required only with --device or an explicit --hdc.
 Exit status: 0 ready for the requested scope, 1 blocked, 2 unknown.
 `;
 
 export async function inspect(options, execTool = exec) {
   const checks = [];
-  const add = (name, status, code, message) => checks.push({ name, required: true, status, code, message });
+  const add = (name, status, code, message, required = true) => checks.push({ name, required, status, code, message });
   const java = options.java ?? (process.env.JAVA_HOME
     ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java');
   const hdc = options.hdc ?? (process.env.MAESTRO_HARMONYOS_HDC || 'hdc');
@@ -46,8 +47,10 @@ export async function inspect(options, execTool = exec) {
   if (javaVersion && Number(javaVersion[1]) >= 17) add('java', 'passed', 'JAVA_READY', `Java ${javaVersion[1]}.`);
   else add('java', 'failed', 'JAVA_REQUIRED', 'Set JAVA_HOME or --java to a working Java 17+ launcher.');
 
-  if (hdcProbe.status === 'fulfilled') add('hdc', 'passed', 'HDC_READY', hdcProbe.value);
-  else add('hdc', 'failed', 'HDC_REQUIRED', 'Set --hdc to the native HDC executable in DevEco SDK toolchains.');
+  const hdcRequired = !!options.device || options.hdc !== undefined;
+  if (hdcProbe.status === 'fulfilled') add('hdc', 'passed', 'HDC_READY', hdcProbe.value, hdcRequired);
+  else add('hdc', 'failed', hdcRequired ? 'HDC_REQUIRED' : 'HDC_UNAVAILABLE',
+    'Set --hdc to the native HDC executable in DevEco SDK toolchains.', hdcRequired);
 
   if (cliFiles.status !== 'fulfilled' || !cliFiles.value.some(file => file.endsWith('.jar'))) {
     add('cli', 'failed', 'CLI_REQUIRED', 'Set --cli-dir to the extracted HarmonyOS CLI directory containing lib/.');

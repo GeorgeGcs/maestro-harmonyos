@@ -15,7 +15,7 @@
 | `component-collection-button.png` | `screenshots/devices/button.png` |
 | `component-collection-warning-popup.png` | `screenshots/devices/warning_popup.png` |
 
-来源为 [HarmonyOS_Samples/component-collection](https://gitee.com/harmonyos_samples/component-collection) 的本地参考源码，提交 `38a78a4aedfbf332ecc5da768b55d28d416474f0`；图片与该副本逐字节一致。该提交尚未与官方远端独立核对，详见[示例说明](../../examples/component-collection/README.md)。
+两张图均与本地参考源码中的原图逐字节一致。参考副本的提交号 `38a78a4aedfbf332ecc5da768b55d28d416474f0` 已与官方仓库核对。 [官方固定提交](https://atomgit.com/HarmonyOS_Samples/component-collection/commit/38a78a4aedfbf332ecc5da768b55d28d416474f0) · [示例说明](../../examples/component-collection/README.md)
 
 原项目版权声明为 `Copyright (c) 2023 Huawei Device Co., Ltd. All rights reserved.`，采用 Apache License 2.0。本目录保留原文 [LICENSE](LICENSE)。
 

@@ -92,7 +92,8 @@ function Close-DeviceReservation {
 
 function Select-RegisteredDevice {
     param([string]$Inventory, [string]$DeviceStateDirectory, [string]$ProjectRoot,
-        [string]$Kind, [string]$System, [int]$MinApi, [int]$MaxApi, [int]$WaitSeconds, [string]$DiagnosticsRoot)
+        [string]$Kind, [string]$System, [int]$MinApi, [int]$MaxApi, [int]$WaitSeconds, [string]$DiagnosticsRoot,
+        [string[]]$ExcludeDeviceIds)
     $inventoryPath = (Get-Item -LiteralPath $Inventory -ErrorAction Stop).FullName
     $state = (Get-Item -LiteralPath $DeviceStateDirectory -ErrorAction Stop).FullName
     $lib = Join-Path $ProjectRoot '.upstream/maestro/maestro-cli/build/install/maestro/lib'
@@ -105,6 +106,7 @@ function Select-RegisteredDevice {
     if ($System) { $option += @('--system', $System) }
     if ($MinApi -gt 0) { $option += @('--min-api', [string]$MinApi) }
     if ($MaxApi -gt 0) { $option += @('--max-api', [string]$MaxApi) }
+    foreach ($id in $ExcludeDeviceIds) { $option += @('--exclude-device', $id) }
     $analytics = $env:MAESTRO_CLI_NO_ANALYTICS
     try {
         $env:MAESTRO_CLI_NO_ANALYTICS = '1'
@@ -142,4 +144,35 @@ function Select-RegisteredDevice {
         } catch { $reason += ' The local device-pool diagnostic could not be saved.' }
     }
     throw $reason
+}
+
+function Open-RegisteredDeviceReservation {
+    param([string]$Inventory, [string]$DeviceStateDirectory, [string]$ProjectRoot, [string]$ArtifactsRoot,
+        [string]$Kind, [string]$System, [int]$MinApi, [int]$MaxApi, [int]$WaitSeconds)
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    $excluded = [Collections.Generic.List[string]]::new()
+    $remaining = $WaitSeconds
+    do {
+        $deviceId = Select-RegisteredDevice $Inventory $DeviceStateDirectory $ProjectRoot $Kind $System $MinApi $MaxApi $remaining `
+            -DiagnosticsRoot $ArtifactsRoot -ExcludeDeviceIds $excluded.ToArray()
+        if ($excluded.Contains($deviceId)) { throw 'The device pool returned a previously excluded candidate.' }
+        $candidate = $null
+        try {
+            $candidate = Open-DeviceReservation -DeviceId $deviceId -DeviceStateDirectory $DeviceStateDirectory `
+                -ProjectRoot $ProjectRoot -ArtifactsRoot $ArtifactsRoot
+        } catch {
+            $failure = $_.Exception.GetBaseException()
+            if ($failure -isnot [IO.IOException] -or ($failure.HResult -band 0xffff) -notin 32, 33) { throw }
+        }
+        if ($candidate) {
+            if (!$candidate.State -or $candidate.State.state -eq 'released') { return $candidate }
+            Close-DeviceReservation $candidate
+        }
+        $excluded.Add($deviceId)
+        # With no polling budget, one fresh probe can choose a different candidate.
+        if ($WaitSeconds -gt 0) {
+            $remaining = [int][Math]::Floor($WaitSeconds - $elapsed.Elapsed.TotalSeconds)
+        }
+    } while (($WaitSeconds -eq 0 -and $excluded.Count -eq 1) -or ($remaining -gt 0 -and $excluded.Count -lt 32))
+    throw 'Device allocation did not obtain a reservation. No device was dispatched.'
 }

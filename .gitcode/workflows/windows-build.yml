@@ -3,6 +3,8 @@ name: Windows 构建与主机回归
 on:
   push:
     branches: [main, 'feat/ci-*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,11 +24,15 @@ jobs:
         with:
           node-version: '22'
       - name: 构建 CLI 和 VSIX 并执行回归
+        id: build
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/ci/build-windows.ps1
+        run: |
+          $outputDirectory = "artifacts/ci-host-$([guid]::NewGuid().ToString('N'))"
+          Add-Content -LiteralPath $env:ATOMGIT_OUTPUT -Value "output_dir=$outputDirectory" -Encoding utf8NoBOM
+          ./scripts/ci/build-windows.ps1 -OutputDirectory $outputDirectory
       - name: 保存构建结果与测试报告
-        if: ${{ always() }}
+        if: ${{ always() && steps.build.outputs.output_dir != '' }}
         uses: upload-artifact
         with:
           name: windows-build
-          path: artifacts/ci-host/
+          path: ${{ steps.build.outputs.output_dir }}/

@@ -16,7 +16,29 @@ export function systemPath(file) {
   const target = readlinkSync(alias);
   return target === 'private' + alias || target === '/private' + alias ? '/private' + absolute : absolute;
 }
-export const key = file => process.platform === 'win32' ? path.resolve(file).toLowerCase() : systemPath(file);
+// Windows keeps an 8.3 alias for many directory names: os.tmpdir() under an Administrator
+// profile returns C:\Users\ADMINI~1\..., while fs.realpath and PowerShell report the long
+// spelling of the same directory. Expand the deepest existing prefix so both spellings share
+// one identity; components that do not exist yet stay as written. Never expand through a
+// reparse point: noLinks() must still see the written spelling of every link.
+function windowsPath(file) {
+  const absolute = path.resolve(file), missing = [];
+  let existing = null;
+  for (let current = absolute; ; current = path.dirname(current)) {
+    let entry = null;
+    try { entry = lstatSync(current, { throwIfNoEntry: false }); } catch { entry = null; }
+    if (entry) {
+      if (entry.isSymbolicLink()) return absolute;
+      if (existing === null) existing = current;
+    } else {
+      missing.unshift(path.basename(current));
+    }
+    if (path.dirname(current) === current) break;
+  }
+  return existing ? path.join(realpathSync.native(existing), ...missing) : absolute;
+}
+export const physicalPath = file => process.platform === 'win32' ? windowsPath(file) : systemPath(file);
+export const key = file => process.platform === 'win32' ? windowsPath(file).toLowerCase() : systemPath(file);
 export const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && key(a) === key(b);
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;

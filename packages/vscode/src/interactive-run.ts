@@ -8,6 +8,9 @@ import { localFile, record } from './replay-evidence';
 export interface RunRequest { root: string; tools: ToolSettings; connection: Connection; input: ReplayInput }
 export type RunStatus = '正在启动' | '正在执行' | '正在停止' | '通过' | '失败' | '已停止' | '结果未确认';
 
+const startupStopGraceMs = 5_000;
+const runningStopGraceMs = 45_000;
+
 export class InteractiveRun {
   status: RunStatus = '正在启动';
   progress: RunProgress = { flows: [], steps: [] };
@@ -70,8 +73,10 @@ export class InteractiveRun {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.releaseConfirmed = !this.spawned;
-      if (this.spawned) this.status = '结果未确认';
-      else if (this.startup.signal.aborted) this.status = '已停止';
+      if (this.spawned) {
+        this.status = '结果未确认';
+        this.failureReason = message;
+      } else if (this.startup.signal.aborted) this.status = '已停止';
       else {
         this.status = '失败';
         this.failureReason = message;
@@ -89,19 +94,26 @@ export class InteractiveRun {
 
   async stop(): Promise<void> {
     if (!this.active || this.stopping) return;
-    if (this.status === '正在启动') this.startup.abort();
-    else if (this.attempt) {
-      await this.createControl('stop');
-      if (!this.active || this.stopping) return;
-      // A starting CLI may never advertise interactive control. Give it time to consume the stop file.
-      if (!this.canStop) this.stopDeadline = setTimeout(() => {
-        if (this.active && !this.canStop) this.startup.abort();
-      }, 5000);
-    }
-    if (!this.active) return;
+    const starting = this.status === '正在启动';
     this.stopping = true;
     this.status = '正在停止';
     this.change();
+    if (starting) this.startup.abort();
+    else if (this.attempt) {
+      const readyAtStop = this.canStop;
+      const expire = () => {
+        if (this.active) this.startup.abort(new Error('等待回放停止超时，设备释放未确认。'));
+      };
+      this.stopDeadline = setTimeout(() => {
+        if (!this.active) return;
+        // Initialization may complete while a stop is pending. Keep a bounded grace period in that case too.
+        if (!readyAtStop && this.canStop) this.stopDeadline = setTimeout(expire, runningStopGraceMs - startupStopGraceMs);
+        else expire();
+      }, readyAtStop ? runningStopGraceMs : startupStopGraceMs);
+      await this.createControl('stop').catch(error => {
+        this.log(`写入停止请求失败（${error instanceof Error ? error.message : error}）。\n`);
+      });
+    }
   }
 
   async syncPreview(): Promise<void> {

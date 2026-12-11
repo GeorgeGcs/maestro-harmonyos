@@ -73,9 +73,9 @@ Write-Output '已返回外层构建'
 
 工作流位于 [`.gitcode/workflows`](../.gitcode/workflows/)。需要仓库开通 Action，并在仓库的 Runner 列表确认所用 Windows 标签可调度。下面两份配置仍需用实际远端作业验证。
 
-**主机构建**在 Windows runner 上以 JDK 17 和 Node 22 执行，可手动运行，也会响应 `main` 和 `feat/ci-*` 的推送。入口从新检出回放固定补丁，跑鸿蒙 JVM 测试，构建并启动 CLI，执行插件测试并打包 VSIX。AtomGit 工作流将所有产物归档为 `windows-build`。若仓库的托管资源池没有 Windows，可将主机 job 的标签指向已注册的 Windows runner，使用同一个 PowerShell 入口。
+**主机构建**在 Windows runner 上以 JDK 17 和 Node 22 执行。触发入口包括手动派发、`main` 和 `feat/ci-*` 的推送，以及目标为 `main` 的 PR。入口从新检出回放固定补丁，跑鸿蒙 JVM 测试，构建并启动 CLI，执行插件测试并打包 VSIX。AtomGit 将本次构建目录归档为 `windows-build`。若托管资源池没有 Windows，可为主机构建分配单独的 Windows runner。
 
-**设备冒烟**由维护者手动派发。使用能够连接 HDC 的专用 Windows runner，标签包含 `self-hosted`、`Windows` 和 `maestro-harmonyos-device`，仅运行可信提交。确认已准备专用设备和套件后，将仓库变量 `MAESTRO_WINDOWS_DEVICE_CI_ENABLED` 设为 `true`。Runner 进程应使用同一 Windows 账户，并为每次构建提供干净的 checkout。安装 JDK 17、Node 22.12+、PowerShell 7 和 HDC，在 runner 账户环境中设置以下变量。
+**设备冒烟**由维护者在私有 CI 仓库的 `main` 分支手动派发。使用能够连接 HDC 的专用 Windows runner，标签包含 `self-hosted`、`Windows` 和 `maestro-harmonyos-device`。确认已准备专用设备和套件后，将仓库变量 `MAESTRO_WINDOWS_DEVICE_CI_ENABLED` 设为 `true`。Runner 进程应使用同一 Windows 账户，并为每次构建提供干净的 checkout。安装 JDK 17、Node 22.12+、PowerShell 7 和 HDC，在 runner 账户环境中设置以下变量。
 
 | 变量 | 内容 |
 | --- | --- |
@@ -224,7 +224,7 @@ pwsh -NoProfile -File scripts/ci/run-device-suite.ps1 `
 }
 ```
 
-`kind` 可用 `phone`、`tablet`、`emulator`，`system` 可用 `harmonyos`、`openharmony`。选取时核对 HDC 连接、设备系统和 API、Maestro 会话锁及 CI 持久状态。设备上相关属性无法识别时，仍可显式指定已核对的设备。使用 `-DeviceWaitSeconds` 为等待留出预算，最多 120 秒。选中后，现有 CI 预留与执行核验照常生效。
+`kind` 可用 `phone`、`tablet`、`emulator`，`system` 可用 `harmonyos`、`openharmony`。选取时核对 HDC 连接、设备系统和 API、Maestro 会话锁及 CI 持久状态。设备上相关属性无法识别时，仍可显式指定已核对的设备。`-DeviceWaitSeconds` 最多为 120 秒。设为 0 时查询一轮，遇到预约竞争可再查询一次其他候选。正数预算下，发现、属性核对及改选使用剩余时间，取得独占预约后才派发。
 
 CI 和鸿测 Worker 在同一主机账号下运行时，指向同一个已创建的 `DeviceStateDirectory`。鸿测在本机配置中设置 `device_state_directory`，显式选设备也会读取这个目录。使用自动选取时，另配置 `device_pool` 并在任务能力查询传入 `target_id=pool`。设备选择后按该设备的指纹审批；CLI 在获得会话锁后再次核对有效占用。恢复仍按下文的两层状态处理。
 
@@ -236,6 +236,7 @@ CI 和鸿测 Worker 在同一主机账号下运行时，指向同一个已创建
 
 | 参数 | 默认 | 含义 |
 | --- | --- | --- |
+| `DeviceWaitSeconds` | 0 | 自动选取设备时的等待预算，最多 120 秒；未取得预约前也会占用作业预算 |
 | `TerminationWaitSeconds` | 5 | 终止本次 Java 后确认退出的等待上限 |
 | `OutputDrainSeconds` | 5 | Java 退出后等待输出管道结束的上限 |
 | `VerificationTimeoutSeconds` | 30 | 每次元数据校验的上限；启用视频时，质量步骤另加冻结的 videoPolicy 总预算 |
@@ -244,7 +245,8 @@ CI 和鸿测 Worker 在同一主机账号下运行时，指向同一个已创建
 配置平台预算时，入口要求：
 
 ```text
-JobTimeoutSeconds > RunTimeoutSeconds
+JobTimeoutSeconds > DeviceWaitSeconds
+                  + RunTimeoutSeconds
                   + TerminationWaitSeconds
                   + OutputDrainSeconds
                   + 4 × VerificationTimeoutSeconds
@@ -252,7 +254,7 @@ JobTimeoutSeconds > RunTimeoutSeconds
                   + 60
 ```
 
-默认校验、终止和输出等待参数下，600 秒执行预算要求作业预算大于 790 秒；使用上面 330 秒的视频策略时须大于 1120 秒。视频预算不足会在派发前拒绝。额外 60 秒用于启动和归档余量；真实平台还需按构建与上传耗时增加预算。该参数不会改变平台自身的硬超时。
+`DeviceWaitSeconds` 为 0、校验、终止和输出等待取默认值时，600 秒执行预算要求作业预算大于 790 秒；使用上面 330 秒的视频策略时须大于 1120 秒。启用设备等待（例如 120 秒）后按同一公式叠加，两项门槛分别为 910 秒和 1240 秒。视频预算不足会在派发前拒绝。额外 60 秒用于启动和归档余量；真实平台还需按构建与上传耗时增加预算。该参数不会改变平台自身的硬超时。
 
 `run-device-job.ps1` 也用这个预算限制其启动的套件进程。到期仍未返回时，结束该进程树并报告设备释放未确认，保留持久占用记录供后续核对。套件 stdout 和 stderr 分别写入 runner 私有运行目录；设备池返回无效响应时，该目录也保存本次设备池的 stdout。
 

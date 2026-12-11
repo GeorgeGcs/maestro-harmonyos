@@ -37,14 +37,16 @@ function Read-State {
     return $null
 }
 function Invoke-Fixture {
-    param([string]$Mode, [string]$Device = 'fixture-a', [switch]$Recover, [string[]]$Extra = @(), [string]$ArtifactOverride)
+    param([string]$Mode, [string]$Device = 'fixture-a', [switch]$Recover, [string[]]$Extra = @(), [string]$ArtifactOverride, [switch]$Inventory)
     $env:CI_FIXTURE_MODE = $Mode
-    $arguments = @('-NoProfile', '-File', (Join-Path $fixture 'scripts/ci/run-device-suite.ps1'), '-DeviceId', $Device,
-        '-DeviceStateDirectory', $stateRoot, '-RecoveryRoot', $recoveryRoot)
-    if ($Recover) { $arguments += @('-ReconcileOnly', '-RecoveryReportPath', (Join-Path $testRoot ($Device + '.response.json'))) }
+    if ($Inventory) { $env:CI_FIXTURE_POOL = '1' } else { Remove-Item -LiteralPath 'Env:CI_FIXTURE_POOL' -ErrorAction SilentlyContinue }
+    $arguments = @('-NoProfile', '-File', (Join-Path $fixture 'scripts/ci/run-device-suite.ps1'), '-DeviceStateDirectory', $stateRoot, '-RecoveryRoot', $recoveryRoot)
+    if ($Recover) { $arguments += @('-ReconcileOnly', '-RecoveryReportPath', (Join-Path $testRoot ($Device + '.response.json')), '-DeviceId', $Device) }
     else {
         $outputRoot = if ($ArtifactOverride) { $ArtifactOverride } else { Join-Path $testRoot 'outputs' }
         $arguments += @('-SuiteManifest', (Join-Path $fixture 'suite.json'), '-ArtifactsRoot', $outputRoot, '-RunTimeoutSeconds', '5')
+        if ($Inventory) { $arguments += @('-DeviceInventory', (Join-Path $fixture 'pool-inventory.json')) }
+        else { $arguments += @('-DeviceId', $Device) }
     }
     $arguments += $Extra
     $savedPreference = $ErrorActionPreference
@@ -75,6 +77,16 @@ try {
         'examples/agent-client/evidence.mjs', 'examples/agent-client/client.mjs')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot $file) -Destination (Join-Path $fixture $file)
     }
+    # The fake device pool answers from the temporary checkout only; production has no bypass.
+    [IO.File]::AppendAllText((Join-Path $fixture 'scripts/ci/device-reservation.ps1'), @'
+if ($env:CI_FIXTURE_POOL -eq '1') {
+    function Select-RegisteredDevice {
+        param($Inventory, $Directory, $Project, $Kind, $System, $Min, $Max, $Wait, $DiagnosticsRoot, [string[]]$ExcludeDeviceIds)
+        return 'fixture-pool-device'
+    }
+}
+'@, $utf8)
+    Write-TestFile (Join-Path $fixture 'pool-inventory.json') (@{ schemaVersion = 1; devices = @(@{ id = 'fixture-pool-device'; kind = 'phone'; system = 'harmonyos'; api = 26 }) } | ConvertTo-Json -Depth 4)
     Write-TestFile (Join-Path $fixture 'flow.yaml') "appId: org.example.fixture`nname: fixture`n---`n- launchApp`n"
     Write-TestFile (Join-Path $fixture 'upstream.lock.json') (@{ commit = ('2' * 40) } | ConvertTo-Json)
     $patchPath = Join-Path $fixture 'patches/maestro/0001-harmonyos-host.patch'
@@ -254,6 +266,33 @@ if(input.mode==='video-decoder-change') await fs.appendFile(path.join(root,'fixt
     Write-TestFile (Join-Path $testRoot 'fixture.mjs') $nodeFixture
 
     if (-not $VideoOnly) {
+    & {
+        . (Join-Path $projectRoot 'scripts/ci/device-reservation.ps1')
+        function Select-RegisteredDevice {
+            param($Inventory, $Directory, $Project, $Kind, $System, $Min, $Max, $Wait, $DiagnosticsRoot, [string[]]$ExcludeDeviceIds)
+            if (!$ExcludeDeviceIds) { return 'pool-contended' }
+            Assert-Test ($ExcludeDeviceIds.Count -eq 1 -and $ExcludeDeviceIds[0] -ceq 'pool-contended') 'Pool did not exclude the contended candidate.'
+            return 'pool-free'
+        }
+        $held = Open-DeviceReservation -DeviceId 'pool-contended' -DeviceStateDirectory $stateRoot -ProjectRoot $fixture
+        $selected = $null
+        try {
+            $selected = Open-RegisteredDeviceReservation 'fixture-inventory' $stateRoot $fixture
+            Assert-Test ($selected.DeviceId -ceq 'pool-free' -and $null -ne $held.Lock) 'A reservation race prevented selecting another idle device.'
+        } finally {
+            if ($selected) { Close-DeviceReservation $selected }
+            Close-DeviceReservation $held
+        }
+        Write-TestFile $held.StatePath '{"unexpected":"persist this invalid record"}'
+        try {
+            $failure = $null
+            try { Open-RegisteredDeviceReservation 'fixture-inventory' $stateRoot $fixture | Out-Null }
+            catch { $failure = $_.Exception.Message }
+            Assert-Test ($failure -match 'state is invalid' -and (Get-Content -LiteralPath $held.StatePath -Raw) -match 'persist this invalid record') 'Invalid reservation state was treated as contention.'
+        } finally { [IO.File]::Delete($held.StatePath) }
+    }
+    $passed++
+
     $suite.schemaVersion = 1
     Write-TestFile $suitePath ($suite | ConvertTo-Json -Depth 8)
     try {
@@ -426,6 +465,14 @@ if(input.mode==='video-decoder-change') await fs.appendFile(path.join(root,'fixt
     $legacyBudget = Invoke-Fixture 'passed' 'fixture-budget-150' -Extra @('-JobTimeoutSeconds','150')
     Assert-Test ($legacyBudget.ExitCode -ne 0 -and $null -eq $legacyBudget.State -and
         @(Get-Content -LiteralPath (Join-Path $testRoot 'calls.log')).Count -eq $callsBeforeBudget) 'The old job budget dispatched despite the new 195-second minimum.'
+    $passed++
+    $callsAfterLegacy = @(Get-Content -LiteralPath (Join-Path $testRoot 'calls.log')).Count
+    $poolBudget = Invoke-Fixture 'passed' 'fixture-pool-device' -Inventory -Extra @('-DeviceWaitSeconds','30','-JobTimeoutSeconds','225')
+    Assert-Test ($poolBudget.ExitCode -ne 0 -and $null -eq $poolBudget.State -and
+        @(Get-Content -LiteralPath (Join-Path $testRoot 'calls.log')).Count -eq $callsAfterLegacy) 'A job budget that ignores the device wait dispatched a pool run.'
+    $passed++
+    $poolOk = Invoke-Fixture 'passed' 'fixture-pool-device' -Inventory -Extra @('-DeviceWaitSeconds','30','-JobTimeoutSeconds','226')
+    Assert-Test ($poolOk.ExitCode -eq 0 -and $poolOk.State.state -eq 'released' -and $poolOk.State.execution -eq 'passed') ('A pool run with the device wait inside the job budget failed: ' + $poolOk.Output)
     $passed++
     $alias = Join-Path $testRoot 'artifact-alias'
     $junctionCreated = $false

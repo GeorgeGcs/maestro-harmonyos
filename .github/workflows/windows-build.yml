@@ -26,33 +26,32 @@ jobs:
         with:
           node-version: '22'
       - name: Build CLI and VSIX and run host tests
+        id: build
         shell: pwsh
         run: |
-          $tempDirectory = Join-Path $env:RUNNER_TEMP 'maestro-host'
+          $runKey = [guid]::NewGuid().ToString('N')
+          $outputDirectory = "artifacts/ci-host-$runKey"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "output_dir=$outputDirectory" -Encoding utf8NoBOM
+          $tempDirectory = Join-Path $env:RUNNER_TEMP "maestro-host-$runKey"
           $null = New-Item -ItemType Directory -Path $tempDirectory
           $env:TEMP = $tempDirectory
           $env:TMP = $tempDirectory
-          ./scripts/ci/build-windows.ps1
+          ./scripts/ci/build-windows.ps1 -OutputDirectory $outputDirectory
       - name: Report failed build stage
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.build.outputs.output_dir != '' }}
         shell: pwsh
+        env:
+          BUILD_OUTPUT: ${{ steps.build.outputs.output_dir }}
         run: |
-          $reportPath = 'artifacts/ci-host/host-job.json'
-          if (Test-Path -LiteralPath $reportPath) {
+          $reportPath = Join-Path $env:BUILD_OUTPUT 'host-job.json'
+          if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
             $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-            $message = "Stage $($report.stage): $($report.error)"
-            $logName = switch ($report.stage) {
-              'source-fork' { 'source-fork' }
-              'host-tests' { 'host-tests' }
-              'driver-orchestration-tests' { 'driver-orchestration-tests' }
-              'flow-cli-tests' { 'flow-cli-tests' }
-              'script-agent-tests' { 'script-agent-tests' }
-              'extension' { ($report.error -split ' ', 2)[0] }
-              'cli' { ($report.error -split ' ', 2)[0] }
-            }
-            if ($logName -match '^[a-z][a-z0-9-]+$') {
-              $logPath = Join-Path 'artifacts/ci-host' "$logName.log"
-              if (Test-Path -LiteralPath $logPath) {
+            $step = $report.step
+            $phase = if ($step) { "$($report.stage)/$step" } else { $report.stage }
+            $message = "Stage ${phase}: $($report.error)"
+            if ($step -cmatch '\A[a-z][a-z0-9-]*\z') {
+              $logPath = Join-Path $env:BUILD_OUTPUT "$step.log"
+              if (Test-Path -LiteralPath $logPath -PathType Leaf) {
                 $detail = Get-Content -LiteralPath $logPath -Tail 100 |
                   Select-String -Pattern '(^e: |error|Exception|Could not |Caused by:| FAILED|failed|timed out|^not ok)' |
                   Select-Object -Last 12 -ExpandProperty Line
@@ -63,25 +62,25 @@ jobs:
             Write-Output "::error::$escaped"
           }
       - name: Upload Windows build evidence
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outputs.output_dir != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-evidence
           path: |
-            artifacts/ci-host/
-            !artifacts/ci-host/maestro-harmonyos-cli.zip
-            !artifacts/ci-host/*.vsix
+            ${{ steps.build.outputs.output_dir }}/
+            !${{ steps.build.outputs.output_dir }}/maestro-harmonyos-cli.zip
+            !${{ steps.build.outputs.output_dir }}/*.vsix
       - name: Upload Windows CLI
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-cli
-          path: artifacts/ci-host/maestro-harmonyos-cli.zip
+          path: ${{ steps.build.outputs.output_dir }}/maestro-harmonyos-cli.zip
           compression-level: 0
           if-no-files-found: error
       - name: Upload VS Code extension
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-vsix
-          path: artifacts/ci-host/*.vsix
+          path: ${{ steps.build.outputs.output_dir }}/*.vsix
           compression-level: 0
           if-no-files-found: error

@@ -8,7 +8,7 @@ import { javaExecutable } from '../validation/static-flows.mjs';
 import { freezePlan, minimumCount, checkFrozen } from '../validation/plan.mjs';
 import { dispatch, startBatch, importBatch, finishPlan, reviewPlan } from '../validation/main.mjs';
 import { verifyTrace } from '../validation/retry-evidence.mjs';
-import { hash, hashFile, readJson } from '../validation/io.mjs';
+import { hash, hashFile, physicalPath, readJson, samePath } from '../validation/io.mjs';
 import { fixturePlan, fixtureRuntime, fixturePreparation, writeMatrixFixture, traceFixture, json } from './validation-fixture.mjs';
 
 test('static Flow inspection resolves Java from the supplied Windows PATH', { skip: process.platform !== 'win32' }, async t => {
@@ -17,7 +17,9 @@ test('static Flow inspection resolves Java from the supplied Windows PATH', { sk
   const executable = path.join(directory, 'java.exe');
   await fs.writeFile(executable, '');
   const environment = { SystemRoot: process.env.SystemRoot, PATH: [directory, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter) };
-  assert.equal(await javaExecutable(environment), executable);
+  const resolved = await javaExecutable(environment);
+  assert.ok(samePath(resolved, executable), 'Java from a Windows PATH entry must identify the same executable.');
+  assert.equal(resolved, physicalPath(executable), 'Java resolution must report the physical spelling of the PATH entry.');
 });
 
 async function setup(t, options = {}, modify = () => {}) {

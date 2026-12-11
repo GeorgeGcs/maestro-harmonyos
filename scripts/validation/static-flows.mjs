@@ -2,17 +2,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { atomicJson, canonical, hashFile, key, requireValue, samePath } from './io.mjs';
+import { atomicJson, canonical, hashFile, key, physicalPath, requireValue, samePath } from './io.mjs';
 import { readMetadata } from '../ci/snapshot-build.mjs';
 
 const execute = promisify(execFile);
 
 export async function javaExecutable(environment) {
-  if (environment.JAVA_HOME) return path.resolve(environment.JAVA_HOME, 'bin/java.exe');
+  if (environment.JAVA_HOME) return physicalPath(path.resolve(environment.JAVA_HOME, 'bin/java.exe'));
   const { stdout } = await execute('where.exe', ['java.exe'], { env: environment, windowsHide: true, timeout: 10000, maxBuffer: 65536 });
   const file = stdout.trim().split(/\r?\n/)[0];
   requireValue(file && path.isAbsolute(file), 'A direct JDK 17+ Java executable is required; configure JAVA_HOME.');
-  return file;
+  // where.exe expands 8.3 short PATH entries, PowerShell keeps them: return the physical
+  // spelling so both resolvers describe the same executable identically.
+  return physicalPath(file);
 }
 
 /** Parse frozen Flow inputs with the installed Maestro reader without executing commands or scripts. */
