@@ -13312,10 +13312,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..4d768e6
+index 0000000..32618ba
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,778 @@
+@@ -0,0 +1,800 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -13843,10 +13843,18 @@ index 0000000..4d768e6
 +        recordingFailure?.let { throw it }
 +        check(recording == null) { "This driver already owns a recording" }
 +        val host = config.hostRecordingFfmpeg?.let {
++            // Seed the timeline synchronously, including short recordings and consecutive segments.
++            // Acquire before allocating the encoder queue so a failed capture leaves no writer behind.
++            val first = query { device.previewFrame(frameTimeout()) }
++            if (!isFrame(first)) throw HdcException("Invalid first frame for host recording.")
 +            HarmonyOSHostFrameRecording(
 +                out, it, config.recordingMaxDuration, config.recordingMaxBytes, config.recordingStopTimeout,
 +                deduplicateFrames = config.hostRecordingDeduplicateFrames,
-+            )
++            ).also { recording ->
++                val frame = HarmonyOSScreenFrame(first)
++                recording.offer(frame)
++                if (preview != null) pendingFrame.set(frame)
++            }
 +        }
 +        try {
 +            val current = host ?: transport.withLock { device.startScreenRecording(out, config) }
@@ -13857,7 +13865,8 @@ index 0000000..4d768e6
 +                    synchronized(this@HarmonyOSDriver) {
 +                        if (closed) return
 +                        closed = true
-+                        if (host != null) hostRecording = null
++                        // Complete any in-flight sample before sealing the current segment.
++                        if (host != null) transport.withLock { hostRecording = null }
 +                        try {
 +                            if (host != null) current.close() else transport.withLock { current.close() }
 +                        } catch (error: Throwable) {
@@ -13909,24 +13918,36 @@ index 0000000..4d768e6
 +        }
 +    }
 +
++    private fun frameTimeout() = minOf(config.commandTimeout, Duration.ofSeconds(3))
++    private fun isFrame(bytes: ByteArray) = bytes.size in 8..8 * 1024 * 1024 &&
++        bytes.copyOf(8).contentEquals(PNG_SIGNATURE)
++
 +    private fun sampleFrame() {
 +        if (!opened || queryFailure != null) return
 +        val viewer = preview?.takeIf { it.wantsFrame() }
 +        val recorder = hostRecording?.takeIf { it.wantsFrame() }
 +        if (viewer == null && recorder == null) return
-+        val saved = pendingFrame.getAndSet(null)?.takeIf { System.nanoTime() - it.capturedAt <= 2_000_000_000 }
++        // Explicit screenshots already went to the encoder while the transport was held.
++        val saved = if (viewer == null) null else pendingFrame.getAndSet(null)
++            ?.takeIf { System.nanoTime() - it.capturedAt <= 2_000_000_000 }
 +        val frame = saved ?: try {
-+            if (!transport.tryLock(0, TimeUnit.NANOSECONDS)) return
++            // Only an active, overdue recording may queue briefly behind foreground I/O.
++            // The fair lock still serializes every command and lets waiting actions go first.
++            if (!transport.tryLock(if (recorder?.sampleDue() == true) 500L else 0L, TimeUnit.MILLISECONDS)) return
 +            try {
-+                if (!opened || queryFailure != null || System.nanoTime() - lastForegroundIo < 350_000_000) return
++                if (!opened || queryFailure != null) return
++                val active = recorder?.takeIf { hostRecording === it && it.wantsFrame() }
++                if (active == null && (viewer == null || preview !== viewer)) return
++                if (System.nanoTime() - lastForegroundIo < 350_000_000 && active?.sampleDue() != true) return
 +                val bytes = try {
-+                    device.previewFrame(minOf(config.commandTimeout, Duration.ofSeconds(3)))
++                    device.previewFrame(frameTimeout())
 +                } catch (error: HdcTimeoutException) {
 +                    // Like an explicit screenshot, a timed-out command may still be running remotely.
 +                    queryFailure = error
 +                    throw error
 +                }
-+                HarmonyOSScreenFrame(bytes)
++                if (!isFrame(bytes)) return
++                HarmonyOSScreenFrame(bytes).also { active?.offer(it) }
 +            } finally {
 +                transport.unlock()
 +            }
@@ -13936,9 +13957,6 @@ index 0000000..4d768e6
 +            Thread.currentThread().interrupt()
 +            return
 +        }
-+        if (frame.bytes.size !in 8..8 * 1024 * 1024 ||
-+            !frame.bytes.copyOf(8).contentEquals(PNG_SIGNATURE)) return
-+        recorder?.offer(frame)
 +        if (viewer != null && preview === viewer) viewer.publish(frame.bytes)
 +    }
 +
@@ -13995,7 +14013,11 @@ index 0000000..4d768e6
 +        return query {
 +            val bytes = device.screenshot(timeout)
 +            val image = decodeScreenshot(bytes)
-+            if (frameSampler != null && (preview != null || hostRecording != null)) pendingFrame.set(HarmonyOSScreenFrame(bytes))
++            if ((preview != null || hostRecording != null) && isFrame(bytes)) {
++                val frame = HarmonyOSScreenFrame(bytes)
++                hostRecording?.offer(frame)
++                if (preview != null) pendingFrame.set(frame)
++            }
 +            Screenshot(bytes, image)
 +        }
 +    }
@@ -14407,10 +14429,10 @@ index 0000000..efbe1dd
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt
 new file mode 100644
-index 0000000..beebe3d
+index 0000000..e277c62
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSHostFrameRecording.kt
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,172 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.ScreenRecording
@@ -14449,6 +14471,7 @@ index 0000000..beebe3d
 +    private val frames = mutableListOf<Pair<String, Long>>()
 +    private var savedBytes = 0L
 +    private var duplicates = 0
++    @Volatile private var lastAcceptedNanos = startNanos
 +    @Volatile private var accepting = true
 +    @Volatile private var failure: IOException? = null
 +    private val writer = Thread({ stageFrames() }, "maestro-harmonyos-host-video").apply {
@@ -14458,10 +14481,13 @@ index 0000000..beebe3d
 +
 +    fun wantsFrame(): Boolean = accepting && failure == null && System.nanoTime() < endNanos
 +
++    // A continuously busy Flow may never have the idle gap used by the preview.
++    fun sampleDue(): Boolean = wantsFrame() && System.nanoTime() - lastAcceptedNanos >= 2_000_000_000L
++
 +    fun offer(frame: HarmonyOSScreenFrame) {
 +        synchronized(pending) {
 +            if (frame.capturedAt !in startNanos until endNanos || !accepting || failure != null) return
-+            if (!pending.offer(frame)) dropped.incrementAndGet()
++            if (pending.offer(frame)) lastAcceptedNanos = frame.capturedAt else dropped.incrementAndGet()
 +        }
 +    }
 +
@@ -20085,10 +20111,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..cf2abe2
+index 0000000..31add57
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,986 @@
+@@ -0,0 +1,1032 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -20738,6 +20764,52 @@ index 0000000..cf2abe2
 +        assertThat(device.commands.last()).containsExactly("uitest", "uiInput", "click", "119", "79").inOrder()
 +        driver.takeScreenshot(Buffer(), false)
 +        assertThat(device.screenshots).isEqualTo(2)
++    }
++
++    @Test
++    fun `host recording captures the first frame and samples through continuous foreground work`(
++        @org.junit.jupiter.api.io.TempDir directory: java.nio.file.Path,
++    ) {
++        val device = Device().apply { size = 80 to 120 }
++        val encoder = directory.resolve("missing-video-encoder")
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(hostRecordingFfmpeg = encoder))
++        driver.open()
++        try {
++            val recording = driver.startScreenRecording(Buffer())
++            assertThat(device.screenshots).isEqualTo(2) // open and startRecording
++            val sampled = java.util.concurrent.CountDownLatch(1)
++            device.beforeScreenshot = { sampled.countDown() }
++            val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
++            while (System.nanoTime() < deadline && sampled.count > 0) {
++                driver.contentDescriptor(false)
++                Thread.sleep(30)
++            }
++            val error = assertThrows(java.io.IOException::class.java) { recording.close() }
++            assertThat(error.message).contains(encoder.fileName.toString())
++            assertThat(sampled.count).isEqualTo(0L)
++            assertThat(device.recordingStarts).isEqualTo(0)
++        } finally {
++            driver.close()
++        }
++    }
++
++    @Test
++    fun `a timeout on the recording seed blocks more device actions and owns no recording`(
++        @org.junit.jupiter.api.io.TempDir directory: java.nio.file.Path,
++    ) {
++        val device = Device().apply { size = 80 to 120 }
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(hostRecordingFfmpeg = directory.resolve("unused")))
++        driver.open()
++        try {
++            val error = HdcTimeoutException(Duration.ofSeconds(3))
++            device.screenshotFailure = error
++            assertThat(assertThrows(HdcTimeoutException::class.java) { driver.startScreenRecording(Buffer()) })
++                .isSameInstanceAs(error)
++            assertThat(assertThrows(HdcTimeoutException::class.java) { driver.inputText("after") }).isSameInstanceAs(error)
++            assertThat(device.commands).isEmpty()
++        } finally {
++            driver.close()
++        }
 +    }
 +
 +    @Test

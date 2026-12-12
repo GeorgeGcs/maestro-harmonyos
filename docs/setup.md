@@ -150,7 +150,9 @@ $env:MAESTRO_HARMONYOS_FFMPEG = 'C:/tools/ffmpeg/bin/ffmpeg.exe'
 
 主机录屏默认保留所有已接收的帧。设置 `MAESTRO_HARMONYOS_HOST_RECORDING_DEDUPLICATE_FRAMES=true` 可跳过连续且字节相同的 PNG，减少临时帧写入和送入编码器的帧数。静止画面的停留时长延续到下一张不同画面或录屏结束。设为 `false` 即关闭。此开关仅用于主机录屏，设备采集频率、预览和显式截图沿用各自的设置。运行日志分别记录合并帧数和队列丢帧数。
 
-主机录像默认采集最多 180 秒，文件上限为 512 MiB。可用 `MAESTRO_HARMONYOS_RECORDING_MAX_SECONDS` 调整采集时长。到达时长上限后停止采集，结束录屏时把已采帧编码成 MP4，并在日志记录截断。采样间隔受设备截图速度影响。需要系统帧率或音轨时可以使用 Huawei 系统录屏。
+每段主机录像先取一张首帧。录屏期间执行的 `takeScreenshot` 也会把同一张图交给编码器。连续取树和点击时，若两秒内没有新帧，采样线程会排队等待设备通道，单次最多等 500 毫秒。这个间隔不保证帧率，设备截图也会占用执行时间。只开实时预览时仍优先执行测试动作。
+
+主机录像默认采集最多 180 秒，文件上限为 512 MiB。可用 `MAESTRO_HARMONYOS_RECORDING_MAX_SECONDS` 调整采集时长。到达时长上限后停止采集，结束录屏时把已采帧编码成 MP4，并在日志记录截断。需要系统帧率或音轨时可以使用 Huawei 系统录屏。
 
 ### Huawei 系统录屏
 
