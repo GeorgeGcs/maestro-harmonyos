@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
-import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSettings } from './launcher';
+import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
 import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
@@ -15,7 +15,7 @@ import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
 import { syntaxSummary } from './syntax-location';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
-import { collectFlowFiles, listYamlFiles } from './flow-dependencies';
+import { collectFlowFiles } from './flow-dependencies';
 import { documentFileKey, matchesDocumentPath } from './file-path';
 
 let recorder: Recorder | undefined;
@@ -54,14 +54,23 @@ export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): P
   await vscode.window.showTextDocument(existing ?? await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
 }
 
-export async function assertSavedFlowInputs(flowPath: string): Promise<void> {
+export async function assertSavedFlowInputs(flowPath: string, context?: Pick<RunRequest, 'root' | 'tools'>, signal?: AbortSignal): Promise<void> {
   const stat = await fs.stat(flowPath);
   const isDirty = (document: vscode.TextDocument) => document.uri.scheme === 'file' && document.isDirty;
   if (!vscode.workspace.textDocuments.some(isDirty)) return;
-  const seeds = stat.isDirectory() ? await listYamlFiles(flowPath) : [flowPath];
+  let seeds = [flowPath];
+  let config: string | null = null;
+  if (stat.isDirectory()) {
+    if (!context) throw new Error('请先保存修改，或配置 CLI 以核对套件范围。');
+    const plan = await suiteInputs(context.root, context.tools, flowPath, signal);
+    seeds = plan.flows;
+    config = plan.config;
+  }
   const { files, complete } = await collectFlowFiles(seeds, async file => {
+    signal?.throwIfAborted();
     try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
   });
+  if (config) files.unshift(config);
   const dirty = vscode.workspace.textDocuments.filter(isDirty);
   const dirtyFiles = new Set(await Promise.all(dirty.map(document => documentFileKey(document.uri.fsPath))));
   if (!dirtyFiles.size) return;
@@ -88,6 +97,7 @@ class Recorder implements vscode.Disposable {
   private touchFlow?: RunRequest;
   private preparingRun = false;
   private preparationCancelled = false;
+  private preparingInputs?: AbortController;
   private disposed = false;
   private readonly activeLine = vscode.window.createTextEditorDecorationType({
     isWholeLine: true, backgroundColor: new vscode.ThemeColor('editor.stackFrameHighlightBackground'),
@@ -479,8 +489,9 @@ class Recorder implements vscode.Disposable {
       });
       if (selected?.[0]?.scheme !== 'file') return;
       const flowPath = selected[0].fsPath;
-      await assertSavedFlowInputs(flowPath);
       const tools = this.settings();
+      await assertSavedFlowInputs(flowPath, { root, tools }, this.preparingInputs?.signal);
+      if (this.preparationCancelled || this.disposed) return;
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const previous = this.session.state.connected ? this.session.replayConnection : undefined;
       let deviceId = previous?.deviceId;
@@ -506,7 +517,7 @@ class Recorder implements vscode.Disposable {
     if (!this.run?.releaseConfirmed) throw new Error('需要确认上一轮设备释放后才能重跑。');
     const request = this.run.request;
     await this.prepare(async () => {
-      if (request.input.flowPath) await assertSavedFlowInputs(request.input.flowPath);
+      if (request.input.flowPath) await assertSavedFlowInputs(request.input.flowPath, request, this.preparingInputs?.signal);
       return request;
     });
   }
@@ -515,6 +526,7 @@ class Recorder implements vscode.Disposable {
     this.open();
     this.preparingRun = true;
     this.preparationCancelled = false;
+    this.preparingInputs = new AbortController();
     this.render();
     try {
       const request = await makeRequest(await this.workspaceRoot());
@@ -531,15 +543,17 @@ class Recorder implements vscode.Disposable {
       this.clearEvidence();
       this.highlightRequest = '';
       const { flowPath } = request.input;
-      this.runTask = run.execute(flowPath ? () => assertSavedFlowInputs(flowPath) : undefined);
-    } finally { this.preparingRun = false; this.render(); }
+      this.runTask = run.execute(flowPath ? signal => assertSavedFlowInputs(flowPath, request, signal) : undefined);
+    } catch (error) {
+      if (!(this.preparationCancelled && error instanceof Error && error.name === 'AbortError')) throw error;
+    } finally { this.preparingInputs = undefined; this.preparingRun = false; this.render(); }
     await this.touchTask;
     await this.runTask;
   }
   async stop(): Promise<void> {
     if (this.touch) { await this.stopTouch(); return; }
     if (this.run?.active) { await this.run.stop(); return; }
-    if (this.preparingRun) { this.preparationCancelled = true; return; }
+    if (this.preparingRun) { this.preparationCancelled = true; this.preparingInputs?.abort(); return; }
     ++this.connectionAttempt; this.connecting = false;
     const bridge = this.bridge; this.bridge = undefined;
     await this.session.stop(bridge);

@@ -1,5 +1,4 @@
 import * as path from 'node:path';
-import * as fs from 'node:fs/promises';
 import { isMap, isSeq, parseAllDocuments } from 'yaml';
 import { pathKey } from './file-path';
 
@@ -32,24 +31,21 @@ export function flowReferences(content: string): { flows: string[]; scripts: str
   return { flows, scripts };
 }
 
-export async function listYamlFiles(directory: string, { maxEntries = 50_000, maxDepth = 32 } = {}): Promise<string[]> {
-  const out: string[] = [];
-  let entries = 0;
-  async function visit(folder: string, depth: number): Promise<void> {
-    if (depth > maxDepth) throw new Error('Flow 目录层级过深，请直接打开要运行的 YAML 文件。');
-    for await (const entry of await fs.opendir(folder)) {
-      if (++entries > maxEntries) throw new Error('Flow 目录文件过多，请直接打开要运行的 YAML 文件。');
-      const full = path.join(folder, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) await visit(full, depth + 1);
-      } else if (/\.ya?ml$/i.test(entry.name) && (entry.isFile() ||
-        (entry.isSymbolicLink() && (await fs.stat(full).catch(() => undefined))?.isFile()))) {
-        out.push(full);
-      }
-    }
-  }
-  await visit(directory, 0);
-  return out.sort();
+export function parseSuiteInputs(directory: string, output: string): { config: string | null; flows: string[] } {
+  const invalid = () => new Error('CLI 返回的套件文件清单无效，请检查插件和 CLI 版本。');
+  let plan;
+  try { plan = JSON.parse(output); } catch { throw invalid(); }
+  const configs = ['config.yaml', 'config.yml'].map(name => pathKey(path.join(directory, name)));
+  const inSuite = (file: unknown) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0') || !/\.ya?ml$/i.test(file)) return false;
+    const relative = path.relative(directory, file);
+    return !!relative && !path.isAbsolute(relative) && !relative.startsWith('..' + path.sep) &&
+      !configs.includes(pathKey(file));
+  };
+  if (plan?.schemaVersion !== 1 || !Array.isArray(plan.flows) || !plan.flows.length || plan.flows.length > 50_000 ||
+      !plan.flows.every(inSuite) || !(plan.config === null ||
+        (typeof plan.config === 'string' && path.isAbsolute(plan.config) && configs.includes(pathKey(plan.config))))) throw invalid();
+  return { config: plan.config, flows: plan.flows };
 }
 
 export async function collectFlowFiles(seeds: string[], read: (file: string) => Promise<string | undefined>, maxFiles = 200):

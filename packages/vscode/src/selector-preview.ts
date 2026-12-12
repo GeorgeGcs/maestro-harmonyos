@@ -39,7 +39,8 @@ export function matchesSelector({ field, value, literal }: Selector, id: unknown
 
 export function previewSelectors(nodes: readonly UiNode[], target: UiNode) {
   return selectorCandidates(target.resourceId, target.text, target.hintText).map(selector => {
-    const matched = nodes.filter(node => matchesSelector(selector, node.resourceId, node.text, node.hintText));
+    const matched = nodes.filter(node => matchesSelector(selector, node.resourceId, node.text, node.hintText,
+      node.accessibilityText, node.error));
     return {
       yaml: `${selector.field}: ${literalSelector(selector.value)}`,
       count: matched.length,

@@ -1,6 +1,7 @@
 export interface Bounds { left: number; top: number; right: number; bottom: number }
 export interface UiNode {
   nodeId: string; parentId: string | null; text: string; hintText: string;
+  accessibilityText?: string; error?: string;
   resourceId: string; className: string; bounds: Bounds;
   enabled: boolean | null; clickable: boolean | null;
 }
@@ -47,6 +48,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (!object(node) || !string(node.nodeId, 300) || ids.has(node.nodeId) ||
         !(node.parentId === null || string(node.parentId, 300)) ||
         !['text', 'hintText', 'resourceId', 'className'].every(key => string(node[key], 1024 * 1024)) ||
+        !['accessibilityText', 'error'].every(key => node[key] === undefined || string(node[key], 1024 * 1024)) ||
         !object(node.bounds) || !['left', 'top', 'right', 'bottom'].every(key => finite(node.bounds && (node.bounds as Record<string, unknown>)[key])) ||
         ![true, false, null].includes(node.enabled as boolean | null) ||
         ![true, false, null].includes(node.clickable as boolean | null)) throw new Error('桥接返回的控件树格式无效。');

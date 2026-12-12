@@ -52,6 +52,19 @@ test('selector preview counts qualified IDs and hint matches without offering am
   assert.equal(hint.unique, true);
 });
 
+test('preview and replay count accessibility labels and validation errors once per node', () => {
+  const target = { ...snapshot.nodes[0], resourceId: '', text: 'Confirm', hintText: '' };
+  const other = { ...target, nodeId: '1', text: '', accessibilityText: 'CONFIRM', error: 'Confirm' };
+  const invalid = { ...target, nodeId: '2', text: '', error: 'confirm' };
+  const nodes = parseSnapshot({ ...snapshot, nodes: [target, other, invalid] }).nodes;
+  const [match] = previewSelectors(nodes, target);
+  assert.equal(match.unique, false);
+  assert.deepEqual(match.matches, ['0', '1', '2']);
+  for (const bad of [{ accessibilityText: 42 }, { error: 'bad\0value' }]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, nodes: [{ ...target, ...bad }] }), /格式无效/);
+  }
+});
+
 test('preview includes case variants and text equal to the escaped Maestro expression', () => {
   const node = snapshot.nodes[0];
   const target = { ...node, resourceId: 'entry.Button', text: 'a.b', hintText: '100%' };

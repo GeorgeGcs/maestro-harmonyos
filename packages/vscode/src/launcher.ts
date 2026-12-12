@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
+import { parseSuiteInputs } from './flow-dependencies';
 import { syntaxLocation, syntaxSummary, type SyntaxLocation } from './syntax-location';
 
 export interface ToolSettings {
@@ -40,17 +41,28 @@ export async function createRunDirectory(root: string, kind: string): Promise<st
   return directory;
 }
 
-export async function checkFlowSyntax(root: string, settings: ToolSettings, file: string, signal?: AbortSignal):
-  Promise<{ valid: boolean; output: string; location?: SyntaxLocation }> {
-  const launch = await javaLaunch(root, settings, ['check-syntax', '--', file]);
+async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const { code, stdout, output } = await new Promise<{ code: number; stdout: string; output: string }>((resolve, reject) => {
+  return new Promise<{ code: number; stdout: string; output: string }>((resolve, reject) => {
     execFile(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, windowsHide: true,
-      timeout: 30000, maxBuffer: 256 * 1024, signal }, (error, stdout, stderr) => {
+      timeout: 30000, maxBuffer, signal }, (error, stdout, stderr) => {
       if (error && (typeof error.code !== 'number' || error.killed)) { reject(error); return; }
       resolve({ code: error ? Number(error.code) : 0, stdout, output: [stdout, stderr].map(value => value.trim()).filter(Boolean).join('\n') });
     });
   });
+}
+
+export async function suiteInputs(root: string, settings: ToolSettings, directory: string, signal?: AbortSignal) {
+  const launch = await javaLaunch(root, settings, ['harmonyos-flow-inputs', '--', path.resolve(directory)]);
+  const { code, stdout, output } = await inspectInput(launch, 4 * 1024 * 1024, signal);
+  if (code !== 0) throw new Error('未能确认套件范围，已取消回放。请先保存修改并核对 CLI 版本。' + syntaxSummary(output));
+  return parseSuiteInputs(directory, stdout);
+}
+
+export async function checkFlowSyntax(root: string, settings: ToolSettings, file: string, signal?: AbortSignal):
+  Promise<{ valid: boolean; output: string; location?: SyntaxLocation }> {
+  const launch = await javaLaunch(root, settings, ['check-syntax', '--', file]);
+  const { code, stdout, output } = await inspectInput(launch, 256 * 1024, signal);
   if (code === 0 && /^OK\s*$/m.test(stdout)) return { valid: true, output };
   if (code === 1) {
     const location = await syntaxLocation(output, file, root);

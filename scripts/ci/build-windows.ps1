@@ -109,7 +109,7 @@ try {
     $vsix = @(Get-ChildItem -LiteralPath $output -Filter '*.vsix' -File)
     if ($vsix.Count -ne 1) { throw 'Expected one VSIX in the fresh extension build.' }
     Invoke-BuildStep extension-release-tests {
-        & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName
+        & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName -CliDirectory $cli
     }
     $report.stage = 'package'
     $cliArchive = Join-Path $output 'maestro-harmonyos-cli.zip'

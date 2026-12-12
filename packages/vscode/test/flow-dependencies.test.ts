@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
-import { collectFlowFiles, flowReferences as references, listYamlFiles } from '../src/flow-dependencies';
+import { collectFlowFiles, flowReferences as references, parseSuiteInputs } from '../src/flow-dependencies';
 import { documentFileKey, pathKey } from '../src/file-path';
 
 const flowReferences = (content: string) => references(content).flows;
@@ -117,24 +117,14 @@ test('retains the 200th child for the save check and reports unread dependencies
   assert.ok(result.files.includes(path.join(root, 'child-200.yaml')));
 });
 
-test('listYamlFiles recurses but skips node_modules and hidden directories', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
-  try {
-    await fs.mkdir(path.join(root, 'nested'), { recursive: true });
-    await fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
-    await fs.mkdir(path.join(root, '.git'), { recursive: true });
-    await fs.writeFile(path.join(root, 'a.yaml'), '');
-    await fs.writeFile(path.join(root, 'nested', 'b.yml'), '');
-    await fs.writeFile(path.join(root, 'nested', 'c.txt'), '');
-    await fs.writeFile(path.join(root, 'node_modules', 'pkg', 'd.yaml'), '');
-    await fs.writeFile(path.join(root, '.git', 'e.yaml'), '');
-    await fs.symlink(path.join(root, 'nested'), path.join(root, 'alias.yaml'), process.platform === 'win32' ? 'junction' : 'dir');
-    const files = (await listYamlFiles(root)).map(file => path.basename(file)).sort();
-    assert.deepEqual(files, ['a.yaml', 'b.yml']);
-    await assert.rejects(listYamlFiles(root, { maxEntries: 1 }), /文件过多/);
-    await assert.rejects(listYamlFiles(root, { maxDepth: 0 }), /层级过深/);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
+test('suite input manifest accepts selected hidden files and rejects invalid or out-of-suite paths', () => {
+  const root = path.resolve('suite');
+  const manifest = { schemaVersion: 1, config: path.join(root, 'config.yml'), flows: [path.join(root, '.maestro', 'a.yaml')] };
+  assert.deepEqual(parseSuiteInputs(root, JSON.stringify(manifest)), { config: manifest.config, flows: manifest.flows });
+  assert.throws(() => parseSuiteInputs(root, 'OK'));
+  for (const bad of [{ schemaVersion: 2 }, { config: 'config.yaml' }, { flows: [] },
+    { flows: ['test.yml'] }, { flows: [path.resolve('outside.yaml')] }, { flows: [manifest.config] }]) {
+    assert.throws(() => parseSuiteInputs(root, JSON.stringify({ ...manifest, ...bad })), /文件清单无效/);
   }
 });
 

@@ -62,6 +62,31 @@ export async function run(): Promise<void> {
   assert.ok(await otherDocument.save());
   console.log('PASS: VSIX checks the runScript referenced by the child Flow before replay.');
 
+  const cliDirectory = process.env.MAESTRO_TEST_CLI_DIRECTORY;
+  if (cliDirectory) {
+    const suite = path.join(workspace, 'suite 目录');
+    const hidden = path.join(suite, '.maestro', 'first.yaml');
+    const excluded = path.join(suite, 'excluded.yaml');
+    const config = path.join(suite, 'config.yml');
+    await fs.mkdir(path.dirname(hidden), { recursive: true });
+    await fs.writeFile(hidden, header + '- launchApp\n');
+    await fs.writeFile(excluded, header + '- launchApp\n');
+    await fs.writeFile(config, "flows: ['.maestro/*.yaml', '*.yaml', '!excluded.yaml']\nexecutionOrder:\n  flowsOrder: [first]\n");
+    const check = () => assertSavedFlowInputs(suite, { root: workspace, tools: { cliDirectory, javaPath: '', hdcPath: '' } });
+    for (const file of [hidden, excluded, config]) {
+      const doc = await vscode.workspace.openTextDocument(file);
+      const edit = await vscode.window.showTextDocument(doc);
+      assert.ok(await edit.edit(change => change.insert(new vscode.Position(0, 0), '# draft\n')));
+      assert.ok(doc.isDirty);
+      if (file === excluded) await assert.doesNotReject(check);
+      else await assert.rejects(check, error => error instanceof Error &&
+        error.message.includes('请先保存') && error.message.includes(path.basename(file)));
+      assert.ok(await doc.save());
+    }
+    await assert.doesNotReject(check);
+    console.log('PASS: packaged VSIX and CLI agree on hidden ordered Flows, exclusions and the active suite config.');
+  }
+
   const flow = path.join(cases, 'completion.yaml');
   await fs.writeFile(flow, header + '- scrollUntilVisible:\n    element:\n      childOf:\n        traits: sq');
   const completion = await vscode.commands.executeCommand<vscode.CompletionList>(

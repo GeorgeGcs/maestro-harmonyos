@@ -36,7 +36,7 @@ export class InteractiveRun {
 
   get active(): boolean { return this.status === '正在启动' || this.status === '正在执行' || this.status === '正在停止'; }
 
-  async execute(verifyBeforeLaunch?: () => Promise<void>): Promise<void> {
+  async execute(verifyBeforeLaunch?: (signal: AbortSignal) => Promise<void>): Promise<void> {
     try {
       const { root, tools, connection, input } = this.request;
       const result = await runFlow(root, tools, connection, input, this.log, process => {
@@ -50,7 +50,7 @@ export class InteractiveRun {
         this.trace = new LiveTrace(attempt.attemptDir);
         this.timer = setInterval(() => { void this.poll(); }, 300);
         await this.syncPreview();
-        await verifyBeforeLaunch?.();
+        await verifyBeforeLaunch?.(this.startup.signal);
       });
       if (this.timer) clearInterval(this.timer);
       await this.monitor;
