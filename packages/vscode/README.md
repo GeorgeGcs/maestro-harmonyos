@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.7 的附件名为 `maestro-harmonyos-recorder-0.1.7.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.8 的附件名为 `maestro-harmonyos-recorder-0.1.8.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 打开本地项目并信任工作区，在设置中配置：
 

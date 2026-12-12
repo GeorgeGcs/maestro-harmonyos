@@ -2,7 +2,7 @@
   "name": "maestro-harmonyos-recorder",
   "displayName": "Maestro HarmonyOS Recorder",
   "description": "Inspect HarmonyOS controls, record standard Maestro YAML, and replay it on a selected device.",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "HarmonyPandaWorkshop",
   "license": "Apache-2.0",
   "repository": {
