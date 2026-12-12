@@ -64,7 +64,8 @@ export async function run(): Promise<void> {
 
   const cliDirectory = process.env.MAESTRO_TEST_CLI_DIRECTORY;
   if (cliDirectory) {
-    const suite = path.join(workspace, 'suite 目录');
+    // Exercise characters outside both Western and Simplified Chinese Windows code pages.
+    const suite = path.join(workspace, 'suite 目录 🚦');
     const hidden = path.join(suite, '.maestro', 'first.yaml');
     const excluded = path.join(suite, 'excluded.yaml');
     const config = path.join(suite, 'config.yml');
@@ -92,7 +93,9 @@ export async function run(): Promise<void> {
       ['config-only', 'appId: example.fixture', 'Commands Section Required'],
       ['list-only', '- launchApp\n', 'Config Section Required'],
       ['comment-only', '# add a Flow here\n', 'Config Section Required'],
+      ['缺少命令 🥇', 'appId: example.fixture', 'Commands Section Required'],
       ['valid', header + '- launchApp\n', ''],
+      ['有效用例 📁', header + '- launchApp\n', ''],
     ]) {
       const file = path.join(workspace, name + '.yaml');
       await fs.writeFile(file, source);

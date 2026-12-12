@@ -1,3 +1,15 @@
+diff --git a/maestro-cli/build.gradle.kts b/maestro-cli/build.gradle.kts
+index 0f752ad..2b3e3f2 100644
+--- a/maestro-cli/build.gradle.kts
++++ b/maestro-cli/build.gradle.kts
+@@ -175,6 +175,7 @@ dependencies {
+     implementation(libs.posthog)
+     implementation(libs.dadb)
+     implementation(libs.picocli)
++    implementation("net.java.dev.jna:jna:5.14.0")
+     implementation(libs.jackson.core.databind)
+     implementation(libs.jackson.module.kotlin)
+     implementation(libs.jackson.dataformat.yaml)
 diff --git a/maestro-cli/mcp-viewer/package-lock.json b/maestro-cli/mcp-viewer/package-lock.json
 index c2ccec4..baefea6 100644
 --- a/maestro-cli/mcp-viewer/package-lock.json
@@ -63,7 +75,7 @@ index c2ccec4..baefea6 100644
        "optional": true,
        "os": [
 diff --git a/maestro-cli/src/main/java/maestro/cli/App.kt b/maestro-cli/src/main/java/maestro/cli/App.kt
-index 8df1b2f..bc0c216 100644
+index 8df1b2f..63c8391 100644
 --- a/maestro-cli/src/main/java/maestro/cli/App.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/App.kt
 @@ -29,6 +29,12 @@ import maestro.cli.command.CheckSyntaxCommand
@@ -79,15 +91,16 @@ index 8df1b2f..bc0c216 100644
  import maestro.cli.command.ListCloudDevicesCommand
  import maestro.cli.command.ListDevicesCommand
  import maestro.cli.command.LoginCommand
-@@ -41,6 +47,7 @@ import maestro.cli.command.StartDeviceCommand
+@@ -41,6 +47,8 @@ import maestro.cli.command.StartDeviceCommand
  import maestro.cli.command.StudioCommand
  import maestro.cli.command.TestCommand
  import maestro.cli.insights.TestAnalysisManager
 +import maestro.cli.harmonyos.HarmonyOsBridgeStdout
++import maestro.cli.harmonyos.HarmonyOsWindowsArguments
  import maestro.cli.mcp.claimMcpStdout
  import maestro.cli.update.Updates
  import maestro.cli.util.ChangeLogUtils
-@@ -76,6 +83,12 @@ import kotlin.system.exitProcess
+@@ -76,6 +84,12 @@ import kotlin.system.exitProcess
          CheckSyntaxCommand::class,
          DriverCommand::class,
          McpCommand::class,
@@ -100,7 +113,7 @@ index 8df1b2f..bc0c216 100644
      ]
  )
  class App {
-@@ -88,7 +101,7 @@ class App {
+@@ -88,7 +102,7 @@ class App {
      @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
      var requestedVersion: Boolean? = false
  
@@ -109,7 +122,14 @@ index 8df1b2f..bc0c216 100644
      var platform: String? = null
  
      @Option(names = ["--host"], hidden = true)
-@@ -123,6 +136,9 @@ fun main(args: Array<String>) {
+@@ -118,11 +132,15 @@ private fun printVersion() {
+     println(props["version"])
+ }
+ 
+-fun main(args: Array<String>) {
++fun main(launcherArgs: Array<String>) {
++    val args = HarmonyOsWindowsArguments.restore(launcherArgs)
+     // Must run before any other init: analytics notices, dependency banners, and
      // kotlin-logging's first-load message will otherwise land on the MCP JSON-RPC
      // channel and break the handshake for strict clients like Claude Desktop.
      if (args.firstOrNull() == "mcp") claimMcpStdout()
@@ -4297,6 +4317,72 @@ index 0000000..1ebd714
 +            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
 +        }
 +        return digest.digest().joinToString("") { "%02x".format(it) }
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsWindowsArguments.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsWindowsArguments.kt
+new file mode 100644
+index 0000000..832c329
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsWindowsArguments.kt
+@@ -0,0 +1,60 @@
++package maestro.cli.harmonyos
++
++import com.sun.jna.Native
++import com.sun.jna.Pointer
++import com.sun.jna.ptr.IntByReference
++import com.sun.jna.win32.StdCallLibrary
++
++/** JDK 17 can replace characters outside the Windows ANSI code page before main() runs. */
++internal object HarmonyOsWindowsArguments {
++    fun restore(args: Array<String>): Array<String> {
++        if (!System.getProperty("os.name").startsWith("Windows") || args.none { '?' in it }) return args
++        if (args.none { it == "check-syntax" || it == "harmonyos" || it == "--platform=harmonyos" ||
++                it.startsWith("harmonyos-") }) return args
++        val wide = try {
++            readOwnCommandLine()
++        } catch (_: LinkageError) {
++            null
++        } catch (_: RuntimeException) {
++            null
++        }
++        return if (wide == null) args else restoreMatchingTail(args, wide)
++    }
++
++    // Trust the Java launcher's parsing. Do not reinterpret quoting, expand @files, or change
++    // any option when Windows and Java disagree about token boundaries or literal characters.
++    internal fun restoreMatchingTail(args: Array<String>, wide: Array<String>): Array<String> {
++        val start = wide.size - args.size
++        if (start < 2 || wide[start - 1] != "maestro.cli.AppKt") return args
++        for (i in args.indices) {
++            val seen = args[i]
++            val original = wide[start + i]
++            if (seen == original) continue
++            if (seen.length != original.length || seen.indices.any { k ->
++                    seen[k] != original[k] && (seen[k] != '?' || original[k].code < 128)
++                }) return args
++        }
++        return wide.copyOfRange(start, wide.size)
++    }
++
++    private interface Kernel : StdCallLibrary {
++        fun GetCommandLineW(): Pointer
++        fun LocalFree(block: Pointer): Pointer?
++    }
++
++    private interface Shell : StdCallLibrary {
++        fun CommandLineToArgvW(command: Pointer, count: IntByReference): Pointer?
++    }
++
++    private fun readOwnCommandLine(): Array<String>? {
++        val kernel = Native.load("kernel32", Kernel::class.java)
++        val shell = Native.load("shell32", Shell::class.java)
++        val count = IntByReference()
++        val block = shell.CommandLineToArgvW(kernel.GetCommandLineW(), count) ?: return null
++        return try {
++            block.getWideStringArray(0, count.value)
++        } finally {
++            kernel.LocalFree(block)
++        }
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt b/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt
@@ -9746,10 +9832,10 @@ index 0000000..ed5dc5f
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsPreflightProcessTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsPreflightProcessTest.kt
 new file mode 100644
-index 0000000..a26b8eb
+index 0000000..4dd886f
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsPreflightProcessTest.kt
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,240 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -9899,6 +9985,13 @@ index 0000000..a26b8eb
 +        val stdout = root.resolve("bridge.stdout.jsonl")
 +        val stderr = root.resolve("bridge.stderr.log")
 +        val process = ProcessBuilder(HarmonyOsPreflightProcessFixture.javaExecutable(), "@${root.resolve("bridge-java.args")}")
++            .apply {
++                // The fake HDC is a JVM. Launcher banners on stderr would simulate a discovery
++                // error even when this fixture is supposed to return a clean [Empty] result.
++                for (option in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
++                    environment().remove(option)
++                }
++            }
 +            .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
 +        val started = process.info().startInstant()
 +        if (started.isEmpty) {
@@ -11968,6 +12061,48 @@ index 0000000..e07ddb9
 +            commands += command
 +            HdcCommandResult(0, output, "")
 +        })
++}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsWindowsArgumentsTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsWindowsArgumentsTest.kt
+new file mode 100644
+index 0000000..3b0cf80
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsWindowsArgumentsTest.kt
+@@ -0,0 +1,36 @@
++package maestro.cli.harmonyos
++
++import com.google.common.truth.Truth.assertThat
++import org.junit.jupiter.api.Test
++
++class HarmonyOsWindowsArgumentsTest {
++    private val launch = arrayOf("java.exe", "-cp", "C:\\Program Files\\cli\\lib\\*", "maestro.cli.AppKt")
++
++    @Test fun `recovers lost UTF16 units for paths and parameter values without touching real question marks`() {
++        val input = arrayOf("--platform", "harmonyos", "test", "-e", "TEXT=?? ?x?", "--", "suite ??\\??.yaml")
++        val expected = arrayOf("--platform", "harmonyos", "test", "-e", "TEXT=🥇 ?x?", "--", "suite 目录\\🚦.yaml")
++        assertThat(HarmonyOsWindowsArguments.restoreMatchingTail(input, launch + expected))
++            .asList().containsExactlyElementsIn(expected.asList()).inOrder()
++    }
++
++    @Test fun `rejects a different main class or shifted argument boundaries`() {
++        val input = arrayOf("harmonyos-flow-inputs", "--", "suite ??")
++        val expected = arrayOf("harmonyos-flow-inputs", "--", "suite 目录")
++        for (wide in listOf(
++            arrayOf("java.exe", "OtherMain") + expected,
++            launch + arrayOf("harmonyos-flow-inputs", "--", "suite", "目录"),
++            launch + arrayOf("@options.txt"),
++            emptyArray(),
++        )) {
++            assertThat(HarmonyOsWindowsArguments.restoreMatchingTail(input, wide)).isSameInstanceAs(input)
++        }
++    }
++
++    @Test fun `rejects changes to plain characters and unequal lengths even with another recoverable argument`() {
++        val input = arrayOf("check-syntax", "??", "file?.yaml")
++        for (candidate in listOf("filE名.yaml", "file-.yaml", "file目录.yaml", "file.yaml")) {
++            val wide = launch + arrayOf("check-syntax", "目录", candidate)
++            assertThat(HarmonyOsWindowsArguments.restoreMatchingTail(input, wide)).isSameInstanceAs(input)
++        }
++    }
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/report/JUnitTestSuiteReporterTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/report/JUnitTestSuiteReporterTest.kt
 index 6bda7f0..3ad030c 100644
