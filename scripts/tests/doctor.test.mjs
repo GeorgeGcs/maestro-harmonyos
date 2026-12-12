@@ -10,6 +10,13 @@ import { inspect } from '../doctor.mjs';
 
 const doctor = fileURLToPath(new URL('../doctor.mjs', import.meta.url));
 
+test('doctor help distinguishes the required bundle from a discoverable launch ability', () => {
+  const result = spawnSync(process.execPath, [doctor, '--help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--app <bundle>\s+Required for launchApp/);
+  assert.match(result.stdout, /--ability <name>\s+Optional when the bundle has a unique launch ability/);
+});
+
 test('an empty CI device argument cannot select host-only preflight', () => {
   for (const device of ['', '  ']) {
     const result = spawnSync(process.execPath, [doctor, '--device', device, '--json'], { encoding: 'utf8' });

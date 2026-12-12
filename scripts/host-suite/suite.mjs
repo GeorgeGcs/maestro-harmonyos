@@ -129,6 +129,7 @@ export async function plans(config, output) {
         ':maestro-client:test', '--tests', 'maestro.harmonyos.*', ':maestro-test:test', '--tests', 'maestro.harmonyos.*',
         ':maestro-cli:test', '--tests', 'maestro.cli.harmonyos.*', '--tests', 'maestro.cli.session.*',
         ':maestro-orchestra:test', '--tests', '*ScreenRecordingOutputTest', '--tests', '*ArtifactsGeneratorTest',
+        '--tests', 'maestro.orchestra.yaml.*',
         '--offline', '--no-daemon', '--no-build-cache', '--console=plain'], 'junit', p,
         { reports: ['maestro-client', 'maestro-test', 'maestro-cli', 'maestro-orchestra'].map(module => path.join(config.upstream, module, 'build/test-results/test')) });
     } else if (group === 'Agent') {

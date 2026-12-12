@@ -93,7 +93,7 @@
 
 ## 产物与失败
 
-从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。插件调用配套 CLI 的 `check-syntax` 检查已保存文件的语法，可在设备离线时使用。比如，`runFlow: child.yaml` 的写法可以通过语法检查；回放时还要能从该 Flow 所在目录找到 `child.yaml`。失败详情写入 **HarmonyOS Recorder** 输出面板。
+从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。检查已保存的完整 Flow 无需连接设备。只有配置、只有命令或仅有注释时，编辑器会标出缺失的段。若文件含 `runFlow: child.yaml`，语法检查会核对写法，回放时还要能从该 Flow 所在目录找到 `child.yaml`。失败详情写入 **HarmonyOS Recorder** 输出面板。单独检查一段命令时可在终端运行 `maestro check-syntax --fragment 文件路径`。
 
 CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。
 

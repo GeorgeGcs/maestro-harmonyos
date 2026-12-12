@@ -133,6 +133,39 @@ index 7a8cd5c..ba990f7 100644
      )
  
      private val PATH_LIKE_EXTENSIONS: Set<String> = setOf(
+diff --git a/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
+index fee6c7f..8d6d71d 100644
+--- a/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
++++ b/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
+@@ -10,7 +10,7 @@ import java.util.concurrent.Callable
+ @CommandLine.Command(
+     name = "check-syntax",
+     description = [
+-        "Check syntax of Maestro code"
++        "Check a complete Maestro Flow file. Use --fragment or stdin for individual commands."
+     ]
+ )
+ class CheckSyntaxCommand : Callable<Int> {
+@@ -21,6 +21,9 @@ class CheckSyntaxCommand : Callable<Int> {
+     )
+     private lateinit var file: File
+ 
++    @CommandLine.Option(names = ["--fragment"], description = ["Also allow a command or command list without a Flow header"])
++    private var fragment = false
++
+     override fun call(): Int {
+         val maestroCode = if (file.path == "-") {
+             System.`in`.readBytes().toString(Charsets.UTF_8)
+@@ -31,7 +34,8 @@ class CheckSyntaxCommand : Callable<Int> {
+         if (maestroCode.isBlank()) throw CliError("Maestro code is empty.")
+         try {
+             val flowPath = if (file.path == "-") null else file.toPath()
+-            YamlCommandReader.checkSyntax(maestroCode, flowPath)
++            if (fragment || flowPath == null) YamlCommandReader.checkSyntax(maestroCode, flowPath)
++            else YamlCommandReader.checkFlowSyntax(maestroCode, flowPath)
+             println("OK")
+         } catch (e: SyntaxError) {
+             throw CliError(e.message)
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsBridgeCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsBridgeCommand.kt
 new file mode 100644
 index 0000000..a7b39b1
@@ -8744,6 +8777,71 @@ index 0000000..631ef52
 +                closed = true
 +                closeFailure?.let { throw it }
 +            }
++        }
++    }
++}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt
+new file mode 100644
+index 0000000..46d71fb
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt
+@@ -0,0 +1,59 @@
++package maestro.cli.harmonyos
++
++import com.google.common.truth.Truth.assertThat
++import maestro.cli.CliError
++import maestro.cli.command.CheckSyntaxCommand
++import maestro.orchestra.error.SyntaxError
++import maestro.orchestra.yaml.YamlCommandReader
++import maestro.utils.TempFileHandler
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import picocli.CommandLine
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsCheckSyntaxTest {
++    private fun check(file: Path, vararg options: String): Int {
++        val command = CheckSyntaxCommand()
++        CommandLine(command).parseArgs(*options, "--", file.toString())
++        return command.call()
++    }
++
++    @Test
++    fun `file checks match execution diagnostics and refer to a real source line`() = TempFileHandler().use { temp ->
++        val file = temp.createTempDirectory("check-flow-").toPath().resolve("sample.yaml")
++        for ((text, reason) in listOf(
++            "appId: demo.app" to "Commands Section Required",
++            "appId: demo.app\r\n" to "Commands Section Required",
++            "- launchApp\n" to "Config Section Required",
++            "# only a comment\n" to "Config Section Required",
++            "appId: demo.app\n---\n- back\n---\n- launchApp" to "Unexpected YAML document",
++        )) {
++            Files.writeString(file, text)
++            val cli = assertThrows<CliError> { check(file) }
++            val read = assertThrows<SyntaxError> { YamlCommandReader.readCommands(file) }
++            for (error in listOf(cli, read)) {
++                assertThat(error.message).contains(reason)
++                assertThat(error.message).contains(file.toString())
++                assertThat(error.message).doesNotContain("NullPointerException")
++                if (reason != "Unexpected YAML document") assertThat(error.message).contains("sample.yaml:1:")
++            }
++        }
++        Files.writeString(file, "appId: demo.app\n---\n- runFlow: missing-child.yaml")
++        assertThat(check(file)).isEqualTo(0)
++    }
++
++    @Test
++    fun `stdin and explicit fragment checks retain support for commands without a header`() = TempFileHandler().use { temp ->
++        val file = temp.createTempDirectory("check-fragment-").toPath().resolve("part.yaml")
++        for (fragment in listOf("- back\n- launchApp", "tapOn: OK")) {
++            Files.writeString(file, fragment)
++            YamlCommandReader.checkSyntax(fragment, null)
++            assertThat(check(file, "--fragment")).isEqualTo(0)
++        }
++        for (text in listOf("# comment", "appId: demo.app")) {
++            val error = assertThrows<SyntaxError> { YamlCommandReader.checkSyntax(text, null) }
++            assertThat(error.message).contains("Section Required")
 +        }
 +    }
 +}
@@ -29019,7 +29117,7 @@ index 1c2ce1e..8b28d6a 100644
              .takeIf { it.exists() }
              ?: input.resolve("config.yml")
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
-index d09d541..f81710a 100644
+index d09d541..43885fc 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
 @@ -20,6 +20,7 @@
@@ -29126,28 +29224,77 @@ index d09d541..f81710a 100644
              } catch (e: Throwable) {
                  throw wrapException(e, parser, configPath, workspaceConfig)
              }
-@@ -602,7 +631,11 @@ object MaestroFlowParser {
+@@ -602,13 +631,17 @@ object MaestroFlowParser {
  
      fun checkSyntax(maestroCode: String, flowPath: Path?) {
          MAPPER.createParser(maestroCode).use { parser ->
 -            val node = parser.readValueAsTree<TreeNode>()
-+            val node = try {
-+                parser.readValueAsTree<TreeNode>()
+-            if (node.isArray) {
+-                checkCommandListSyntax(maestroCode, flowPath)
+-            } else if (node.isObject && parser.nextToken() != null) {
+-                checkFlowSyntax(maestroCode, flowPath)
+-            } else {
+-                checkCommandSyntax(maestroCode, flowPath)
++            try {
++                val node: TreeNode? = parser.readValueAsTree<TreeNode>()
++                when {
++                    node == null -> checkFlowSyntax(maestroCode, flowPath)
++                    node.isArray -> checkCommandListSyntax(maestroCode, flowPath)
++                    node.isObject && (node.get("appId") != null || parser.nextToken() != null) ->
++                        checkFlowSyntax(maestroCode, flowPath)
++                    else -> checkCommandSyntax(maestroCode, flowPath)
++                }
 +            } catch (e: JsonProcessingException) {
 +                throw wrapException(e, parser, flowPath ?: Paths.get("/syntax-checker"), maestroCode)
-+            }
-             if (node.isArray) {
-                 checkCommandListSyntax(maestroCode, flowPath)
-             } else if (node.isObject && parser.nextToken() != null) {
-@@ -631,6 +664,7 @@ object MaestroFlowParser {
+             }
+         }
+     }
+@@ -619,7 +652,7 @@ object MaestroFlowParser {
+             try {
+                 parseCommands(parser, ctx)
+             } catch (e: Throwable) {
+-                throw wrapException(e, parser, Paths.get("/syntax-checker"), maestroCode)
++                throw wrapException(e, parser, flowPath ?: Paths.get("/syntax-checker"), maestroCode)
+             }
+         }
+     }
+@@ -631,28 +664,30 @@ object MaestroFlowParser {
                  MAPPER.readerFor(YamlFluentCommand::class.java)
                      .withAttribute(PARSE_CONTEXT_ATTR, ctx)
                      .readValue<YamlFluentCommand>(parser)
 +                requireEnd(parser)
              } catch (e: Throwable) {
-                 throw wrapException(e, parser, Paths.get("/syntax-checker"), command)
+-                throw wrapException(e, parser, Paths.get("/syntax-checker"), command)
++                throw wrapException(e, parser, flowPath ?: Paths.get("/syntax-checker"), command)
              }
-@@ -674,9 +708,20 @@ object MaestroFlowParser {
+         }
+     }
+ 
+-    private fun checkFlowSyntax(flow: String, flowPath: Path?) {
++    fun checkFlowSyntax(flow: String, flowPath: Path?) {
+         val ctx = parseContextFor(flow, flowPath)
+         MAPPER.createParser(flow).use { parser ->
+             try {
+                 parseConfig(parser, ctx)
+                 parseCommands(parser, ctx)
+             } catch (e: Throwable) {
+-                throw wrapException(e, parser, Paths.get("/syntax-checker"), flow)
++                throw wrapException(e, parser, flowPath ?: Paths.get("/syntax-checker"), flow)
+             }
+         }
+     }
+ 
+     private fun parseCommands(parser: JsonParser, ctx: ParseContext): List<YamlFluentCommand> {
+-        if (parser.nextToken() != JsonToken.START_ARRAY) {
++        val token = parser.nextToken()
++        if (token != JsonToken.START_ARRAY) {
+             throw ParseException(
+-                location = parser.currentLocation(),
++                location = if (token == null) ctx.endOfContent() else parser.currentTokenLocation(),
+                 title = "Commands Section Required",
+                 errorMessage = """
+                     |Flow files must have a list of commands after the config section. Eg:
+@@ -674,13 +709,33 @@ object MaestroFlowParser {
              val command = reader.readValue<YamlFluentCommand>(parser)
              commands.add(command)
          }
@@ -29165,9 +29312,40 @@ index d09d541..f81710a 100644
 +        }
 +    }
 +
++    // A parser at EOF may point past the editor's last line. Anchor missing sections in the file.
++    @Suppress("DEPRECATION")
++    private fun ParseContext.endOfContent(): JsonLocation {
++        val index = lines.indexOfLast { it.isNotBlank() }.coerceAtLeast(0)
++        val column = lines[index].length.coerceAtLeast(1)
++        return JsonLocation(path, offsetOf(index + 1, column).toLong(), index + 1, column)
++    }
++
      private fun parseConfig(parser: JsonParser, ctx: ParseContext): YamlConfig {
-         if (parser.nextToken() != JsonToken.START_OBJECT) {
+-        if (parser.nextToken() != JsonToken.START_OBJECT) {
++        val token = parser.nextToken()
++        if (token != JsonToken.START_OBJECT) {
              throw ParseException(
+-                location = parser.currentLocation(),
++                location = if (token == null) ctx.endOfContent() else parser.currentTokenLocation(),
+                 title = "Config Section Required",
+                 errorMessage = """
+                     |Flow files must start with a config section. Eg:
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
+index 1c3fd61..540d308 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
+@@ -111,6 +111,11 @@ object YamlCommandReader {
+         MaestroFlowParser.checkSyntax(maestroCode, flowPath)
+     }
+ 
++    /** Validate both documents without resolving referenced scripts, media or child Flows. */
++    fun checkFlowSyntax(source: String, path: Path) = mapParsingErrors(path) {
++        MaestroFlowParser.checkFlowSyntax(source, path)
++    }
++
+     private fun <T> mapParsingErrors(path: Path, block: () -> T): T {
+         try {
+             return block()
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlRepeatCommand.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlRepeatCommand.kt
 index 6861541..be3e43a 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlRepeatCommand.kt

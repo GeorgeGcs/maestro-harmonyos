@@ -8,10 +8,11 @@ import { AgentClient, RemoteError } from '../examples/agent-client/client.mjs';
 
 const exec = promisify(execFile);
 const defaultCli = fileURLToPath(new URL('../.upstream/maestro/maestro-cli/build/install/maestro', import.meta.url));
-const help = `Usage: node scripts/doctor.mjs --cli-dir <distribution> [--device <id> --app <bundle> --ability <name>]
+const help = `Usage: node scripts/doctor.mjs [--cli-dir <distribution>] [--device <id> [--app <bundle>] [--ability <name>]]
   --java <executable>   Java launcher (default: JAVA_HOME or PATH)
   --hdc <executable>    HDC launcher (default: MAESTRO_HARMONYOS_HDC or PATH)
-  --ability <name>      Required when checking launchApp on a device
+  --app <bundle>        Required for launchApp (included by default with --device)
+  --ability <name>      Optional when the bundle has a unique launch ability; specify it if discovery is ambiguous
   --module <name>       Optional launch module
   --command <name>      Repeatable; defaults to launchApp, tapOn and assertVisible
   --json                Print structured results

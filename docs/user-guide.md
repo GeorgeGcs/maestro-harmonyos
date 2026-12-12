@@ -294,6 +294,18 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 日志、报告和截图可能包含设备标识、应用内容、输入文字及本机路径，分享前检查并脱敏。默认生成目录已被 Git 忽略；自己的测试工程也应设置相应忽略规则。YAML 和脚本按普通可执行测试代码审查，避免直接运行来源不明的流程。
 
+## 检查 Flow 语法
+
+检查文件时，CLI 会按完整 Flow 读取配置和命令。缺少 `---` 后的命令列表会提示 `Commands Section Required`，只有命令列表会提示 `Config Section Required`。同一处重复写键、在命令列表后再写一段 YAML 都会报错。`repeat.times` 和 `retry.maxRetries` 只接受非负整数。表达式在执行前求值，结果也要符合该规则。`maxRetries: 0` 会执行一次，`times: 0` 跳过循环。
+
+```powershell
+# 在 Windows 便携包的 source 目录执行
+../cli/bin/maestro.bat check-syntax examples/hmos-code-lab/flows/suite/01-components.yaml
+'- tapOn: 确定' | ../cli/bin/maestro.bat check-syntax -
+```
+
+单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。子 Flow 和媒体文件能否读取，还需在执行阶段核对。
+
 ## 首次运行预检
 
 在仓库根目录或便携包的 `source` 目录执行。使用源码构建的默认位置时可省略 `--cli-dir`。
@@ -303,7 +315,11 @@ node scripts/doctor.mjs --cli-dir ../cli --hdc 'D:\SDK\toolchains\hdc.exe' `
   --device YOUR_DEVICE_ID --app ohos.samples.componentcollection --ability MainAbility --module entry --json
 ```
 
-省略设备时检查 Java 和适配 CLI，并报告 HDC 是否可用。指定 `--hdc` 或 `--device` 时，HDC 是必需项。提供设备后，`agent.preflight` 会检查设备连接、会话占用、UITest、应用和启动 Ability。默认检查包含 `launchApp`，需要填写目标应用的 `--app` 和 `--ability`。多模块应用可用 `--module` 指定模块。也可以多次传 `--command` 选择要检查的命令。预检只读，返回码为 `0`（所选范围就绪）、`1`（输入无效或有必需项阻塞）或 `2`（有必需项未确认）。例如发现了设备和应用，但只读接口无法确认是否锁屏时，仍返回 `unknown`。
+省略设备时检查 Java 和适配 CLI，并报告 HDC 是否可用。指定 `--hdc` 或 `--device` 时，HDC 是必需项。提供设备后，`agent.preflight` 会检查设备连接、会话占用、UITest、应用和启动 Ability。
+
+默认检查包含 `launchApp`，需用 `--app` 指定包名。应用只有一个可确认的启动入口时可以省略 `--ability`，结果中会出现 `ABILITY_AUTO_DISCOVERED`。若返回 `ABILITY_REQUIRED`，请补上 `--ability`。多模块应用可用 `--module` 限定模块。也可以多次传 `--command` 选择要检查的命令。
+
+预检只读，返回码为 `0`（所选范围就绪）、`1`（输入无效或有必需项阻塞）或 `2`（有必需项未确认）。例如发现了设备和应用，但只读接口无法确认是否锁屏时，仍返回 `unknown`。
 
 VS Code 中用 **HarmonyOS: 检查运行环境** 运行同一协议的设备检查。鸿测和其他调用方可直接使用已有 [`agent.preflight`](agent-protocol.md#3-能力与环境)。
 

@@ -85,6 +85,28 @@ export async function run(): Promise<void> {
     }
     await assert.doesNotReject(check);
     console.log('PASS: packaged VSIX and CLI agree on hidden ordered Flows, exclusions and the active suite config.');
+
+    const settings = vscode.workspace.getConfiguration('harmonyosRecorder');
+    await settings.update('cliDirectory', cliDirectory, vscode.ConfigurationTarget.Workspace);
+    for (const [name, source, expected] of [
+      ['config-only', 'appId: example.fixture', 'Commands Section Required'],
+      ['list-only', '- launchApp\n', 'Config Section Required'],
+      ['comment-only', '# add a Flow here\n', 'Config Section Required'],
+      ['valid', header + '- launchApp\n', ''],
+    ]) {
+      const file = path.join(workspace, name + '.yaml');
+      await fs.writeFile(file, source);
+      const doc = await vscode.workspace.openTextDocument(file);
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand('harmonyosRecorder.checkSyntax');
+      const diagnostics = vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'Maestro');
+      assert.equal(diagnostics.length, expected ? 1 : 0, name);
+      if (expected) {
+        assert.ok(diagnostics[0].message.includes(expected), diagnostics[0].message);
+        assert.equal(diagnostics[0].range.start.line, 0);
+      }
+    }
+    console.log('PASS: the editor marks both missing sections and comment-only files and accepts a complete Flow.');
   }
 
   const flow = path.join(cases, 'completion.yaml');
