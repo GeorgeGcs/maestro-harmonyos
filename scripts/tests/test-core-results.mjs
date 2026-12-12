@@ -10,7 +10,8 @@ test('core JUnit verification rejects missing suites, failures and unexpected sk
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-core-results-'));
   const required = {
     'maestro-client': ['maestro.harmonyos.driver.HarmonyOSDriverTest', 'maestro.harmonyos.driver.HdcHarmonyOSDeviceTest', 'maestro.harmonyos.driver.HarmonyOSWindowStateTest'],
-    'maestro-orchestra': ['maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest', 'maestro.orchestra.debug.ArtifactsGeneratorTest'],
+    'maestro-orchestra': ['maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest',
+      'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest'],
   };
   const report = (name, failures = 0, body = '') => `<testsuite name="${name}" tests="1" failures="${failures}" errors="0"><testcase classname="${name}" name="fixture">${body}</testcase></testsuite>`;
   try {
@@ -32,6 +33,9 @@ test('core JUnit verification rejects missing suites, failures and unexpected sk
     assert.notEqual(verify().status, 0, 'Missing test dependencies must fail the job');
     await fs.unlink(file);
     assert.notEqual(verify().status, 0, 'Driver suite must not be omitted');
+    await fs.writeFile(file, report(name));
+    await fs.unlink(path.join(root, 'maestro-orchestra/build/test-results/test/TEST-maestro.orchestra.yaml.YamlCommandReaderTest.xml'));
+    assert.notEqual(verify().status, 0, 'YAML parser tests must not be omitted');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

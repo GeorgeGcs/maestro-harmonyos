@@ -29,7 +29,8 @@ $results = foreach ($module in @('maestro-client', 'maestro-orchestra')) {
     $required = if ($module -eq 'maestro-client') {
         @('maestro.harmonyos.driver.HarmonyOSDriverTest', 'maestro.harmonyos.driver.HdcHarmonyOSDeviceTest', 'maestro.harmonyos.driver.HarmonyOSWindowStateTest')
     } else {
-        @('maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest', 'maestro.orchestra.debug.ArtifactsGeneratorTest')
+        @('maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest',
+          'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest')
     }
     foreach ($name in $required) { if ($name -notin $classes) { throw "Core test suite was not run: $name" } }
     if ($tests -le $skipped.Count) { throw "No executed core tests for $module." }

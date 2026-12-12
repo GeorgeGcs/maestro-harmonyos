@@ -33,7 +33,8 @@ try {
     $gradleArguments = @('-p', $buildRoot, $testTask, '--tests', 'maestro.harmonyos.*', '--no-daemon', '--console=plain')
     if ($Orchestration) {
         $gradleArguments += @(':maestro-orchestra:test', '--tests', 'maestro.orchestra.debug.OrchestraListenerDispatchTest',
-            '--tests', 'maestro.orchestra.debug.ScreenRecordingOutputTest', '--tests', 'maestro.orchestra.debug.ArtifactsGeneratorTest')
+            '--tests', 'maestro.orchestra.debug.ScreenRecordingOutputTest', '--tests', 'maestro.orchestra.debug.ArtifactsGeneratorTest',
+            '--tests', 'maestro.orchestra.yaml.*')
     }
     if ($Offline) { $gradleArguments += '--offline' }
     $testStart = [DateTime]::UtcNow
