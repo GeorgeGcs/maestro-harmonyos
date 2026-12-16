@@ -77,3 +77,14 @@ test('preview includes case variants and text equal to the escaped Maestro expre
   assert.equal(text.unique, false);
   assert.equal(percent.unique, true);
 });
+
+test('preview does not fold the Turkish İ/ı/i variants into one pattern', () => {
+  const node = snapshot.nodes[0];
+  const target = { ...node, resourceId: '', text: 'İleri', hintText: '' };
+  const dotted = { ...node, nodeId: '1', resourceId: '', text: 'ıleri', hintText: '' };
+  const plain = { ...node, nodeId: '2', resourceId: '', text: 'ileri', hintText: '' };
+  const [text] = previewSelectors([target, dotted, plain], target);
+  assert.equal(text.count, 1);
+  assert.equal(text.unique, true);
+  assert.deepEqual(text.matches, ['0']);
+});

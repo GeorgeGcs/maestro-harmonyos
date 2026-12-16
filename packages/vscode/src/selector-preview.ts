@@ -14,7 +14,7 @@ export function selectorCandidates(id: unknown, ...labels: unknown[]): Selector[
   const result: Selector[] = [];
   const add = (field: Selector['field'], value: unknown) => {
     if (typeof value !== 'string' || literalSelector(value) === undefined) return;
-    const pattern = escapePattern(value.replace(/[İı]/g, 'i'));
+    const pattern = escapePattern(value);
     result.push({ field, value, literal: new RegExp(`^(?:${pattern})(?![\\s\\S])`, 'iu') });
   };
   add('id', id);
@@ -26,7 +26,7 @@ export function selectorCandidates(id: unknown, ...labels: unknown[]): Selector[
 
 export function matchesSelector({ field, value, literal }: Selector, id: unknown, ...labels: unknown[]): boolean {
   // Maestro Flow matching uses Unicode case-insensitive Java regexes.
-  const literalMatches = (candidate: string) => literal.test(candidate.replace(/[İı]/g, 'i'));
+  const literalMatches = (candidate: string) => literal.test(candidate);
   if (field === 'id') return typeof id === 'string' && (literalMatches(id) || literalMatches(id.substring(id.lastIndexOf('/') + 1)));
   const pattern = escapePattern(value);
   // Maestro also accepts the exact regex source when comparing text and hints.
