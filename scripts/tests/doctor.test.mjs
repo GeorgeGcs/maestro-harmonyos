@@ -102,3 +102,30 @@ test('a usable CLI is ready without auto-detected HDC, and an explicit HDC check
     assert.equal(result.checks.find(check => check.code === 'HDC_REQUIRED').required, true);
   }
 });
+
+test('an explicit HDC configured through MAESTRO_HARMONYOS_HDC is required like --hdc', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'doctor-env-hdc-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'lib'));
+  await writeFile(path.join(root, 'lib', 'fixture.jar'), '');
+  const execTool = async tool => {
+    if (tool === 'fixture-java') return { stdout: '', stderr: 'openjdk version "17.0.10"' };
+    throw new Error('No HDC in the fixture');
+  };
+  t.mock.method(AgentClient, 'spawn', () => ({
+    async request(method) {
+      assert.equal(method, 'agent.describe');
+      return { data: { methods: ['agent.preflight'] } };
+    },
+    async close() {},
+  }));
+  const previous = process.env.MAESTRO_HARMONYOS_HDC;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MAESTRO_HARMONYOS_HDC;
+    else process.env.MAESTRO_HARMONYOS_HDC = previous;
+  });
+  process.env.MAESTRO_HARMONYOS_HDC = 'missing-hdc';
+  const result = await inspect({ java: 'fixture-java', 'cli-dir': root }, execTool);
+  assert.equal(result.readiness, 'blocked');
+  assert.equal(result.checks.find(check => check.code === 'HDC_REQUIRED').required, true);
+});

@@ -17,7 +17,7 @@ const help = `Usage: node scripts/doctor.mjs [--cli-dir <distribution>] [--devic
   --command <name>      Repeatable; defaults to launchApp, tapOn and assertVisible
   --json                Print structured results
 Without --device, Java and the CLI are required. HDC is checked and reported,
-and is required only with --device or an explicit --hdc.
+and is required only with --device, an explicit --hdc or MAESTRO_HARMONYOS_HDC.
 Exit status: 0 ready for the requested scope, 1 blocked, 2 unknown.
 `;
 
@@ -48,7 +48,7 @@ export async function inspect(options, execTool = exec) {
   if (javaVersion && Number(javaVersion[1]) >= 17) add('java', 'passed', 'JAVA_READY', `Java ${javaVersion[1]}.`);
   else add('java', 'failed', 'JAVA_REQUIRED', 'Set JAVA_HOME or --java to a working Java 17+ launcher.');
 
-  const hdcRequired = !!options.device || options.hdc !== undefined;
+  const hdcRequired = !!options.device || options.hdc !== undefined || !!process.env.MAESTRO_HARMONYOS_HDC;
   if (hdcProbe.status === 'fulfilled') add('hdc', 'passed', 'HDC_READY', hdcProbe.value, hdcRequired);
   else add('hdc', 'failed', hdcRequired ? 'HDC_REQUIRED' : 'HDC_UNAVAILABLE',
     'Set --hdc to the native HDC executable in DevEco SDK toolchains.', hdcRequired);
