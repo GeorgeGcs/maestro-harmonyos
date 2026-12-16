@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { buildEvidenceReport, exportRunEvidence } from '../export-run-evidence.mjs';
+import { buildEvidenceReport, exportRunEvidence, verifyZipTooling } from '../export-run-evidence.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -189,6 +189,34 @@ test('an exported ZIP in the system temp directory unpacks to the same offline p
   await exec('pwsh', ['-NoProfile', '-File', unpacker, '-Mode', 'Extract', '-Archive', output, '-Directory', extracted]);
   assert.deepEqual(await fs.readdir(extracted), ['index.html']);
   assert.equal(await fs.readFile(path.join(extracted, 'index.html'), 'utf8'), await buildEvidenceReport(attempt));
+});
+
+test('a ZIP export fails fast with an actionable message when pwsh is missing', async t => {
+  const { attempt } = await fixture(t);
+  const output = path.join(path.dirname(attempt), 'report.zip');
+  const missingPwsh = async () => { throw Object.assign(new Error('spawn pwsh ENOENT'), { code: 'ENOENT' }); };
+  await assert.rejects(exportRunEvidence(attempt, output, () => verifyZipTooling(missingPwsh)), error => {
+    assert.equal(error.code, 'ZIP_TOOLING_UNAVAILABLE');
+    assert.match(error.message, /PowerShell 7\+ \(pwsh\) is not installed/);
+    assert.match(error.message, /export the report as \.html instead/);
+    return true;
+  });
+  assert.ok(!(await fs.readdir(path.dirname(attempt))).some(name => name.startsWith('.maestro-run-report-')));
+});
+
+test('verifyZipTooling accepts PowerShell 7 and maps a broken pwsh to a clear error', async t => {
+  const execTool = async (tool, args) => {
+    assert.equal(tool, 'pwsh');
+    assert.equal(args[3], '$PSVersionTable.PSVersion.Major');
+    return { stdout: '7\n' };
+  };
+  await verifyZipTooling(execTool);
+  const broken = async () => { throw Object.assign(new Error('spawn pwsh ENOTDIR'), { code: 'ENOTDIR' }); };
+  await assert.rejects(verifyZipTooling(broken), error => {
+    assert.equal(error.code, 'ZIP_TOOLING_UNAVAILABLE');
+    assert.match(error.message, /not runnable from this shell/);
+    return true;
+  });
 });
 
 test('a single step budgets each image before base64 conversion and counts the complete HTML', async t => {

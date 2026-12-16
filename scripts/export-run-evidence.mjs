@@ -15,6 +15,26 @@ const maxReport = 64 * 1024 * 1024;
 const packScript = fileURLToPath(new URL('./agent-bundle-zip.ps1', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const escapeChars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const exec = promisify(execFile);
+
+export async function verifyZipTooling(execTool = exec) {
+  try {
+    const { stdout } = await execTool('pwsh', ['-NoProfile', '-NonInteractive',
+      '-Command', '$PSVersionTable.PSVersion.Major'], { windowsHide: true, timeout: 10_000 });
+    const major = Number(stdout.trim());
+    if (!Number.isInteger(major) || major < 7) {
+      throw new Error(`PowerShell ${stdout.trim() || 'unknown'} is not PowerShell 7+.`);
+    }
+  } catch (error) {
+    const reason = error.code === 'ENOENT' ? 'PowerShell 7+ (pwsh) is not installed'
+      : error.code === 'ENOTDIR' ? 'pwsh is not runnable from this shell'
+      : `PowerShell check failed: ${error.message}`;
+    throw Object.assign(new Error(
+      `${reason} ZIP export needs PowerShell 7+ and the agent-bundle-zip.ps1 packer; ` +
+      'install PowerShell 7+ or export the report as .html instead.'), {
+      code: 'ZIP_TOOLING_UNAVAILABLE', cause: error });
+  }
+}
 
 export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport } = {}) {
   if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maxReport) throw new Error('Invalid report size limit.');
@@ -237,11 +257,14 @@ async function publishReport(prepared, output) {
   }
 }
 
-export async function exportRunEvidence(attempt, destination) {
+export async function exportRunEvidence(attempt, destination, verifyZip = verifyZipTooling) {
   if (!attempt || !destination || !/\.(?:html|zip)$/i.test(destination)) {
     throw new Error('Choose an attempt and a new output ending in .html or .zip.');
   }
   const output = path.resolve(destination);
+  // Check the zip tooling before building the report so a missing pwsh fails fast
+  // instead of after the whole attempt has been read and validated.
+  if (output.toLowerCase().endsWith('.zip')) await verifyZip();
   const html = await buildEvidenceReport(attempt);
   const folder = await fs.mkdtemp(path.join(path.dirname(output), '.maestro-run-report-'));
   try {
