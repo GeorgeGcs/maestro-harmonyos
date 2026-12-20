@@ -106,7 +106,7 @@ export async function verifyVideos({ snapshot, result, index, agentRoot, outputD
       'Verified input belongs to another attempt.');
     const inspected = await inspectAttempt(result, index, agentRoot, unit, snapshot.profiles.suite, verified); time();
     const entries = new Map(index.data.entries.filter(entry => entry.stepId !== null).map(entry => [entry.stepId, entry]));
-    const ownerByStep = new Map();
+    const ownerByStep = new Map(), ownerByRecording = new Map();
     for (const flow of inspected.flows) {
       const summaryFile = await artifact(base, flow.summaryPath), traceFile = await artifact(base, flow.tracePath);
       await observe(summaryFile, flow.summarySha256); await observe(traceFile, flow.traceSha256);
@@ -118,6 +118,10 @@ export async function verifyVideos({ snapshot, result, index, agentRoot, outputD
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       requireValue(text.endsWith('\n'), 'Video attribution trace is truncated.');
       const checked = verifyTrace(summary, text.trimEnd().split('\n').map(line => JSON.parse(line)), entries, new Set(verified.registeredSources.values()));
+      // BundleLayout.SCREEN_RECORDING is a Flow artifact, alongside the verified trace.
+      const recording = key(path.join(path.dirname(traceFile), 'screen-recording.mp4'));
+      requireValue(!ownerByRecording.has(recording), 'Flow recording belongs to multiple traces.');
+      ownerByRecording.set(recording, flow.path);
       for (const stepId of checked.stepIds) {
         requireValue(!ownerByStep.has(stepId), 'Video attribution step is shared by Flow executions.');
         ownerByStep.set(stepId, flow.path);
@@ -129,8 +133,11 @@ export async function verifyVideos({ snapshot, result, index, agentRoot, outputD
         requireValue(['missing', 'capture_failed'].includes(item.state) && item.path === null && item.sha256 === null, 'Invalid unavailable video reference.');
         issue('A requested video is unavailable: ' + item.state); continue;
       }
-      const file = await artifact(base, item.path), identity = key(file), owner = ownerByStep.get(entry.stepId);
+      const file = await artifact(base, item.path), identity = key(file);
+      const flowOwner = ownerByRecording.get(identity);
+      const owner = entry.stepId === null ? flowOwner : ownerByStep.get(entry.stepId);
       requireValue(owner, 'Available video has no trace-bound top-level Flow: ' + item.path);
+      requireValue(!flowOwner || samePath(flowOwner, owner), 'Video step and Flow recording disagree.');
       const previous = videos.get(identity);
       requireValue(!previous || previous.sha256 === item.sha256 && samePath(previous.flowPath, owner), 'Video path is shared ambiguously by different Flows.');
       if (!previous) videos.set(identity, { path: item.path, sourcePath: file, sha256: item.sha256, flowPath: owner,

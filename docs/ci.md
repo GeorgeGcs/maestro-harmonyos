@@ -166,7 +166,9 @@ CI 会保存 `ci-inputs.json`，记录源码集合及哈希、场景路径和名
 }
 ```
 
-`requiredFlows` 必须是 `expectedFlows` 中明确的顶层源码路径子集，不能填公共子 Flow。每个指定 Flow 至少要有一份可归属的视频；归属按原生 retry trace 的 stepId 与证据索引关联，不按目录名或相同内容猜测。只要启用策略，本 attempt 其余已索引视频也要解码；总数超过 `maxVideos`、缺少必需视频或归属不明确都会使质量检查失败。省略整个 `videoPolicy` 保留现有无视频行为。
+`requiredFlows` 必须是 `expectedFlows` 中明确的顶层源码路径子集，不能填公共子 Flow。每个指定 Flow 至少要有一份可归属的视频。步骤录像按原生 retry trace 的 `stepId` 关联。整条 Flow 的录像允许 `stepId: null`，仅接受与该 Flow 已核验的 `retry-trace.jsonl` 同目录的 `screen-recording.mp4`。同一录像也被失败步骤引用时，归属和摘要必须一致，只解码一次。
+
+启用策略后，本次执行其余已索引视频也要解码。总数超过 `maxVideos`、缺少必需视频或归属不明确都会使质量检查失败。省略整个 `videoPolicy` 保留现有无视频行为。
 
 FFmpeg 由使用者提供，入口不下载。派发前固定其字节及视频检查脚本，收尾再次检查。`timeoutSeconds` 为每片解码上限（1–3600 秒），`maxVideos` 为 1–100 且不得少于必需 Flow 数；总预算不得超过 86400 秒，也不能小于 `maxVideos × (timeoutSeconds + 20) + 10`。额外时间用于版本探测、启动和有界退出；不保证阻塞的文件系统操作可立即被中止。
 
