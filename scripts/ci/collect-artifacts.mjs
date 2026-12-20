@@ -189,7 +189,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     requireValue(data.runId === record.runId && data.attemptId === record.attemptId && data.deviceId === record.deviceId &&
       samePath(data.artifacts.baseDir, attempt), 'Result belongs to another attempt.');
     report.originals.result = data;
-    requireValue(['passed', 'failed', 'blocked', 'cancelled'].includes(data.status), 'No terminal native result was obtained.');
+    requireValue(['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(data.status), 'No terminal native result was obtained.');
     requireValue(!['passed', 'failed'].includes(data.status) || typeof data.artifacts.junitPath === 'string', 'Native JUnit is missing.');
     const indexPath = relativeFile(attempt, data.artifacts.evidenceIndexPath), index = await metadata(indexPath);
     validateDocument(index, 'evidenceIndex', [1]);
@@ -371,7 +371,8 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     requireValue(resource && samePath(resource.path, snapshotPath) && digest(resource.sha256), 'Invalid recording snapshot reference.');
     await copy(snapshotPath, 'recovery/recordings.json');
     const snapshot = await metadata(snapshotPath, resource.sha256);
-    requireValue(snapshot.schemaVersion === 1 && snapshot.deviceId === record.deviceId && snapshot.ownerId === resolved.sessionId &&
+    requireValue([1, 2].includes(snapshot.schemaVersion), 'Unsupported recording snapshot version.');
+    requireValue(snapshot.deviceId === record.deviceId && snapshot.ownerId === resolved.sessionId &&
       uuid(snapshot.generation) && snapshot.remoteRoot === '/data/local/tmp/maestro-session-' + snapshot.generation && Array.isArray(snapshot.resources) &&
       snapshot.resources.length <= budget.files,
     'Recording snapshot belongs to another owner.');

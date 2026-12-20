@@ -7,6 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { collectArtifacts } from '../ci/collect-artifacts.mjs';
+import { verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { maintenanceFixture } from './fixtures/maintenance.mjs';
 import { verifyMaintenanceRelease } from '../recovery/verify-maintenance.mjs';
 import { verifyState, verifyDeviceRelease } from '../ci/verify-state.mjs';
@@ -344,6 +345,21 @@ test('collects the external exact attempt, source snapshots and partial files, p
   assert.equal(await fileHash(f.resultPath), before);
 });
 
+test('unknown execution with complete cleanup is archived without changing the outcome', async t => {
+  const f = await fixture(t, 'unknown'), report = await f.collect();
+  assert.equal(report.status, 'complete', JSON.stringify(report.issues));
+  assert.equal(report.originals.ci.execution, 'unknown');
+  assert.equal(report.originals.result.status, 'unknown');
+  assert.equal(report.originals.result.cleanup.state, 'complete');
+  assert.equal(report.originals.control.processExitCode, 1);
+});
+
+test('a running execution is not a terminal result', async t => {
+  const f = await fixture(t, 'running'), report = await f.collect();
+  assert.equal(report.status, 'incomplete');
+  assert.match(JSON.stringify(report.issues), /No terminal native result/);
+});
+
 test('complete collection preserves failed execution and unknown cleanup independently', async t => {
   const f = await fixture(t, 'failed', 'unknown'), report = await f.collect();
   assert.equal(report.status, 'complete', JSON.stringify(report.issues));
@@ -442,7 +458,7 @@ test('file, total, count and elapsed budgets leave explicit incomplete manifests
 });
 
 test('bound receipt collects only its exact snapshot and all owned original versions', async t => {
-  for (const mode of ['normal', 'missing-first', 'tampered-first']) await t.test(mode, async t => {
+  for (const mode of ['normal', 'v2', 'unsupported', 'foreign', 'missing-first', 'tampered-first']) await t.test(mode, async t => {
   const f = await fixture(t), session = randomUUID(), recoveryId = randomUUID(), generation = randomUUID(), id = randomUUID();
   const owner = path.join(f.record.recoveryRoot, hash(f.record.deviceId), session), receiptPath = path.join(owner, 'recoveries', recoveryId + '.json');
   const archives = [];
@@ -452,15 +468,30 @@ test('bound receipt collects only its exact snapshot and all owned original vers
   }
   await write(path.join(owner, 'recording-originals', 'unregistered.mp4'), 'do not collect');
   const snapshotPath = path.join(owner, 'recoveries', recoveryId + '-recordings.json');
-  await write(snapshotPath, { schemaVersion: 1, deviceId: f.record.deviceId, ownerId: session, generation,
-    remoteRoot: '/data/local/tmp/maestro-session-' + generation, resources: [{ id, fileName: 'maestro-recording-' + id.replaceAll('-', '') + '.mp4', archives }] });
-  await write(receiptPath, { schemaVersion: 2, deviceId: f.record.deviceId, sessionId: session, recoveryId,
-    recordingResources: { path: snapshotPath, sha256: await fileHash(snapshotPath) } });
+  const remoteRoot = '/data/local/tmp/maestro-session-' + generation, last = archives.at(-1);
+  const fileName = 'maestro-recording-' + id.replaceAll('-', '') + '.mp4';
+  const schemaVersion = mode === 'normal' ? 1 : mode === 'unsupported' ? 3 : 2;
+  await write(snapshotPath, { schemaVersion, deviceId: f.record.deviceId, ownerId: mode === 'foreign' ? randomUUID() : session,
+    generation, remoteRoot, resources: [{ id, fileName, archives, remotePath: remoteRoot + '/files/recording-' + randomUUID() + '.mp4',
+      startRequested: true, startAcknowledged: true, ownerPid: 51, stopRequested: true, captureEnded: true,
+      uri: 'file://media/Photo/123/VID_123/' + fileName, archiveName: last.name, archiveSize: last.size,
+      archiveSha256: last.sha256, mediaRemoved: true, clean: true, failureFingerprint: null }] });
+  const receipt = { schemaVersion: 2, deviceId: f.record.deviceId, sessionId: session, recoveryId,
+    state: 'complete', pendingOperations: 0, temporaryFiles: 0, issues: [], unresolvedRecording: false, closeFailure: null,
+    recordingResources: { path: snapshotPath, sha256: await fileHash(snapshotPath) } };
+  await write(receiptPath, receipt);
+  const invalid = ['unsupported', 'foreign'].includes(mode);
+  if (!invalid) assert.equal((await verifyRecordingResources(receipt, receiptPath, f.record.recoveryRoot)).checkedFiles, 3);
   f.record.resolution = { sessionId: session, reportPath: receiptPath, reportSha256: await fileHash(receiptPath) }; await f.persist();
   if (mode === 'missing-first') await fs.unlink(path.join(owner, 'recording-originals', archives[0].name));
   if (mode === 'tampered-first') await write(path.join(owner, 'recording-originals', archives[0].name), 'different original A');
-  const report = await f.collect(); assert.equal(report.status, mode === 'normal' ? 'complete' : 'incomplete', JSON.stringify(report.issues));
-  assert.equal(report.recoveryEvidence, mode === 'normal' ? 'receipt_snapshot_originals' : 'recording_evidence_incomplete');
+  const complete = ['normal', 'v2'].includes(mode);
+  const report = await f.collect(); assert.equal(report.status, complete ? 'complete' : 'incomplete', JSON.stringify(report.issues));
+  assert.equal(report.recoveryEvidence, complete ? 'receipt_snapshot_originals' : 'recording_evidence_incomplete');
+  if (invalid) {
+    assert.equal(report.files.some(file => file.path.startsWith('recovery/originals/')), false);
+    return;
+  }
   assert.equal(report.files.filter(file => file.path.startsWith('recovery/originals/')).length, 2);
   assert.equal(report.files.find(file => file.path.endsWith(archives[1].name)).status, 'copied');
   assert.equal(report.files.some(file => file.source.endsWith('unregistered.mp4')), false);

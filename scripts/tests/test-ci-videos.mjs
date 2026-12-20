@@ -163,11 +163,43 @@ windowsTest('B video cannot satisfy required A despite identical source content'
   assert.equal(result.videos[0].status, 'passed'); assert.equal(result.coverage[0].videos.length, 0);
 });
 
+windowsTest('Flow recording beside its verified trace covers only that Flow and is decoded once', async t => {
+  const f = await setup(t, 2);
+  const video = 'traces/0/screen-recording.mp4';
+  await fs.rename(path.join(f.base, f.links[0].path), path.join(f.base, video));
+  f.links[0].path = video;
+  f.links.push({ stepId: null, path: video });
+  await f.refresh();
+  const result = await f.run();
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(result.coverage[0].videos, [video]);
+  assert.deepEqual(result.coverage[1].videos, [f.links[1].path]);
+  assert.equal(result.videos.length, 2);
+});
+
+windowsTest('a Flow recording does not need a step ID', async t => {
+  const f = await setup(t, 1);
+  const video = 'traces/0/screen-recording.mp4';
+  await fs.rename(path.join(f.base, f.links[0].path), path.join(f.base, video));
+  f.links[0] = { stepId: null, path: video };
+  await f.refresh();
+  const result = await f.run();
+  assert.equal(result.status, 'passed', result.error);
+  assert.deepEqual(result.coverage[0].videos, [video]);
+});
+
 windowsTest('shared paths, unattributed steps, wrong source identity and maxVideos are rejected before decoding', async t => {
-  for (const mode of ['shared-path', 'null-step', 'wrong-identity', 'max-videos']) await t.test(mode, async t => {
+  for (const mode of ['shared-path', 'null-step', 'wrong-bundle', 'wrong-name', 'wrong-step', 'wrong-identity', 'max-videos']) await t.test(mode, async t => {
     const f = await setup(t, 2);
     if (mode === 'shared-path') f.links[1].path = f.links[0].path;
     if (mode === 'null-step') f.links[0].stepId = null;
+    if (['wrong-bundle', 'wrong-name', 'wrong-step'].includes(mode)) {
+      const video = mode === 'wrong-bundle' ? 'media/screen-recording.mp4'
+        : mode === 'wrong-name' ? 'traces/0/other.mp4' : 'traces/1/screen-recording.mp4';
+      await fs.rename(path.join(f.base, f.links[0].path), path.join(f.base, video));
+      f.links[0].path = video;
+      if (mode !== 'wrong-step') f.links[0].stepId = null;
+    }
     if (mode === 'wrong-identity') for (const event of f.traces[0].events) if (event.sourceIdentity) event.sourceIdentity += '.unregistered';
     if (mode === 'max-videos') f.snapshot.videoPolicy.maxVideos = 1;
     await f.refresh(); assert.equal((await f.run()).status, 'failed'); await assert.rejects(fs.stat(path.join(f.project, 'calls.log')), { code: 'ENOENT' });

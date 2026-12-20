@@ -166,7 +166,9 @@ CI 会保存 `ci-inputs.json`，记录源码集合及哈希、场景路径和名
 }
 ```
 
-`requiredFlows` 必须是 `expectedFlows` 中明确的顶层源码路径子集，不能填公共子 Flow。每个指定 Flow 至少要有一份可归属的视频；归属按原生 retry trace 的 stepId 与证据索引关联，不按目录名或相同内容猜测。只要启用策略，本 attempt 其余已索引视频也要解码；总数超过 `maxVideos`、缺少必需视频或归属不明确都会使质量检查失败。省略整个 `videoPolicy` 保留现有无视频行为。
+`requiredFlows` 必须是 `expectedFlows` 中明确的顶层源码路径子集，不能填公共子 Flow。每个指定 Flow 至少要有一份可归属的视频。步骤录像按原生 retry trace 的 `stepId` 关联。整条 Flow 的录像允许 `stepId: null`，仅接受与该 Flow 已核验的 `retry-trace.jsonl` 同目录的 `screen-recording.mp4`。同一录像也被失败步骤引用时，归属和摘要必须一致，只解码一次。
+
+启用策略后，本次执行其余已索引视频也要解码。总数超过 `maxVideos`、缺少必需视频或归属不明确都会使质量检查失败。省略整个 `videoPolicy` 保留现有无视频行为。
 
 FFmpeg 由使用者提供，入口不下载。派发前固定其字节及视频检查脚本，收尾再次检查。`timeoutSeconds` 为每片解码上限（1–3600 秒），`maxVideos` 为 1–100 且不得少于必需 Flow 数；总预算不得超过 86400 秒，也不能小于 `maxVideos × (timeoutSeconds + 20) + 10`。额外时间用于版本探测、启动和有界退出；不保证阻塞的文件系统操作可立即被中止。
 
@@ -366,9 +368,9 @@ node scripts/ci/collect-artifacts.mjs `
 
 收集使用同一组文件数、大小、总量和耗时预算，不先用另一套预算预读完整恢复链；不扫描未引用文件、其他会话或历史工具。换成新 owner 后仍能归档旧证据。归档不触碰设备目录，也不重新批准交接：严格的释放核验仍要求完整且一致的证据，部分归档不能用于核销设备占用。
 
-收集范围是选定 CI 目录、精确的 `agentRoot/runs/<runId>/<attemptId>/` 子树（含源码快照和未封存的 partial 文件）、对应控制记录，以及 `resolution` 明确绑定的回执、录屏快照和已登记原件。索引、manifest、源码内容地址和回执引用的哈希另行核对。不会扫描其他 attempt、按当前 gate 猜 owner，或复制整个会话目录。若原生错误指出 `DEVICE_RECOVERY_REQUIRED` 的 owner，却没有绑定回执，报告会列出未收集的恢复材料并返回非零；这不表示该 owner 没有保留原件。
+收集范围是选定 CI 目录、精确的 `agentRoot/runs/<runId>/<attemptId>/` 子树（含源码快照和未封存的 partial 文件）、对应控制记录，以及 `resolution` 明确绑定的回执、录屏资源快照（v1 或 v2）和已登记原件。索引、manifest、源码内容地址和回执引用的哈希另行核对。不会扫描其他 attempt、按当前 gate 猜 owner，或复制整个会话目录。若原生错误指出 `DEVICE_RECOVERY_REQUIRED` 的 owner，却没有绑定回执，报告会列出未收集的恢复材料并返回非零；这不表示该 owner 没有保留原件。
 
-`archive-manifest.json` 记录每个源路径、包内路径、复制前后源哈希、目标哈希，以及原执行、cleanup、quality 数据。`status=complete` 只表示本次声明范围已收齐，可与测试 failed 或 cleanup unknown 同时出现，不是清理或移交证明。缺文件、引用冲突、文件变化、输出未收完、超出限制或读写失败时尽量保留已得材料，标记 incomplete 并返回非零；不改原状态、gate 或结果。原生 JUnit 原样复制。工具、classpath、HAP 只保留已有指纹记录，不复制其字节；此目录是执行证据包，不是构建重放包。
+`archive-manifest.json` 记录每个源路径、包内路径、复制前后源哈希、目标哈希，以及原执行、cleanup、quality 数据。`status=complete` 只表示本次声明范围已收齐，可与执行结果 `failed`、`unknown` 或清理状态 `unknown` 同时出现，不是清理或移交证明。缺文件、引用冲突、文件变化、输出未收完、超出限制或读写失败时尽量保留已得材料，标记 incomplete 并返回非零；不改原状态、gate 或结果。原生 JUnit 原样复制。工具、classpath、HAP 只保留已有指纹记录，不复制其字节；此目录是执行证据包，不是构建重放包。
 
 启用视频策略后，收集器还会逐级核对质量报告、视频报告、报告指针、独立解码报告及其日志的引用和哈希；声明的文件缺失或被修改时归档不完整，不重新解码来覆盖原结论。
 
