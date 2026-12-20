@@ -368,7 +368,7 @@ node scripts/ci/collect-artifacts.mjs `
 
 收集使用同一组文件数、大小、总量和耗时预算，不先用另一套预算预读完整恢复链；不扫描未引用文件、其他会话或历史工具。换成新 owner 后仍能归档旧证据。归档不触碰设备目录，也不重新批准交接：严格的释放核验仍要求完整且一致的证据，部分归档不能用于核销设备占用。
 
-收集范围是选定 CI 目录、精确的 `agentRoot/runs/<runId>/<attemptId>/` 子树（含源码快照和未封存的 partial 文件）、对应控制记录，以及 `resolution` 明确绑定的回执、录屏快照和已登记原件。索引、manifest、源码内容地址和回执引用的哈希另行核对。不会扫描其他 attempt、按当前 gate 猜 owner，或复制整个会话目录。若原生错误指出 `DEVICE_RECOVERY_REQUIRED` 的 owner，却没有绑定回执，报告会列出未收集的恢复材料并返回非零；这不表示该 owner 没有保留原件。
+收集范围是选定 CI 目录、精确的 `agentRoot/runs/<runId>/<attemptId>/` 子树（含源码快照和未封存的 partial 文件）、对应控制记录，以及 `resolution` 明确绑定的回执、录屏资源快照（v1 或 v2）和已登记原件。索引、manifest、源码内容地址和回执引用的哈希另行核对。不会扫描其他 attempt、按当前 gate 猜 owner，或复制整个会话目录。若原生错误指出 `DEVICE_RECOVERY_REQUIRED` 的 owner，却没有绑定回执，报告会列出未收集的恢复材料并返回非零；这不表示该 owner 没有保留原件。
 
 `archive-manifest.json` 记录每个源路径、包内路径、复制前后源哈希、目标哈希，以及原执行、cleanup、quality 数据。`status=complete` 只表示本次声明范围已收齐，可与执行结果 `failed`、`unknown` 或清理状态 `unknown` 同时出现，不是清理或移交证明。缺文件、引用冲突、文件变化、输出未收完、超出限制或读写失败时尽量保留已得材料，标记 incomplete 并返回非零；不改原状态、gate 或结果。原生 JUnit 原样复制。工具、classpath、HAP 只保留已有指纹记录，不复制其字节；此目录是执行证据包，不是构建重放包。
 
