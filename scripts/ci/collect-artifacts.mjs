@@ -189,7 +189,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     requireValue(data.runId === record.runId && data.attemptId === record.attemptId && data.deviceId === record.deviceId &&
       samePath(data.artifacts.baseDir, attempt), 'Result belongs to another attempt.');
     report.originals.result = data;
-    requireValue(['passed', 'failed', 'blocked', 'cancelled'].includes(data.status), 'No terminal native result was obtained.');
+    requireValue(['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(data.status), 'No terminal native result was obtained.');
     requireValue(!['passed', 'failed'].includes(data.status) || typeof data.artifacts.junitPath === 'string', 'Native JUnit is missing.');
     const indexPath = relativeFile(attempt, data.artifacts.evidenceIndexPath), index = await metadata(indexPath);
     validateDocument(index, 'evidenceIndex', [1]);

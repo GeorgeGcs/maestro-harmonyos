@@ -344,6 +344,21 @@ test('collects the external exact attempt, source snapshots and partial files, p
   assert.equal(await fileHash(f.resultPath), before);
 });
 
+test('unknown execution with complete cleanup is archived without changing the outcome', async t => {
+  const f = await fixture(t, 'unknown'), report = await f.collect();
+  assert.equal(report.status, 'complete', JSON.stringify(report.issues));
+  assert.equal(report.originals.ci.execution, 'unknown');
+  assert.equal(report.originals.result.status, 'unknown');
+  assert.equal(report.originals.result.cleanup.state, 'complete');
+  assert.equal(report.originals.control.processExitCode, 1);
+});
+
+test('a running execution is not a terminal result', async t => {
+  const f = await fixture(t, 'running'), report = await f.collect();
+  assert.equal(report.status, 'incomplete');
+  assert.match(JSON.stringify(report.issues), /No terminal native result/);
+});
+
 test('complete collection preserves failed execution and unknown cleanup independently', async t => {
   const f = await fixture(t, 'failed', 'unknown'), report = await f.collect();
   assert.equal(report.status, 'complete', JSON.stringify(report.issues));
