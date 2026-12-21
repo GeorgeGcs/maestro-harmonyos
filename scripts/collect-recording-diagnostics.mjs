@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isMain } from './is-main.mjs';
 import { validateDocument } from '../examples/agent-client/client.mjs';
-import { verifyEvidence, confinedFile } from '../examples/agent-client/evidence.mjs';
+import { verifyEvidence, confinedFile, stepSourceReferences, isTerminalStatus } from '../examples/agent-client/evidence.mjs';
 import { inside as within, key as recordingPathKey, noLinks as checkPathComponents, samePath as same, systemPath } from './validation/io.mjs';
 
 export const DEFAULT_LIMITS = Object.freeze({ metadataBytes: 4 * 1024 ** 2, fileBytes: 64 * 1024 ** 2,
@@ -194,7 +194,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
       path.basename(resultFile) === 'result.json' && path.basename(base) === data.attemptId &&
       path.basename(path.dirname(base)) === data.runId && path.basename(path.dirname(path.dirname(base))) === 'runs', 'Result path does not identify its declared attempt.');
     report.run = { runId: data.runId, attemptId: data.attemptId, baseDir: base };
-    requireValue(['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(data.status) && object(data.cleanup) &&
+    requireValue(isTerminalStatus(data.status) && object(data.cleanup) &&
       Object.keys(data.cleanup).sort().join(',') === 'errors,state' && ['not_started', 'in_progress', 'complete', 'failed', 'unknown'].includes(data.cleanup.state) &&
       Array.isArray(data.cleanup.errors) && data.cleanup.errors.length <= limit.events && data.cleanup.errors.every(validError) &&
       (data.cleanup.state !== 'complete' || data.cleanup.errors.length === 0) && (data.cleanup.state !== 'failed' || data.cleanup.errors.length > 0) &&
@@ -229,6 +229,7 @@ export async function collectRecordingDiagnostics({ resultPath, outputDirectory,
     requireValue(Array.isArray(data.artifacts.manifestPaths) && data.artifacts.manifestPaths.length <= limit.files && data.artifacts.manifestPaths.includes('agent-manifest.json'), 'Missing metadata manifest declaration.');
     for (const relative of data.artifacts.manifestPaths) { if (relative !== 'agent-manifest.json') requireValue(manifestPaths.has(relative), 'Unhashed manifest reference.'); add(relative); }
     if (data.artifacts.junitPath !== null) { requireValue(manifestPaths.has(data.artifacts.junitPath), 'Unhashed JUnit reference.'); add(data.artifacts.junitPath); }
+    for (const source of stepSourceReferences(index.data.entries, data.flow)) add(source.path, source.sha256);
     let referenceCount = 0;
     for (const entry of index.data.entries) {
       requireValue(Array.isArray(entry.evidence), 'Missing evidence list.');

@@ -7,7 +7,8 @@ import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { collectArtifacts } from '../ci/collect-artifacts.mjs';
-import { verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
+import { verifyRecordingResources, verifyEvidence as clientEvidence } from '../../examples/agent-client/evidence.mjs';
+import { verifyEvidence as ciEvidence } from '../ci/verify-state.mjs';
 import { maintenanceFixture } from './fixtures/maintenance.mjs';
 import { verifyMaintenanceRelease } from '../recovery/verify-maintenance.mjs';
 import { verifyState, verifyDeviceRelease } from '../ci/verify-state.mjs';
@@ -322,6 +323,7 @@ async function fixture(t, status = 'passed', cleanup = 'complete', deviceId = 'f
     async persist() {
       await write(resultPath, result); await write(path.join(attempt, 'evidence-index.json'), index);
       const files = [];
+      if (result.data.flow) files.push(await ref(result.data.flow.path));
       for (const relative of ['input.json', 'result.json', 'state.json', 'registration.json', 'junit.xml', 'evidence-index.json', 'flows/a/manifest.json']) files.push(await ref(relative));
       await write(path.join(attempt, 'agent-manifest.json'), { schemaVersion: 1, runId, attemptId, files });
       await write(controlPath, control); await write(path.join(ci, 'ci-result.json'), record);
@@ -345,6 +347,29 @@ test('collects the external exact attempt, source snapshots and partial files, p
   assert.equal(await fileHash(f.resultPath), before);
 });
 
+test('client, CI and archive agree on registered step sources', async t => {
+  for (const mode of ['normal', 'missing', 'changed', 'recorder', 'unregistered', 'wrong-flow-hash']) await t.test(mode, async t => {
+    const f = await fixture(t), entry = f.index.data.entries[0];
+    const source = path.join(f.attempt, entry.source.flow);
+    if (mode === 'missing') await fs.unlink(source);
+    if (mode === 'changed') await fs.appendFile(source, '# changed');
+    if (['recorder', 'unregistered', 'wrong-flow-hash'].includes(mode)) {
+      entry.source.flow = 'flow.yaml';
+      await fs.copyFile(source, path.join(f.attempt, 'flow.yaml'));
+      if (mode !== 'unregistered') f.result.data.flow = await f.ref('flow.yaml');
+      if (mode === 'wrong-flow-hash') f.result.data.flow.sha256 = '0'.repeat(64);
+    }
+    await f.persist();
+    const valid = ['normal', 'recorder'].includes(mode);
+    for (const verify of [clientEvidence, ciEvidence]) {
+      const checked = verify(f.result, f.index, f.agentRoot);
+      if (valid) await checked;
+      else await assert.rejects(checked);
+    }
+    assert.equal((await f.collect()).status, valid ? 'complete' : 'incomplete');
+  });
+});
+
 test('unknown execution with complete cleanup is archived without changing the outcome', async t => {
   const f = await fixture(t, 'unknown'), report = await f.collect();
   assert.equal(report.status, 'complete', JSON.stringify(report.issues));
@@ -356,6 +381,7 @@ test('unknown execution with complete cleanup is archived without changing the o
 
 test('a running execution is not a terminal result', async t => {
   const f = await fixture(t, 'running'), report = await f.collect();
+  for (const verify of [clientEvidence, ciEvidence]) await assert.rejects(verify(f.result, f.index, f.agentRoot), /terminal/);
   assert.equal(report.status, 'incomplete');
   assert.match(JSON.stringify(report.issues), /No terminal native result/);
 });
@@ -458,7 +484,8 @@ test('file, total, count and elapsed budgets leave explicit incomplete manifests
 });
 
 test('bound receipt collects only its exact snapshot and all owned original versions', async t => {
-  for (const mode of ['normal', 'v2', 'unsupported', 'foreign', 'missing-first', 'tampered-first']) await t.test(mode, async t => {
+  for (const mode of ['normal', 'v2', 'unsupported', 'foreign', 'missing-first', 'tampered-first',
+    'missing-latest', 'wrong-latest', 'contradictory-start']) await t.test(mode, async t => {
   const f = await fixture(t), session = randomUUID(), recoveryId = randomUUID(), generation = randomUUID(), id = randomUUID();
   const owner = path.join(f.record.recoveryRoot, hash(f.record.deviceId), session), receiptPath = path.join(owner, 'recoveries', recoveryId + '.json');
   const archives = [];
@@ -471,17 +498,23 @@ test('bound receipt collects only its exact snapshot and all owned original vers
   const remoteRoot = '/data/local/tmp/maestro-session-' + generation, last = archives.at(-1);
   const fileName = 'maestro-recording-' + id.replaceAll('-', '') + '.mp4';
   const schemaVersion = mode === 'normal' ? 1 : mode === 'unsupported' ? 3 : 2;
-  await write(snapshotPath, { schemaVersion, deviceId: f.record.deviceId, ownerId: mode === 'foreign' ? randomUUID() : session,
+  const snapshot = { schemaVersion, deviceId: f.record.deviceId, ownerId: mode === 'foreign' ? randomUUID() : session,
     generation, remoteRoot, resources: [{ id, fileName, archives, remotePath: remoteRoot + '/files/recording-' + randomUUID() + '.mp4',
       startRequested: true, startAcknowledged: true, ownerPid: 51, stopRequested: true, captureEnded: true,
       uri: 'file://media/Photo/123/VID_123/' + fileName, archiveName: last.name, archiveSize: last.size,
-      archiveSha256: last.sha256, mediaRemoved: true, clean: true, failureFingerprint: null }] });
+      archiveSha256: last.sha256, mediaRemoved: true, clean: true, failureFingerprint: null }] };
+  if (mode === 'missing-latest') snapshot.resources[0].archives = archives.slice(0, 1);
+  if (mode === 'wrong-latest') snapshot.resources[0].archiveSha256 = '0'.repeat(64);
+  if (mode === 'contradictory-start') snapshot.resources[0].rejectedStart = {};
+  await write(snapshotPath, snapshot);
   const receipt = { schemaVersion: 2, deviceId: f.record.deviceId, sessionId: session, recoveryId,
     state: 'complete', pendingOperations: 0, temporaryFiles: 0, issues: [], unresolvedRecording: false, closeFailure: null,
     recordingResources: { path: snapshotPath, sha256: await fileHash(snapshotPath) } };
   await write(receiptPath, receipt);
   const invalid = ['unsupported', 'foreign'].includes(mode);
-  if (!invalid) assert.equal((await verifyRecordingResources(receipt, receiptPath, f.record.recoveryRoot)).checkedFiles, 3);
+  if (invalid || ['missing-latest', 'wrong-latest', 'contradictory-start'].includes(mode))
+    await assert.rejects(verifyRecordingResources(receipt, receiptPath, f.record.recoveryRoot));
+  else assert.equal((await verifyRecordingResources(receipt, receiptPath, f.record.recoveryRoot)).checkedFiles, 3);
   f.record.resolution = { sessionId: session, reportPath: receiptPath, reportSha256: await fileHash(receiptPath) }; await f.persist();
   if (mode === 'missing-first') await fs.unlink(path.join(owner, 'recording-originals', archives[0].name));
   if (mode === 'tampered-first') await write(path.join(owner, 'recording-originals', archives[0].name), 'different original A');
@@ -490,6 +523,11 @@ test('bound receipt collects only its exact snapshot and all owned original vers
   assert.equal(report.recoveryEvidence, complete ? 'receipt_snapshot_originals' : 'recording_evidence_incomplete');
   if (invalid) {
     assert.equal(report.files.some(file => file.path.startsWith('recovery/originals/')), false);
+    return;
+  }
+  if (mode === 'missing-latest') {
+    assert.equal(report.files.find(file => file.path.endsWith(archives[0].name)).status, 'copied');
+    assert.equal(report.files.some(file => file.path.endsWith(last.name)), false);
     return;
   }
   assert.equal(report.files.filter(file => file.path.startsWith('recovery/originals/')).length, 2);
@@ -528,7 +566,9 @@ test('public command reports a missing reference with a nonzero exit and retaine
 
 test('video archive follows exact reports and logs without collecting external tools or changing execution', async t => {
   for (const mode of ['passed', 'failed', 'report-missing', 'pointer-missing', 'pointer-changed', 'decode-log-missing',
-    'decode-log-changed', 'process-log-missing', 'version-log-missing', 'foreign-report', 'unknown-external']) await t.test(mode, async t => {
+    'decode-log-changed', 'process-log-missing', 'version-log-missing', 'foreign-report', 'unknown-external',
+    'no-process', 'empty-videos', 'wrong-coverage', 'empty-coverage', 'wrong-policy', 'failed-video', 'unlisted-video',
+    'missing-required-report']) await t.test(mode, async t => {
     const f = await fixture(t), videoPath = 'flows/a/recording.mp4';
     await write(path.join(f.attempt, videoPath), 'owned video fixture');
     const videoHash = await fileHash(path.join(f.attempt, videoPath));
@@ -543,7 +583,10 @@ test('video archive follows exact reports and logs without collecting external t
       originals.push({ path: file, sha256: await fileHash(file) });
     }
     const tool = { path: path.join(f.root, 'external-decoder.exe'), sha256: 'a'.repeat(64) };
-    const inputs = JSON.parse(await fs.readFile(inputPath, 'utf8')); inputs.toolFiles.push(tool); await write(inputPath, inputs);
+    const flowPath = path.join(f.root, 'main.yaml');
+    const inputs = JSON.parse(await fs.readFile(inputPath, 'utf8')); inputs.toolFiles.push(tool);
+    inputs.videoPolicy = { requiredFlows: [mode === 'wrong-policy' ? flowPath + '.other' : flowPath] };
+    await write(inputPath, inputs);
     originals.push(tool);
     const process = {};
     for (const name of ['stdout', 'stderr']) {
@@ -559,11 +602,22 @@ test('video archive follows exact reports and logs without collecting external t
       status: mode === 'failed' ? 'failed' : 'passed', process,
       pointer: { path: pointerPath, sha256: await fileHash(pointerPath) }, verification: { path: decodedPath, sha256: await fileHash(decodedPath) } };
     const report = { protocol: 'maestro.harmonyos.ci-videos', schemaVersion: 1, runId: f.record.runId, attemptId: f.record.attemptId,
-      status: video.status, videos: [video], originalFiles: originals };
+      status: video.status, videos: [video], originalFiles: originals, requiredFlows: [flowPath], coverage: [{ flowPath, videos: [videoPath] }] };
+    video.flowPath = flowPath;
+    if (mode === 'no-process') delete video.process;
+    if (mode === 'empty-videos') report.videos = [];
+    if (mode === 'wrong-coverage') report.coverage[0].videos = ['absent.mp4'];
+    if (mode === 'empty-coverage') report.coverage = [];
+    if (mode === 'failed-video') video.status = 'failed';
+    if (mode === 'unlisted-video') {
+      await write(path.join(f.attempt, 'other.mp4'), 'second');
+      f.index.data.entries[0].evidence.push({ kind: 'video', state: 'available', ...await f.ref('other.mp4') });
+    }
     if (mode === 'unknown-external') originals.push({ path: path.join(f.root, 'unrelated-secret.txt'), sha256: 'b'.repeat(64) });
     if (mode === 'foreign-report') video.verification.path = path.join(f.root, 'foreign.json');
     await write(reportPath, report);
-    await write(qualityPath, { status: report.status, video: { path: reportPath, sha256: await fileHash(reportPath), status: report.status } });
+    await write(qualityPath, { status: report.status, video: mode === 'missing-required-report' ? null
+      : { path: reportPath, sha256: await fileHash(reportPath), status: report.status } });
     f.record.inputs.sha256 = await fileHash(inputPath); f.record.quality.sha256 = await fileHash(qualityPath); f.record.quality.status = report.status;
     await f.persist();
     const before = await fileHash(path.join(f.ci, 'ci-result.json'));

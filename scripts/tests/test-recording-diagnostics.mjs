@@ -164,6 +164,21 @@ async function sourceSnapshot(fixture) {
     .map(async relative => [relative, await digest(path.join(fixture.baseDir, relative))])));
 }
 
+test('diagnostic staging preserves and checks content-addressed step YAML outside the manifest', async () => {
+  const f = await makeFixture();
+  const indexPath = path.join(f.baseDir, 'evidence-index.json'), index = await readJson(indexPath);
+  const yaml = 'appId: org.example.fixture\n---\n- startRecording: fixture\n';
+  const relative = 'sources/' + sha256(yaml) + '.yaml';
+  await fs.mkdir(path.join(f.baseDir, 'sources'));
+  await fs.writeFile(path.join(f.baseDir, relative), yaml);
+  index.data.entries[0].source.flow = relative;
+  await writeJson(indexPath, index);
+  await manifest(f);
+  assert.equal((await collect(f)).status, 'complete');
+  await fs.appendFile(path.join(f.baseDir, relative), '# changed');
+  assert.equal((await collect(f)).status, 'incomplete');
+});
+
 test('verified duplicate log payloads yield one recording with both original source locations', async () => {
   const fixture = await makeFixture({ duplicateLogs: true }), before = await sourceSnapshot(fixture);
   const report = await collect(fixture), expected = fixture.recordings[0];

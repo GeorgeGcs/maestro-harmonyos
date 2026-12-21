@@ -8,6 +8,28 @@ import { samePath } from '../../scripts/validation/io.mjs';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash = /^[0-9a-f]{64}$/;
 const terminal = new Set(['passed', 'failed', 'blocked', 'cancelled', 'unknown']);
+export const isTerminalStatus = status => terminal.has(status);
+
+// A recorder step references the generated Flow. Native steps use content-addressed YAML.
+export function stepSourceReference(source, flow) {
+  if (source == null) return null;
+  if (source.flow === 'flow.yaml') {
+    if (flow?.path !== source.flow || !hash.test(flow.sha256)) throw new Error('Unregistered recorder flow.yaml.');
+    return { path: source.flow, sha256: flow.sha256 };
+  }
+  const match = typeof source.flow === 'string' && /^sources\/([0-9a-f]{64})\.yaml$/.exec(source.flow);
+  if (!match) throw new Error('Step source is not a registered content-addressed snapshot.');
+  return { path: source.flow, sha256: match[1] };
+}
+
+export function stepSourceReferences(entries, flow) {
+  const sources = new Map();
+  for (const entry of entries) {
+    const ref = stepSourceReference(entry.source, flow);
+    if (ref) sources.set(ref.path, ref);
+  }
+  return sources.values();
+}
 
 function contained(base, target) {
   const relative = path.relative(base, target);
@@ -102,6 +124,9 @@ export async function verifyEvidence(result, index, artifactsRoot, { maxTotalByt
   }
   await check(data.input);
   if (data.flow !== null) await check(data.flow);
+  for (const ref of stepSourceReferences(index.data.entries, data.flow)) {
+    if (ref.path !== 'flow.yaml') await check(ref);
+  }
   const steps = new Set();
   let unavailable = 0;
   for (const entry of index.data.entries) {
@@ -203,14 +228,32 @@ export async function verifyRecordingResources(audit, reportPath, recoveryRoot) 
   const snapshotFile = await checkedRecordingFile(root, expectedSnapshot, 4 * 1024 * 1024, true);
   if (snapshotFile.sha256 !== reference.sha256) throw new Error('Recording snapshot hash differs.');
   const snapshot = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshotFile.bytes));
+  validateRecordingOwner(snapshot, audit);
+  validateRecordingResources(snapshot, audit);
+  let checkedFiles = 1;
+  for (const resource of snapshot.resources) {
+    for (const archive of resource.archives) {
+      const original = await checkedRecordingFile(root, path.resolve(owner, 'recording-originals', archive.name), 1024 ** 3);
+      if (original.size !== archive.size || original.sha256 !== archive.sha256) throw new Error('Recording original differs from its snapshot.');
+      checkedFiles++;
+    }
+  }
+  return { checkedFiles };
+}
+
+// Ownership must be established before either reader follows any original file reference.
+export function validateRecordingOwner(snapshot, audit) {
   if (!fields(snapshot, ['schemaVersion', 'deviceId', 'ownerId', 'generation', 'remoteRoot', 'resources']) || ![1, 2].includes(snapshot.schemaVersion) ||
       snapshot.deviceId !== audit.deviceId || snapshot.ownerId !== audit.sessionId || !uuid.test(snapshot.generation) ||
       snapshot.remoteRoot !== `/data/local/tmp/maestro-session-${snapshot.generation}` || !Array.isArray(snapshot.resources)) {
     throw new Error('Recording snapshot belongs to another owner or has invalid metadata.');
   }
+}
+
+// Separate resource consistency from ownership so archives can retain partial evidence.
+export function validateRecordingResources(snapshot, audit) {
   const ids = new Set();
   const remotes = new Set();
-  let checkedFiles = 1;
   for (const resource of snapshot.resources) {
     const required = ['id', 'fileName', 'remotePath', 'startRequested', 'startAcknowledged', 'ownerPid', 'stopRequested',
       'captureEnded', 'uri', 'archiveName', 'archiveSize', 'archiveSha256', 'mediaRemoved', 'clean', 'failureFingerprint', 'archives'];
@@ -258,9 +301,6 @@ export async function verifyRecordingResources(audit, reportPath, recoveryRoot) 
         throw new Error('Invalid recording archive identity.');
       }
       names.add(archive.name);
-      const original = await checkedRecordingFile(root, path.resolve(owner, 'recording-originals', archive.name), 1024 ** 3);
-      if (original.size !== archive.size || original.sha256 !== archive.sha256) throw new Error('Recording original differs from its snapshot.');
-      checkedFiles++;
     }
     const last = resource.archives.at(-1);
     if (last ? resource.archiveName !== last.name || resource.archiveSize !== last.size || resource.archiveSha256 !== last.sha256 :
@@ -268,5 +308,4 @@ export async function verifyRecordingResources(audit, reportPath, recoveryRoot) 
       throw new Error('Recording latest archive does not match its history.');
     }
   }
-  return { checkedFiles };
 }

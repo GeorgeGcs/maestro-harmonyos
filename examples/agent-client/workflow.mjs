@@ -3,9 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { RemoteError, RequestTimeoutError } from './client.mjs';
-import { verifyEvidence, verifyRecoveryReport } from './evidence.mjs';
+import { isTerminalStatus, verifyEvidence, verifyRecoveryReport } from './evidence.mjs';
 
-const terminal = new Set(['passed', 'failed', 'blocked', 'cancelled', 'unknown']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -191,7 +190,7 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
         const result = await client.request('agent.result', { runId: plan.runId, attemptId: plan.attemptId });
         if (result.data.runId !== plan.runId || result.data.attemptId !== plan.attemptId || result.data.deviceId !== deviceId) throw new Error('Result identifies another attempt or device.');
         record.result = result;
-        if (terminal.has(result.data.status)) break;
+        if (isTerminalStatus(result.data.status)) break;
         if (!['pending', 'running', 'cancelling'].includes(result.data.status)) throw new Error('Unknown execution status.');
         if (result.data.startedAt !== null && runningSince === undefined) runningSince = Date.now();
         if (!stopping && plan.action.type === 'assertVisible' && cancelAfterMs !== undefined && runningSince !== undefined && Date.now() - runningSince >= cancelAfterMs) {
@@ -240,7 +239,7 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
         else if (onHandoff && stopReason !== 'user' && (summary.status === 'passed' || demoReleased)) {
           summary.handoff = await onHandoff({ directory, deviceId, signal });
           const status = summary.handoff.result?.data.status;
-          if (status && terminal.has(status) && status !== 'passed') { summary.status = status; demoReleased = false; }
+          if (status && isTerminalStatus(status) && status !== 'passed') { summary.status = status; demoReleased = false; }
           else if (summary.handoff.exitCode !== 0 || summary.handoff.confirmed === false) summary.status = 'unknown';
         }
       } catch (error) { summary.errors.push(failure(error, 'release or recovery')); summary.status = 'unknown'; }

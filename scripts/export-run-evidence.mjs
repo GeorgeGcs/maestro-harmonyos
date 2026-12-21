@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isMain } from './is-main.mjs';
 import { parseArgs, promisify } from 'node:util';
 import { validateDocument } from '../examples/agent-client/client.mjs';
-import { confinedFile } from '../examples/agent-client/evidence.mjs';
+import { confinedFile, isTerminalStatus, stepSourceReference } from '../examples/agent-client/evidence.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{64}$/;
@@ -91,7 +91,7 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   for (const record of [result, index]) {
     if (record.runId !== manifest.runId || record.attemptId !== manifest.attemptId) throw new Error('Evidence is from another attempt.');
   }
-  if (!['passed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(result.status) ||
+  if (!isTerminalStatus(result.status) ||
       !['not_started', 'in_progress', 'complete', 'failed', 'unknown'].includes(result.cleanup?.state) ||
       !Array.isArray(result.cleanup.errors) || !Array.isArray(index.entries) || index.entries.length > 4096) {
     throw new Error('Expected a terminal run result with cleanup and step evidence.');
@@ -133,14 +133,10 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   async function section(entry, position) {
     const event = stepEvents.get(entry.stepId);
     let source = '';
-    if (entry.source?.flow) {
-      let sourceHash = /^sources\/([a-f0-9]{64})\.yaml$/.exec(entry.source.flow)?.[1];
-      if (entry.source.flow === 'flow.yaml') {
-        sourceHash = manifestRefs.get('flow.yaml');
-        if (!sourceHash || result.flow?.path !== 'flow.yaml' || result.flow.sha256 !== sourceHash) {
-          throw new Error('Recorder flow.yaml does not match the registered run and manifest.');
-        }
-      }
+    if (entry.source != null) {
+      const { sha256: sourceHash } = stepSourceReference(entry.source, result.flow);
+      if (entry.source.flow === 'flow.yaml' && manifestRefs.get('flow.yaml') !== sourceHash)
+        throw new Error('Recorder flow.yaml does not match the registered run and manifest.');
       const yaml = (await read(entry.source.flow, sourceHash)).toString('utf8');
       const offset = event?.sourceOffset;
       if (event?.sourcePath === entry.source.flow && event.sourceSha256 === sourceHash &&

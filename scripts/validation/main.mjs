@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
+import { isTerminalStatus } from '../../examples/agent-client/evidence.mjs';
 import { verifyDeviceRelease, verifyState } from '../ci/verify-state.mjs';
 import { artifact, canonical, digestPattern, hashFile, inside, key, noLinks, readJson, requireValue, samePath, uuid } from './io.mjs';
 import { checkFrozen, freezePlan, saveSummary } from './plan.mjs';
@@ -212,7 +213,7 @@ export async function importBatch(input, recheck = null) {
         const result = await readJson(expectedResult); validateDocument(result.value, 'runResult', [1]);
         const data = result.value.data;
         requireValue(data.runId === run.runId && data.attemptId === run.attemptId && data.attemptNo === slot.round &&
-          data.deviceId === batch.deviceId && data.status === run.status && ['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(data.status) &&
+          data.deviceId === batch.deviceId && data.status === run.status && isTerminalStatus(data.status) &&
           Number.isFinite(Date.parse(data.endedAt)) && (data.status !== 'passed' || data.error === null && run.cliExitCode === 0) &&
           (data.status === 'passed' || data.error && typeof data.error.code === 'string'), 'Terminal result does not match this invocation.');
         const evidencePath = await artifact(path.dirname(expectedResult), data.artifacts.evidenceIndexPath);
