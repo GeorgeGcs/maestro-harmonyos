@@ -5,7 +5,9 @@ import { performance } from 'node:perf_hooks';
 import { isMain } from '../is-main.mjs';
 import { noLinks, samePath, inside, requireValue, key, systemPath } from '../validation/io.mjs';
 import { readMetadata } from './snapshot-build.mjs';
+import { validatePassedVideos } from './verify-videos.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
+import { isTerminalStatus, stepSourceReferences, validateRecordingOwner, validateRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { parseMaintenanceJson } from '../recovery/verify-maintenance.mjs';
 import { collectMaintenanceEvidence } from '../recovery/maintenance-archive.mjs';
@@ -189,7 +191,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     requireValue(data.runId === record.runId && data.attemptId === record.attemptId && data.deviceId === record.deviceId &&
       samePath(data.artifacts.baseDir, attempt), 'Result belongs to another attempt.');
     report.originals.result = data;
-    requireValue(['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(data.status), 'No terminal native result was obtained.');
+    requireValue(isTerminalStatus(data.status), 'No terminal native result was obtained.');
     requireValue(!['passed', 'failed'].includes(data.status) || typeof data.artifacts.junitPath === 'string', 'Native JUnit is missing.');
     const indexPath = relativeFile(attempt, data.artifacts.evidenceIndexPath), index = await metadata(indexPath);
     validateDocument(index, 'evidenceIndex', [1]);
@@ -218,15 +220,10 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       }
     }
     reference(attempt, data.input); if (data.flow) reference(attempt, data.flow);
+    for (const source of stepSourceReferences(index.data.entries, data.flow)) reference(attempt, source);
     const steps = new Set();
     for (const step of index.data.entries) {
       if (step.stepId !== null) { requireValue(uuid(step.stepId) && !steps.has(step.stepId), 'Duplicate or invalid evidence step.'); steps.add(step.stepId); }
-      if (step.source != null) {
-        requireValue(typeof step.source.flow === 'string', 'Invalid step source reference.');
-        const match = /^sources\/([0-9a-f]{64})\.yaml$/.exec(step.source.flow);
-        requireValue(match !== null, 'Step source is not a registered content-addressed snapshot.');
-        reference(attempt, { path: step.source.flow, sha256: match[1] });
-      }
       for (const item of step.evidence) {
         if (item.state === 'available') reference(attempt, item);
         else {
@@ -236,9 +233,12 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       }
     }
     requireValue(data.failedStepId === null || steps.has(data.failedStepId), 'Failed step is absent from the index.');
+    return index.data.entries;
   }
-  async function videoEvidence(quality, record, attempt, inputs) {
+  async function videoEvidence(quality, record, attempt, inputs, entries) {
     const declaredVideo = quality.video;
+    if (quality.status === 'passed' && inputs?.videoPolicy)
+      requireValue(declaredVideo?.status === 'passed', 'Passed quality lacks required video verification.');
     if (!declaredVideo?.path) {
       requireValue(declaredVideo?.status !== 'passed', 'Passed video quality has no retained report.');
       return;
@@ -253,6 +253,10 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
       videos.runId === record.runId && videos.attemptId === record.attemptId && videos.status === declaredVideo.status &&
       Array.isArray(videos.videos) && videos.videos.length <= budget.files && Array.isArray(videos.originalFiles) &&
       videos.originalFiles.length <= budget.files, 'Video report belongs to another attempt or is malformed.');
+    if (videos.status === 'passed') {
+      try { validatePassedVideos(videos, inputs?.videoPolicy, entries ?? [], attempt); }
+      catch (error) { issue('video_coverage_incomplete', error.message); }
+    }
     for (const observed of videos.originalFiles) {
       try {
         requireValue(typeof observed.path === 'string' && path.isAbsolute(observed.path) && digest(observed.sha256), 'Invalid video observation reference.');
@@ -371,12 +375,15 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
     requireValue(resource && samePath(resource.path, snapshotPath) && digest(resource.sha256), 'Invalid recording snapshot reference.');
     await copy(snapshotPath, 'recovery/recordings.json');
     const snapshot = await metadata(snapshotPath, resource.sha256);
-    requireValue([1, 2].includes(snapshot.schemaVersion), 'Unsupported recording snapshot version.');
-    requireValue(snapshot.deviceId === record.deviceId && snapshot.ownerId === resolved.sessionId &&
-      uuid(snapshot.generation) && snapshot.remoteRoot === '/data/local/tmp/maestro-session-' + snapshot.generation && Array.isArray(snapshot.resources) &&
-      snapshot.resources.length <= budget.files,
-    'Recording snapshot belongs to another owner.');
+    validateRecordingOwner(snapshot, receipt);
+    requireValue(snapshot.resources.length <= budget.files, 'Recording resource count exceeds the archive budget.');
     let resourcesComplete = true;
+    try { validateRecordingResources(snapshot, receipt); }
+    catch (error) {
+      resourcesComplete = false;
+      issue('recording_snapshot_inconsistent', error.message);
+    }
+    // Keep validating names and budgets before copying, including on the partial-archive path.
     const ids = new Set();
     for (const recording of snapshot.resources) {
       try {
@@ -448,9 +455,10 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
           issue('unfinished_runner', 'Runner termination or output completion was not observed.');
       } catch (error) { issue('control_verification_failed', error.message, controlPath); }
       try { await tree(attempt, 'attempt'); } catch (error) { issue('attempt_not_collected', error.message, attempt); }
+      let entries;
       try {
         const result = await metadata(path.join(attempt, 'result.json'), record.resolution?.resultSha256 ?? null);
-        await evidence(record, attempt, result);
+        entries = await evidence(record, attempt, result);
       } catch (error) { issue('evidence_verification_failed', error.message, attempt); }
       let inputs = null;
       for (const [name, item] of [['inputs', record.inputs], ['quality', record.quality]]) {
@@ -459,7 +467,7 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
             requireValue(inside(source, item.path) && digest(item.sha256), 'CI metadata reference escapes this invocation or lacks a hash.');
             const value = await metadata(item.path, item.sha256);
             if (name === 'inputs') inputs = value;
-            else await videoEvidence(value, record, attempt, inputs);
+            else await videoEvidence(value, record, attempt, inputs, entries);
           }
           catch (error) { issue(name + '_verification_failed', error.message, item.path); }
         } else if (name === 'inputs') issue('inputs_missing', 'The fixed input snapshot is missing.');

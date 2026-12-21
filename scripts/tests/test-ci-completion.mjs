@@ -82,6 +82,18 @@ for (const [name, mutate] of [
   await assert.rejects(verifyState(f.input), /unconfirmed|matching/);
 });
 
+test('missing step YAML is a quality failure, not a new device lease', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.base, 'evidence-index.json');
+  const index = (await readJson(file)).value;
+  index.data.entries[0].source = { flow: 'sources/' + 'a'.repeat(64) + '.yaml', commandIndex: 0, commandName: 'AssertTrueCommand' };
+  await json(file, index);
+  await f.seal();
+  const state = await verifyState(f.input);
+  assert.equal(state.releaseConfirmed, true);
+  assert.equal(state.status, 'unknown');
+});
+
 test('a clean device gate cannot override an unknown attempt cleanup result', async t => {
   const f = await fixture(t); f.result.data.cleanup.state = 'unknown';
   await json(f.resultPath, f.result); await f.seal();

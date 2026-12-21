@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
-import { verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
+import { isTerminalStatus, stepSourceReferences, verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { verifyMaintenanceRelease } from '../recovery/verify-maintenance.mjs';
 import { verifyCleanupFenceGate } from '../recovery/verify-cleanup-fence.mjs';
 import { noLinks, samePath } from '../validation/io.mjs';
@@ -51,9 +51,14 @@ async function artifactFile(base, relative) {
 }
 
 export async function verifyEvidence(result, index, agentRoot) {
+  return verifyAttemptFiles(result, index, agentRoot, { checkSources: true });
+}
+
+async function verifyAttemptFiles(result, index, agentRoot, { checkSources }) {
   validateDocument(result, 'runResult', [1]); validateDocument(index, 'evidenceIndex', [1]);
   const data = result.data;
   if (!uuid.test(data.runId) || !uuid.test(data.attemptId)) throw new Error('Invalid attempt identity in evidence.');
+  if (!isTerminalStatus(data.status)) throw new Error('Expected a terminal attempt result.');
   const base = path.resolve(agentRoot, 'runs', data.runId, data.attemptId);
   if (!samePath(data.artifacts.baseDir, base) || index.data.runId !== data.runId || index.data.attemptId !== data.attemptId ||
       !Array.isArray(index.data.entries) || !Array.isArray(data.artifacts.manifestPaths)) throw new Error('Evidence identifies another attempt.');
@@ -70,6 +75,11 @@ export async function verifyEvidence(result, index, agentRoot) {
   }
   await check(data.input);
   if (data.flow !== null) await check(data.flow);
+  if (checkSources) {
+    for (const ref of stepSourceReferences(index.data.entries, data.flow)) {
+      if (ref.path !== 'flow.yaml') await check(ref);
+    }
+  }
   for (const entry of index.data.entries) {
     if (entry.stepId !== null) {
       if (!uuid.test(entry.stepId) || steps.has(entry.stepId)) throw new Error('Invalid or duplicate evidence step.');
@@ -182,7 +192,7 @@ export async function verifyState(input) {
   if (control.protocol !== 'maestro.harmonyos.runner-control' || control.schemaVersion !== 1 || control.runId !== input.runId ||
       control.attemptId !== input.attemptId || control.deviceId !== input.deviceId || control.phase !== 'exited' ||
       control.processExitObserved !== true || !Number.isInteger(control.processExitCode) || control.terminationRequested !== false ||
-      !['passed', 'failed', 'blocked', 'cancelled', 'unknown'].includes(control.agentStatus) || control.wrapperExitCode !== control.processExitCode ||
+      !isTerminalStatus(control.agentStatus) || control.wrapperExitCode !== control.processExitCode ||
       (control.agentStatus === 'unknown' && control.processExitCode === 0) ||
       control.stopReason !== null || control.error !== null || control.stdoutComplete !== true || control.stderrComplete !== true) {
     throw new Error('Runner completion or output collection is unconfirmed.');
@@ -198,7 +208,8 @@ export async function verifyState(input) {
       (data.status === 'passed' && control.processExitCode !== 0)) throw new Error('No matching, cleaned terminal execution result.');
   const evidenceFile = path.resolve(path.dirname(expected), 'evidence-index.json');
   const { value: evidence } = await checkedFile(evidenceFile);
-  const verification = await verifyEvidence(result, evidence, input.agentRoot);
+  // Source completeness belongs to quality and archive checks, independent of device cleanup.
+  const verification = await verifyAttemptFiles(result, evidence, input.agentRoot, { checkSources: false });
   if (['passed', 'failed'].includes(data.status) && !data.artifacts.junitPath) throw new Error('The native JUnit report is missing.');
   // An unknown execution can finish resource cleanup. Preserve its status and
   // nonzero exit; release still requires the complete result, receipt and evidence above.

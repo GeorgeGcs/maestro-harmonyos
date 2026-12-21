@@ -42,6 +42,37 @@ async function run(executable, args, milliseconds) {
   });
 }
 
+// Compare the report to independent inputs, never to the report's own requiredFlows alone.
+export function validatePassedVideos(report, policy, entries, base) {
+  const required = policy?.requiredFlows;
+  requireValue(Array.isArray(required) && required.length > 0 && Array.isArray(report.requiredFlows) &&
+    Array.isArray(report.coverage) && report.coverage.length === required.length &&
+    report.requiredFlows.length === required.length && new Set(required.map(key)).size === required.length &&
+    required.every((flow, i) => samePath(flow, report.requiredFlows[i])), 'Video report differs from the frozen Flow policy.');
+  const indexed = new Map();
+  for (const entry of entries) for (const item of entry.evidence) if (item.kind === 'video') {
+    requireValue(item.state === 'available' && digest(item.sha256), 'Passed video report has unavailable evidence.');
+    const id = key(path.resolve(base, item.path));
+    requireValue(!indexed.has(id) || indexed.get(id) === item.sha256, 'Conflicting indexed video hashes.');
+    indexed.set(id, item.sha256);
+  }
+  requireValue(indexed.size > 0 && report.videos.length === indexed.size, 'Video report omits or duplicates indexed recordings.');
+  for (const video of report.videos) {
+    const id = key(path.resolve(base, video.path));
+    requireValue(indexed.has(id) && indexed.get(id) === video.sha256 && video.status === 'passed' &&
+      video.process?.stdout && video.process.stderr && video.pointer && video.verification,
+    'Passed report lacks a matching verified recording or its process logs.');
+    indexed.delete(id);
+  }
+  for (const [i, flow] of required.entries()) {
+    const row = report.coverage[i];
+    const paths = report.videos.filter(video => samePath(video.flowPath, flow)).map(video => video.path);
+    requireValue(paths.length > 0 && samePath(row.flowPath, flow) && Array.isArray(row.videos) &&
+      row.videos.length === paths.length && paths.every((file, n) => file === row.videos[n]),
+    'Video coverage does not match the verified recordings for ' + flow);
+  }
+}
+
 /** Independent quality assessment; original execution and release are never changed. */
 export async function verifyVideos({ snapshot, result, index, agentRoot, outputDirectory, verifiedInput = null }) {
   const output = path.resolve(outputDirectory), reportPath = path.join(output, 'ci-videos.json');
@@ -205,6 +236,7 @@ export async function verifyVideos({ snapshot, result, index, agentRoot, outputD
         video.status = 'passed';
       } catch (error) { video.error = error.message; issue(video.path + ': ' + error.message); }
     }
+    if (!report.issues.length) validatePassedVideos(report, policy, index.data.entries, base);
   } catch (error) { issue(error.message); }
   for (const observed of observations.values()) {
     try { observed.sha256After = await boundedHash(observed.path); requireValue(observed.sha256After === observed.sha256, 'Video quality evidence changed before finalization.'); }
