@@ -1,8 +1,8 @@
 # Maestro HarmonyOS
 
-[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.8 发行说明](docs/releases/0.1.8.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.9 发行说明](docs/releases/0.1.9.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**当前版本 v0.1.8。** 如果在命令列表后多写了一个 `---`，旧版可能跳过后面的断言。新版会在运行前报错，也会检查重复键、循环与重试次数。VS Code 按 CLI 实际选中的套件检查未保存文件，JUnit 会指出重试后真正导致失败的步骤。Windows 下，目录套件和单个 Flow 的路径可以包含中文、空格和表情符号。[升级说明](docs/releases/0.1.8.md)
+**源码版本 v0.1.9。** 现在可以从 Flow 报告找到整段录像。任务已经结束但结果仍未知时，CI 也会保留现场、原退出码和设备清理状态。使用 CI 的项目请同步更新主机脚本。发行附件以 AtomGit 发行页为准。[升级说明](docs/releases/0.1.9.md)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
@@ -10,12 +10,12 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 在 Windows 上只跑 Flow，选独立 CLI。需要示例和主机脚本，选便携包。在 VS Code 中录制、回放，请安装同版 VSIX。用 `SHA256SUMS` 核对附件，构建提交见 `release-manifest.json`。CLI 的 `--version` 显示上游版本 `2.12.0`。[AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [安装说明](docs/releases/0.1.8.md#附件与安装)
+**下载与校验。** 在 Windows 上只跑 Flow，选独立 CLI。需要示例和主机脚本，选便携包。在 VS Code 中录制、回放，请安装同版 VSIX。用 `SHA256SUMS` 核对附件，构建提交见 `release-manifest.json`。CLI 的 `--version` 显示上游版本 `2.12.0`。[AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [安装说明](docs/releases/0.1.9.md#附件与安装)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 12 日 19:20，北京时间）。课题交付材料已完成。v0.1.8 增加了完整 Flow 检查、目录套件回放保护和分段录屏回归。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 21 日 11:09，北京时间）。课题交付材料已完成。v0.1.9 补充了录屏归档和步骤源码校验。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -165,7 +165,7 @@ node examples/hmos-code-lab/prepare.mjs
 
 ## 跑一个 Flow
 
-先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.1.8 安装说明](docs/releases/0.1.8.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
+先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.1.9 安装说明](docs/releases/0.1.9.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
 
 使用便携包时，先在解压根目录打开 PowerShell。没有连接设备也可以核对 CLI 和示例文件：
 
@@ -174,7 +174,7 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.1.8 附件应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
+v0.1.9 附件应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
 
 以 [ComponentCollection 前台按钮用例](examples/component-collection/foreground/01-buttons.yaml)为例：应用已构建、签名并安装后，手动进入 **Button 按钮**页，保持应用前台、设备解锁，且胶囊按钮尚未点击。Flow 通过控件 ID 点击，并检查点击后的 ID：
 
@@ -268,7 +268,7 @@ node examples/agent-client/run.mjs `
 
 每个 CLI 会话操作一台本机 HDC 设备，[逐台验证脚本](docs/device-matrix.md)依次建立会话。当前源码已在 API 22 模拟器验证自定义 URI 分发和 PNG 图库导入。`addMedia`、`setOrientation` 和 `clearState` 的设备条件见[命令支持范围](docs/user-guide.md#当前支持范围)。Flow 内安装 HAP、Studio、内置 MCP 服务、多设备分片和云端运行尚未接入。面向 Agent 的 MCP 服务由上述鸿测项目提供。
 
-各版发行说明记录对应的源码、文件摘要和设备范围。v0.1.5 发行包已在 API 22 模拟器复测，并在 API 26 平板完成分段录屏套件开发回归。历史手机和平板的正式 20 轮结果沿用各自冻结版本。 [v0.1.8](docs/releases/0.1.8.md) · [v0.1.7](docs/releases/0.1.7.md) · [v0.1.6](docs/releases/0.1.6.md) · [v0.1.5](docs/releases/0.1.5.md) · [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
+各版发行说明记录对应的源码、文件摘要和设备范围。v0.1.5 发行包已在 API 22 模拟器复测，并在 API 26 平板完成分段录屏套件开发回归。历史手机和平板的正式 20 轮结果沿用各自冻结版本。 [v0.1.9](docs/releases/0.1.9.md) · [v0.1.8](docs/releases/0.1.8.md) · [v0.1.7](docs/releases/0.1.7.md) · [v0.1.6](docs/releases/0.1.6.md) · [v0.1.5](docs/releases/0.1.5.md) · [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
 
 详细范围见[测试计划与记录](docs/acceptance.md)、[重复验证计划](docs/validation-plan.md)、[手机完整套件记录](docs/progress/2026-11-05-hdc-cleanup.md)和[平板完整套件记录](docs/progress/2026-11-06-tablet-v012.md)。
 
@@ -308,5 +308,5 @@ node examples/agent-client/run.mjs `
 | 官方示例应用典型交互覆盖 | 采用固定版本 HMOS 代码工坊，套件覆盖输入、按钮、弹窗及导航 | [官方示例来源与获取](examples/hmos-code-lab/README.md)、[完整套件](examples/hmos-code-lab/flows/suite/README.md)；按所选场景核验，不声称覆盖应用全部功能 |
 | 至少一台真实鸿蒙设备完整跑通，系统 OS 6.0.0 及以上 | 手机已有完整套件记录；HarmonyOS 7.0.0 平板同版 CLI 完整套件 20/20 通过，清理与释放通过 | [手机记录](docs/progress/2026-11-05-hdc-cleanup.md)、[平板 20 轮](docs/progress/2026-11-06-tablet-v012.md)；API 级别与产品系统版本分别登记 |
 | 完整场景套件 20 轮，首次通过率 ≥95% | 手机与平板各自在固定环境 20/20 首次通过，100%；均无重试、无人工干预、全部清理完成；手机 20 轮 4 小时 17 分 34 秒，平板约 3 小时 29 分钟 | [手机 20 轮](docs/progress/2026-11-05-hdc-cleanup.md#完整套件-20-轮)、[平板补充验证](docs/progress/2026-11-06-tablet-v012.md)、[统计方法](docs/validation-plan.md)；版本、设备与结果分别统计，不混算 |
-| 开源、完整使用文档与开发指南 | 源码、固定上游补丁、示例、CLI / VSIX / 便携包已公开 | [使用指南](docs/user-guide.md)、[开发设计](docs/development-design.md)、[贡献说明](CONTRIBUTING.md)、[v0.1.8 发行说明](docs/releases/0.1.8.md) |
+| 开源、完整使用文档与开发指南 | 源码、固定上游补丁、示例、CLI / VSIX / 便携包已公开 | [使用指南](docs/user-guide.md)、[开发设计](docs/development-design.md)、[贡献说明](CONTRIBUTING.md)、[v0.1.9 发行说明](docs/releases/0.1.9.md) |
 | 兼容建议：HarmonyOS 与 OpenHarmony，并说明差异 | HDC、UITest、aa 公共接口已对照可用；独立 OpenHarmony 真机尚未验证，无设备 | [平台兼容范围](docs/platform-compatibility.md)：文本命令版本、布局、权限、应用安装与 Huawei 录屏后端分别说明；不以共用底座替代设备测试 |
