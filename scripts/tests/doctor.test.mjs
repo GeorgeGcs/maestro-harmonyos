@@ -76,7 +76,18 @@ test('preflight distinguishes rejected input from a transport failure', async t 
   assert.equal(unknown.checks.find(check => check.name === 'preflight').code, 'PREFLIGHT_UNCONFIRMED');
 });
 
+function setHdcEnvironment(t, value) {
+  const previous = process.env.MAESTRO_HARMONYOS_HDC;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MAESTRO_HARMONYOS_HDC;
+    else process.env.MAESTRO_HARMONYOS_HDC = previous;
+  });
+  if (value === undefined) delete process.env.MAESTRO_HARMONYOS_HDC;
+  else process.env.MAESTRO_HARMONYOS_HDC = value;
+}
+
 test('a usable CLI is ready without auto-detected HDC, and an explicit HDC check still fails', async t => {
+  setHdcEnvironment(t, undefined);
   const root = await mkdtemp(path.join(tmpdir(), 'doctor-host-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'lib'));
@@ -119,12 +130,7 @@ test('an explicit HDC configured through MAESTRO_HARMONYOS_HDC is required like 
     },
     async close() {},
   }));
-  const previous = process.env.MAESTRO_HARMONYOS_HDC;
-  t.after(() => {
-    if (previous === undefined) delete process.env.MAESTRO_HARMONYOS_HDC;
-    else process.env.MAESTRO_HARMONYOS_HDC = previous;
-  });
-  process.env.MAESTRO_HARMONYOS_HDC = 'missing-hdc';
+  setHdcEnvironment(t, 'missing-hdc');
   const result = await inspect({ java: 'fixture-java', 'cli-dir': root }, execTool);
   assert.equal(result.readiness, 'blocked');
   assert.equal(result.checks.find(check => check.code === 'HDC_REQUIRED').required, true);
