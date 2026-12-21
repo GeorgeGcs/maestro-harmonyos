@@ -2,20 +2,22 @@
 
 [跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.1.9 发行说明](docs/releases/0.1.9.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**源码版本 v0.1.9。** 现在可以从 Flow 报告找到整段录像。任务已经结束但结果仍未知时，CI 也会保留现场、原退出码和设备清理状态。使用 CI 的项目请同步更新主机脚本。发行附件以 AtomGit 发行页为准。[升级说明](docs/releases/0.1.9.md)
+**当前版本 v0.1.9** · [源码 `f99139c`](https://github.com/GeorgeGcs/maestro-harmonyos/tree/v0.1.9) · [Windows CI 通过](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/50722489610) · [升级说明](docs/releases/0.1.9.md)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
+
+**从 v0.1.8 升级。** 现在可从 Flow 报告找到整段录像。任务结束后若执行结果仍未知，CI 会保留现场、原退出码和设备清理状态。使用 CI 的项目请一并更新主机脚本和客户端示例，仅替换 CLI 不会更新归档逻辑。VS Code 用户可安装新版 VSIX，修复预览时将 `İ`、`ı` 与 `i` 误判为相同字符的问题。
 
 工具运行在开发或测试电脑上，测试应用需提前安装，无需引入 ArkTS/HAR 运行依赖。本项目是独立社区适配项目，与 Maestro 上游及操作系统厂商不存在官方隶属关系。
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 在 Windows 上只跑 Flow，选独立 CLI。需要示例和主机脚本，选便携包。在 VS Code 中录制、回放，请安装同版 VSIX。用 `SHA256SUMS` 核对附件，构建提交见 `release-manifest.json`。CLI 的 `--version` 显示上游版本 `2.12.0`。[AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [安装说明](docs/releases/0.1.9.md#附件与安装)
+**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。CLI 的 `--version` 显示上游版本 `2.12.0`。[安装说明](docs/releases/0.1.9.md#附件与安装)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 21 日 11:09，北京时间）。课题交付材料已完成。v0.1.9 补充了录屏归档和步骤源码校验。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 21 日 13:17，北京时间）。课题交付材料已完成。v0.1.9 已通过 Windows 构建与发行包核验。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -23,6 +25,8 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 
 | 项目 | 状态 | 验证依据 |
 | --- | --- | --- |
+| v0.1.9 发行包核验 | **CLI、VSIX、便携包通过** | 便携包 554 个文件通过清单校验，其中 200 个 CLI 文件与独立包逐一比对，摘要一致。插件单测 **97/97**，成品 VSIX 在独立 VS Code 环境中联测 **6/6**，覆盖跨目录子 Flow、未保存脚本、套件筛选、语法诊断、参数补全和离线导出模块加载。[Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/50722489610) |
+| v0.1.9 主机脚本回归 | **两种录屏方式各通过一轮** | API 26 平板使用 v0.1.8 CLI 配合新版主机脚本运行 ComponentCollection。主机采帧用时 28 秒，系统录屏用时 36 秒，均完成启动、点击、断言、截图和设备释放。这两轮单独记录，不计入历史 20 轮统计。 |
 | 导航修复及完整场景单轮 | **通过** | 按钮定向回归 3 分 36 秒、完整单轮 12 分 51 秒；未使用重试，CLI 与 runner 退出码均为 0，`cleanup=complete` |
 | HDC 诊断及最终清理核验 | **单轮与 20 轮收尾通过** | 501 项 JVM 回归通过；真机 20 轮清理完成，设备最终释放；23,114 次 HDC 调用日志已核对，本批未复现此前约 5 秒的超时故障 |
 | 完整场景分段录屏 | **此前版本通过一次完整运行** | `728859cb` CLI 执行 12 分 55 秒，输入、按钮、弹窗三段原片均完整解码通过，清理完成 |
