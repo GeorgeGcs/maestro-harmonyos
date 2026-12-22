@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
-import { isTerminalStatus, stepSourceReferences, verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
+import { runnerCompletionIssue, matchesRunnerResult, isTerminalStatus, stepSourceReferences, verifyRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { verifyMaintenanceRelease } from '../recovery/verify-maintenance.mjs';
 import { verifyCleanupFenceGate } from '../recovery/verify-cleanup-fence.mjs';
 import { noLinks, samePath } from '../validation/io.mjs';
@@ -190,11 +190,8 @@ export async function verifyState(input) {
   }
   const { value: control, sha256: controlSha256 } = await checkedFile(input.controlRecordPath);
   if (control.protocol !== 'maestro.harmonyos.runner-control' || control.schemaVersion !== 1 || control.runId !== input.runId ||
-      control.attemptId !== input.attemptId || control.deviceId !== input.deviceId || control.phase !== 'exited' ||
-      control.processExitObserved !== true || !Number.isInteger(control.processExitCode) || control.terminationRequested !== false ||
-      !isTerminalStatus(control.agentStatus) || control.wrapperExitCode !== control.processExitCode ||
-      (control.agentStatus === 'unknown' && control.processExitCode === 0) ||
-      control.stopReason !== null || control.error !== null || control.stdoutComplete !== true || control.stderrComplete !== true) {
+      control.attemptId !== input.attemptId || control.deviceId !== input.deviceId ||
+      runnerCompletionIssue(control) !== null) {
     throw new Error('Runner completion or output collection is unconfirmed.');
   }
   const expected = path.resolve(input.agentRoot, 'runs', input.runId, input.attemptId, 'result.json');
@@ -203,9 +200,8 @@ export async function verifyState(input) {
   const data = result.data;
   if (result.protocol !== 'maestro.harmonyos.agent' || result.schemaVersion !== 1 || result.kind !== 'runResult' ||
       data?.runId !== input.runId || data.attemptId !== input.attemptId || data.deviceId !== input.deviceId ||
-      data.status !== control.agentStatus || data.cleanup?.state !== 'complete' ||
-      !Array.isArray(data.cleanup.errors) || data.cleanup.errors.length !== 0 ||
-      (data.status === 'passed' && control.processExitCode !== 0)) throw new Error('No matching, cleaned terminal execution result.');
+      !matchesRunnerResult(control, data.status) || data.cleanup?.state !== 'complete' ||
+      !Array.isArray(data.cleanup.errors) || data.cleanup.errors.length !== 0) throw new Error('No matching, cleaned terminal execution result.');
   const evidenceFile = path.resolve(path.dirname(expected), 'evidence-index.json');
   const { value: evidence } = await checkedFile(evidenceFile);
   // Source completeness belongs to quality and archive checks, independent of device cleanup.
