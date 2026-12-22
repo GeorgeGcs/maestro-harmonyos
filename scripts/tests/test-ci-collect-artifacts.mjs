@@ -310,7 +310,7 @@ async function fixture(t, status = 'passed', cleanup = 'complete', deviceId = 'f
   const index = document('evidenceIndex', { runId, attemptId, entries: [{ stepId: null, source: { flow: sourceSnapshot, commandIndex: 0, commandName: 'AssertTrueCommand' },
     evidence: [{ state: 'available', ...await ref('flows/a/maestro.log') }] }] });
   const control = { protocol: 'maestro.harmonyos.runner-control', schemaVersion: 1, launchId: randomUUID(), runId, attemptId, deviceId,
-    phase: 'exited', artifactDirectory: runner, invocationPath: path.join(runner, 'invocation.json'),
+    phase: 'exited', terminationRequested: false, stopReason: null, error: null, artifactDirectory: runner, invocationPath: path.join(runner, 'invocation.json'),
     stdoutPath: path.join(runner, 'stdout.log'), stderrPath: path.join(runner, 'stderr.log'), runResultPath: resultPath,
     processExitObserved: true, processExitCode: status === 'passed' ? 0 : 1, wrapperExitCode: status === 'passed' ? 0 : 1,
     stdoutComplete: true, stderrComplete: true, agentStatus: status };
@@ -377,6 +377,48 @@ test('unknown execution with complete cleanup is archived without changing the o
   assert.equal(report.originals.result.status, 'unknown');
   assert.equal(report.originals.result.cleanup.state, 'complete');
   assert.equal(report.originals.control.processExitCode, 1);
+});
+
+for (const [name, change, expected] of [
+  ['unknown zero exit', { processExitCode: 0, wrapperExitCode: 0 }, 'nonzero'],
+  ['passed nonzero exit', { processExitCode: 7, wrapperExitCode: 7 }, 'requires processExitCode zero'],
+  ['exit mismatch', { wrapperExitCode: 2 }, 'matching integer'],
+  ['missing exit', { processExitCode: null, wrapperExitCode: null }, 'matching integer'],
+  ['forced termination', { terminationRequested: true }, 'termination'],
+  ['wrapper error', { error: 'interrupted' }, 'error'],
+  ['stop reason', { stopReason: 'timeout' }, 'stop'],
+  ['unfinished phase', { phase: 'running' }, 'observed'],
+]) test(`archive preserves conflicting evidence for ${name}`, async t => {
+  const f = await fixture(t, name.startsWith('passed') ? 'passed' : 'unknown');
+  Object.assign(f.control, change);
+  f.record.wrapperExitCode = f.control.wrapperExitCode;
+  const invocation = JSON.parse(await fs.readFile(f.control.invocationPath, 'utf8'));
+  await write(f.control.invocationPath, { ...invocation, cliExitCode: f.control.processExitCode });
+  await f.persist();
+  const report = await f.collect();
+  assert.equal(report.status, 'incomplete');
+  assert.ok(report.issues.some(i => i.code === 'unfinished_runner' && i.message.includes(expected)));
+  assert.deepEqual(report.originals.control, f.control);
+  assert.deepEqual(report.originals.result, f.result.data);
+});
+
+for (const [name, mutate, code] of [
+  ['runner status', f => { f.control.agentStatus = 'failed'; }, 'result_status_mismatch'],
+  ['completion exit', f => { f.record.resolution = { mode: 'completion', status: 'unknown', processExitCode: 0 }; }, 'ci_result_mismatch'],
+  ['completion status', f => { f.record.resolution = { mode: 'completion', status: 'passed', processExitCode: 1 }; }, 'ci_result_mismatch'],
+  ['CI exit', f => { f.record.wrapperExitCode = 2; }, 'ci_result_mismatch'],
+  ['CI status', f => { f.record.execution = 'passed'; }, 'ci_result_mismatch'],
+  ['invocation', async f => {
+    const invocation = JSON.parse(await fs.readFile(f.control.invocationPath, 'utf8'));
+    await write(f.control.invocationPath, { ...invocation, cliExitCode: 2 });
+  }, 'invocation_mismatch'],
+]) test(`archive reports inconsistent ${name}`, async t => {
+  const f = await fixture(t, 'unknown');
+  await mutate(f);
+  await f.persist();
+  const report = await f.collect();
+  assert.equal(report.status, 'incomplete');
+  assert.ok(report.issues.some(i => i.code === code));
 });
 
 test('a running execution is not a terminal result', async t => {

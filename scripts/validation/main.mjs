@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isMain } from '../is-main.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
-import { isTerminalStatus } from '../../examples/agent-client/evidence.mjs';
+import { runnerCompletionIssue, matchesRunnerResult, isTerminalStatus } from '../../examples/agent-client/evidence.mjs';
 import { verifyDeviceRelease, verifyState } from '../ci/verify-state.mjs';
 import { artifact, canonical, digestPattern, hashFile, inside, key, noLinks, readJson, requireValue, samePath, uuid } from './io.mjs';
 import { checkFrozen, freezePlan, saveSummary } from './plan.mjs';
@@ -120,10 +120,8 @@ async function controlEntry(entry, run, controlIndexPath) {
   const record = await readJson(entry.controlRecordPath), control = record.value;
   requireValue(control.protocol === 'maestro.harmonyos.runner-control' && control.schemaVersion === 1 &&
     control.runId === run.runId && control.attemptId === run.attemptId && control.deviceId === run.deviceId &&
-    control.phase === 'exited' && control.processExitObserved === true && control.processExitCode === run.cliExitCode &&
-    control.wrapperExitCode === run.cliExitCode && control.agentStatus === run.status &&
-    control.terminationRequested === false && control.stopReason === null && control.error === null &&
-    control.stdoutComplete === true && control.stderrComplete === true && samePath(control.runResultPath, run.runResultPath),
+    runnerCompletionIssue(control) === null && matchesRunnerResult(control, run.status) && control.processExitCode === run.cliExitCode &&
+    samePath(control.runResultPath, run.runResultPath),
     'Runner termination, result, or output collection is not confirmed.');
   return record;
 }

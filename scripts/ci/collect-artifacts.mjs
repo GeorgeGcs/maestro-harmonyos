@@ -7,7 +7,7 @@ import { noLinks, samePath, inside, requireValue, key, systemPath } from '../val
 import { readMetadata } from './snapshot-build.mjs';
 import { validatePassedVideos } from './verify-videos.mjs';
 import { validateDocument } from '../../examples/agent-client/client.mjs';
-import { isTerminalStatus, stepSourceReferences, validateRecordingOwner, validateRecordingResources } from '../../examples/agent-client/evidence.mjs';
+import { runnerCompletionIssue, matchesRunnerResult, isTerminalStatus, stepSourceReferences, validateRecordingOwner, validateRecordingResources } from '../../examples/agent-client/evidence.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { parseMaintenanceJson } from '../recovery/verify-maintenance.mjs';
 import { collectMaintenanceEvidence } from '../recovery/maintenance-archive.mjs';
@@ -451,13 +451,24 @@ export async function collectArtifacts({ ciDirectory, outputDirectory, stateReco
         requireValue(invocation.runId === record.runId && invocation.attemptId === record.attemptId &&
           samePath(invocation.runResultPath, control.runResultPath), 'Invocation identifies another attempt.');
         report.originals.control = control;
-        if (control.stdoutComplete !== true || control.stderrComplete !== true || control.processExitObserved !== true)
-          issue('unfinished_runner', 'Runner termination or output completion was not observed.');
+        const problem = runnerCompletionIssue(control);
+        if (problem) issue('unfinished_runner', problem, controlPath);
+        if (!matchesRunnerResult(control, invocation.agentStatus) || invocation.cliExitCode !== control.processExitCode)
+          issue('invocation_mismatch', 'Invocation status or CLI exit code differs from runner control.', control.invocationPath);
+        // A retained CI state can predate the wrapper return and still contain placeholders.
+        const completion = record.resolution?.mode === 'completion';
+        if (((completion || record.wrapperExitCode != null) && record.wrapperExitCode !== control.wrapperExitCode) ||
+            ((completion || record.execution !== 'unknown') && record.execution !== control.agentStatus) ||
+            (completion && (!matchesRunnerResult(control, record.resolution.status) ||
+              record.resolution.processExitCode !== control.processExitCode)))
+          issue('ci_result_mismatch', 'CI execution or wrapper exit code differs from runner control.', controlPath);
       } catch (error) { issue('control_verification_failed', error.message, controlPath); }
       try { await tree(attempt, 'attempt'); } catch (error) { issue('attempt_not_collected', error.message, attempt); }
       let entries;
       try {
         const result = await metadata(path.join(attempt, 'result.json'), record.resolution?.resultSha256 ?? null);
+        if (report.originals.control && !matchesRunnerResult(control, result.data?.status))
+          issue('result_status_mismatch', 'Native result status differs from runner agentStatus.', controlPath);
         entries = await evidence(record, attempt, result);
       } catch (error) { issue('evidence_verification_failed', error.message, attempt); }
       let inputs = null;

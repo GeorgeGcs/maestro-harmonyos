@@ -10,6 +10,27 @@ const hash = /^[0-9a-f]{64}$/;
 const terminal = new Set(['passed', 'failed', 'blocked', 'cancelled', 'unknown']);
 export const isTerminalStatus = status => terminal.has(status);
 
+// A confirmed process exit says nothing about cleanup or device ownership.
+export function runnerCompletionIssue(control) {
+  if (control.phase !== 'exited' || control.processExitObserved !== true ||
+      control.stdoutComplete !== true || control.stderrComplete !== true)
+    return 'Runner termination or output completion was not observed.';
+  if (control.terminationRequested !== false || control.stopReason !== null || control.error !== null)
+    return 'Runner stop, termination or error prevents confirmation.';
+  if (!Number.isInteger(control.processExitCode) || control.wrapperExitCode !== control.processExitCode)
+    return 'Expected matching integer processExitCode and wrapperExitCode.';
+  if (!isTerminalStatus(control.agentStatus)) return 'Missing terminal agentStatus.';
+  if (control.agentStatus === 'unknown' && control.processExitCode === 0)
+    return 'Unknown agentStatus requires a nonzero processExitCode.';
+  if (control.agentStatus === 'passed' && control.processExitCode !== 0)
+    return 'Passed agentStatus requires processExitCode zero.';
+  return null;
+}
+
+export function matchesRunnerResult(control, status) {
+  return isTerminalStatus(status) && control.agentStatus === status;
+}
+
 // A recorder step references the generated Flow. Native steps use content-addressed YAML.
 export function stepSourceReference(source, flow) {
   if (source == null) return null;
