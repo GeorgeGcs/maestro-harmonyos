@@ -11,7 +11,9 @@ test('core JUnit verification rejects missing suites, failures and unexpected sk
   const required = {
     'maestro-client': ['maestro.harmonyos.driver.HarmonyOSDriverTest', 'maestro.harmonyos.driver.HdcHarmonyOSDeviceTest', 'maestro.harmonyos.driver.HarmonyOSWindowStateTest'],
     'maestro-orchestra': ['maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest',
-      'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest'],
+      'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest',
+      'maestro.orchestra.workspace.WorkspaceExecutionPlannerErrorsTest', 'maestro.orchestra.AssertScreenshotMatchTest',
+      'maestro.orchestra.debug.ArtifactCollectorTest'],
   };
   const report = (name, failures = 0, body = '') => `<testsuite name="${name}" tests="1" failures="${failures}" errors="0"><testcase classname="${name}" name="fixture">${body}</testcase></testsuite>`;
   try {

@@ -36,6 +36,7 @@ try {
     MAESTRO_HARMONYOS_HDC: path.join(output, 'no-hdc.exe'), MAESTRO_HARMONYOS_RECORDING: 'off',
     CI_TEST_POWERSHELL: config.powershell, TEST_POWERSHELL_PATH: config.powershell, MAESTRO_TEST_TEMP: config.temp,
     AGENT_BUNDLE_PWSH: config.powershell,
+    MAESTRO_TEST_REQUIRE_FLOW_CHECK: '1',
     MAESTRO_TEST_JAVA: config.java ?? '', MAESTRO_TEST_CLI: config.cli ?? '', MAESTRO_TEST_BASH: config.bash ?? '',
     MAESTRO_TEST_ORIGINAL_CLI: config.originalCli ?? '', MAESTRO_TEST_POSIX_SHELL: config.bash ?? '',
     PATH: path.dirname(process.execPath) + path.delimiter + path.dirname(config.powershell) + path.delimiter + process.env.PATH };

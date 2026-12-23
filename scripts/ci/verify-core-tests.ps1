@@ -7,6 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $allowedSkips = @(
     'maestro.harmonyos.driver.Mp4RecordingValidatorTest::rejects symlinks even when their target is a valid recording()',
+    'maestro.orchestra.debug.OrchestraListenerDispatchTest::HarmonyOS comparison never follows a symlinked artifact folder()',
+    'maestro.orchestra.debug.ArtifactCollectorTest::allocateCommandOutput treats a backslash as a file-name character, not an escape()',
     'maestro.orchestra.debug.OrchestraListenerDispatchTest::takeScreenshot keeps a backslash in the file name instead of inventing a folder()'
 )
 $results = foreach ($module in @('maestro-client', 'maestro-orchestra')) {
@@ -30,7 +32,9 @@ $results = foreach ($module in @('maestro-client', 'maestro-orchestra')) {
         @('maestro.harmonyos.driver.HarmonyOSDriverTest', 'maestro.harmonyos.driver.HdcHarmonyOSDeviceTest', 'maestro.harmonyos.driver.HarmonyOSWindowStateTest')
     } else {
         @('maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest',
-          'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest')
+          'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest',
+          'maestro.orchestra.workspace.WorkspaceExecutionPlannerErrorsTest', 'maestro.orchestra.AssertScreenshotMatchTest',
+          'maestro.orchestra.debug.ArtifactCollectorTest')
     }
     foreach ($name in $required) { if ($name -notin $classes) { throw "Core test suite was not run: $name" } }
     if ($tests -le $skipped.Count) { throw "No executed core tests for $module." }

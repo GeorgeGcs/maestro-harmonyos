@@ -14,19 +14,26 @@ test('complete toolchain checks Node minimum and rejects malformed versions', ()
   for (const version of ['22.12.0', 'v24.14.0', '23.0.0']) assert.equal(nodeVersionAllowed(version), true);
   for (const version of ['20.20.0', '22.11.9', '22.x', '999']) assert.equal(nodeVersionAllowed(version), false);
 });
-test('Windows excludes exactly the declared Linux and macOS symlink method without accepting runtime skips', async () => {
+test('Windows excludes only declared Linux and macOS filesystem cases without accepting runtime skips', async () => {
   const exclusions = platformExclusionsFor(['Jvm'], 'win32');
-  assert.equal(exclusions.length, 1);
+  assert.equal(exclusions.length, 4);
   assert.equal(exclusions[0].className, 'maestro.harmonyos.driver.Mp4RecordingValidatorTest');
   assert.equal(exclusions[0].methodName, 'rejects symlinks even when their target is a valid recording');
-  assert.equal(exclusions[0].status, 'not_executed'); assert.equal(exclusions[0].countedAsPassed, false);
-  assert.match(exclusions[0].reason, /EnabledOnOs/);
+  assert.equal(exclusions[1].methodName, 'takeScreenshot keeps a backslash in the file name instead of inventing a folder');
+  assert.equal(exclusions[2].methodName, 'HarmonyOS comparison never follows a symlinked artifact folder');
+  assert.equal(exclusions[3].methodName, 'allocateCommandOutput treats a backslash as a file-name character, not an escape');
+  for (const exclusion of exclusions) {
+    assert.equal(exclusion.status, 'not_executed'); assert.equal(exclusion.countedAsPassed, false);
+    assert.match(exclusion.reason, /EnabledOnOs/);
+  }
   assert.deepEqual(platformExclusionsFor(['Jvm'], 'linux'), []);
   assert.deepEqual(platformExclusionsFor(['Agent'], 'win32'), []);
   const init = await fs.readFile('scripts/gradle/host-test-rerun.init.gradle', 'utf8');
   assert.match(init, /startsWith\('Windows'\)/);
   const filters = [...init.matchAll(/excludeTestsMatching\('([^']+)'\)/g)].map(match => match[1]);
-  assert.deepEqual(filters, [exclusions[0].className + '.' + exclusions[0].methodName]);
+  assert.deepEqual(filters, exclusions.map(entry => entry.className + '.' + entry.methodName));
+  const verifier = await fs.readFile('scripts/ci/verify-core-tests.ps1', 'utf8');
+  for (const entry of exclusions) assert.ok(verifier.includes(entry.className + '::' + entry.methodName + '()'));
   assert.equal(acceptableStep(0, tapCounts(tap({ pass: 2, skipped: 1 }))), false);
 });
 const tap = (overrides = {}) => Object.entries({ tests: 3, pass: 3, fail: 0, cancelled: 0, skipped: 0, todo: 0, ...overrides }).map(([k, v]) => '# ' + k + ' ' + v).join('\n') + '\n';
@@ -57,6 +64,13 @@ test('schema plan requires actual producer and blocked CLI evidence, JVM include
   assert.ok(plan[0].args.includes('maestro.cli.session.*'));
   assert.ok(plan[0].args.includes('*ScreenRecordingOutputTest'));
   assert.ok(plan[0].args.includes('*ArtifactsGeneratorTest'));
+  assert.ok(plan[0].args.includes('*OrchestraListenerDispatchTest'));
+  assert.ok(plan[0].args.includes('maestro.orchestra.AssertScreenshotMatchTest'));
+  assert.ok(plan[0].args.includes('maestro.orchestra.debug.ArtifactCollectorTest'));
+  assert.ok(plan[0].args.includes('maestro.orchestra.workspace.*'));
+  assert.ok(plan[0].args.includes('maestro.cli.command.TestCommandTest'));
+  const check = plan.find(step => step.id === 'test-flow-check');
+  assert.ok(check.args.includes('cli-fixture') && check.args.includes('java-fixture'));
   assert.ok(plan[0].args.some(arg => arg.endsWith('host-test-rerun.init.gradle')));
   assert.equal(plan[0].timeoutMs, 1800000);
   assert.equal(plan.find(step => step.id === 'schema-producer').timeoutMs, 600000);

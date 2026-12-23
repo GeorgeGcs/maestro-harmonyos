@@ -15,7 +15,8 @@ import { verifyState, verifyDeviceRelease } from '../ci/verify-state.mjs';
 import { collectCleanupFenceEvidence } from '../recovery/cleanup-fence-archive.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const parent = os.tmpdir();
+// path.join normalizes mixed Windows separators. Compare the same absolute spelling in the cleanup guard.
+const parent = path.resolve(os.tmpdir());
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const write = async (file, value) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, typeof value === 'string' ? value : JSON.stringify(value)); };
 const fileHash = async file => hash(await fs.readFile(file));

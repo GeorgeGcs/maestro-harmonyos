@@ -7,12 +7,24 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 export const defaultGroups = ['Jvm', 'Agent', 'Recovery', 'Scripts', 'Schemas', 'VSCode'];
 export function platformExclusionsFor(groups, platform = process.platform) {
-  return platform === 'win32' && groups.includes('Jvm') ? [{
+  if (platform !== 'win32' || !groups.includes('Jvm')) return [];
+  return [{
     className: 'maestro.harmonyos.driver.Mp4RecordingValidatorTest',
     methodName: 'rejects symlinks even when their target is a valid recording',
-    reason: 'The upstream test declares @EnabledOnOs(OS.LINUX, OS.MAC); Windows is outside its scope.',
+  }, {
+    className: 'maestro.orchestra.debug.OrchestraListenerDispatchTest',
+    methodName: 'takeScreenshot keeps a backslash in the file name instead of inventing a folder',
+  }, {
+    className: 'maestro.orchestra.debug.OrchestraListenerDispatchTest',
+    methodName: 'HarmonyOS comparison never follows a symlinked artifact folder',
+  }, {
+    className: 'maestro.orchestra.debug.ArtifactCollectorTest',
+    methodName: 'allocateCommandOutput treats a backslash as a file-name character, not an escape',
+  }].map(entry => ({
+    ...entry,
+    reason: 'This test declares @EnabledOnOs(OS.LINUX, OS.MAC). Windows is outside its scope.',
     status: 'not_executed', countedAsPassed: false,
-  }] : [];
+  }));
 }
 export function groupsFor(input = ['All']) {
   if (!input.length || input.some(name => ![...defaultGroups, 'All', 'ExtensionHost'].includes(name))) throw Error('Unknown or empty host test group.');
@@ -127,9 +139,11 @@ export async function plans(config, output) {
         '-cp', config.gradle, 'org.gradle.launcher.GradleMain', '-p', config.upstream, '-I', path.join(p, 'scripts/gradle/simulator-cache.init.gradle'),
         '-I', path.join(p, 'scripts/gradle/host-test-rerun.init.gradle'),
         ':maestro-client:test', '--tests', 'maestro.harmonyos.*', ':maestro-test:test', '--tests', 'maestro.harmonyos.*',
-        ':maestro-cli:test', '--tests', 'maestro.cli.harmonyos.*', '--tests', 'maestro.cli.session.*',
+        ':maestro-cli:test', '--tests', 'maestro.cli.harmonyos.*', '--tests', 'maestro.cli.session.*', '--tests', 'maestro.cli.command.TestCommandTest',
         ':maestro-orchestra:test', '--tests', '*ScreenRecordingOutputTest', '--tests', '*ArtifactsGeneratorTest',
-        '--tests', 'maestro.orchestra.yaml.*',
+        '--tests', '*OrchestraListenerDispatchTest', '--tests', 'maestro.orchestra.debug.ArtifactCollectorTest',
+        '--tests', 'maestro.orchestra.AssertScreenshotMatchTest',
+        '--tests', 'maestro.orchestra.yaml.*', '--tests', 'maestro.orchestra.workspace.*',
         '--offline', '--no-daemon', '--no-build-cache', '--console=plain'], 'junit', p,
         { reports: ['maestro-client', 'maestro-test', 'maestro-cli', 'maestro-orchestra'].map(module => path.join(config.upstream, module, 'build/test-results/test')) });
     } else if (group === 'Agent') {
@@ -150,6 +164,7 @@ export async function plans(config, output) {
         'maestro.cli.AppKt', '--platform', 'android', '--device', 'cleanup-schema-fixture', 'harmonyos-cleanup-recovery',
         '--session', '11111111-1111-4111-8111-111111111111', '--hdc', path.join(output, 'no-hdc.exe'),
         '--original-cli', path.join(output, 'no-original-cli')], 'command', p, { expectedExitCode: 1 });
+      ps(group, 'test-flow-check', ['-CliDirectory', config.cli, '-JavaPath', config.java, '-OutputDirectory', path.join(output, 'flow-check')]);
       for (const name of ['test-recording-schema', 'test-retry-validation-schema', 'test-maintenance-schema']) ps(group, name);
       ps(group, 'test-cleanup-fence-schema', ['-ProducerDirectory', producer,
         '-BlockedResponsePath', path.join(output, 'schema-blocked.stdout.log'), '-RequireProductionEvidence']);

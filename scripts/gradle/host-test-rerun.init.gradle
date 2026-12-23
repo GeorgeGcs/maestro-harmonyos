@@ -7,5 +7,11 @@ allprojects {
             // This upstream test declares @EnabledOnOs(LINUX, MAC); report the boundary before running.
             filter.excludeTestsMatching('maestro.harmonyos.driver.Mp4RecordingValidatorTest.rejects symlinks even when their target is a valid recording')
         }
+        if (System.getProperty('os.name').startsWith('Windows') && project.path == ':maestro-orchestra') {
+            // These filesystem cases declare @EnabledOnOs(LINUX, MAC).
+            filter.excludeTestsMatching('maestro.orchestra.debug.OrchestraListenerDispatchTest.takeScreenshot keeps a backslash in the file name instead of inventing a folder')
+            filter.excludeTestsMatching('maestro.orchestra.debug.OrchestraListenerDispatchTest.HarmonyOS comparison never follows a symlinked artifact folder')
+            filter.excludeTestsMatching('maestro.orchestra.debug.ArtifactCollectorTest.allocateCommandOutput treats a backslash as a file-name character, not an escape')
+        }
     }
 }

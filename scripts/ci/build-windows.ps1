@@ -81,7 +81,7 @@ try {
     Invoke-BuildStep flow-cli-tests {
         & (Join-Path $upstream 'gradlew.bat') -p $upstream --no-daemon --console=plain `
             :maestro-test:test --tests 'maestro.harmonyos.*' `
-            :maestro-cli:test --tests 'maestro.cli.harmonyos.*' --tests 'maestro.cli.session.*'
+            :maestro-cli:test --tests 'maestro.cli.harmonyos.*' --tests 'maestro.cli.session.*' --tests 'maestro.cli.command.TestCommandTest'
     }
     $report.stage = 'cli'
     $env:GRADLE_USER_HOME = Join-Path $root '.gradle-user-home'
@@ -109,7 +109,11 @@ try {
     $vsix = @(Get-ChildItem -LiteralPath $output -Filter '*.vsix' -File)
     if ($vsix.Count -ne 1) { throw 'Expected one VSIX in the fresh extension build.' }
     Invoke-BuildStep extension-release-tests {
-        & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName -CliDirectory $cli
+        $previous = $env:MAESTRO_TEST_FLOW_CHECK
+        try {
+            $env:MAESTRO_TEST_FLOW_CHECK = '1'
+            & (Join-Path $root 'scripts/ci/test-extension-package.ps1') -VsixPath $vsix[0].FullName -CliDirectory $cli
+        } finally { $env:MAESTRO_TEST_FLOW_CHECK = $previous }
     }
     $report.stage = 'package'
     $cliArchive = Join-Path $output 'maestro-harmonyos-cli.zip'

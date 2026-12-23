@@ -34,7 +34,8 @@ try {
     if ($Orchestration) {
         $gradleArguments += @(':maestro-orchestra:test', '--tests', 'maestro.orchestra.debug.OrchestraListenerDispatchTest',
             '--tests', 'maestro.orchestra.debug.ScreenRecordingOutputTest', '--tests', 'maestro.orchestra.debug.ArtifactsGeneratorTest',
-            '--tests', 'maestro.orchestra.yaml.*')
+            '--tests', 'maestro.orchestra.yaml.*', '--tests', 'maestro.orchestra.workspace.*',
+            '--tests', 'maestro.orchestra.AssertScreenshotMatchTest', '--tests', 'maestro.orchestra.debug.ArtifactCollectorTest')
     }
     if ($Offline) { $gradleArguments += '--offline' }
     $testStart = [DateTime]::UtcNow
