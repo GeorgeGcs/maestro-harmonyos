@@ -12,7 +12,7 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**源码分支新增了[执行前检查](docs/flow-check.md)和[视觉回归示例](examples/visual-regression/README.md)。** 用 `maestro --platform harmonyos harmonyos-check --format json -- login.yaml` 在电脑上检查 Flow。子流程漏了文件、基准图不可读，或用例一定会用到驱动不支持的命令时，可在触碰设备前定位到引用处。这条命令尚未包含在 v0.1.9 发行包内。
+**从源码构建的 CLI 已支持[执行前检查](docs/flow-check.md)和[视觉回归](examples/visual-regression/README.md)。** v0.1.9 发行包仍使用 `check-syntax`。见[命令示例和对照图](#执行前检查与视觉回归)与[验证记录](docs/progress/2026-12-23-flow-check-visual.md)。
 
 **下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。CLI 的 `--version` 显示上游版本 `2.12.0`。[安装说明](docs/releases/0.1.9.md#附件与安装)
 
@@ -210,6 +210,31 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'off'
 此用例停留在当前页面，适合依靠应用前台常亮的设备。再次运行前需恢复按钮初始状态；[前台单页用例](examples/component-collection/foreground/README.md)各有不同起始页面，一次只运行一个文件。需要自动导航和批量执行时，使用[完整场景入口](examples/component-collection/README.md)，按其要求准备应用。
 
 测试自己的应用可从参数化的 [smoke.yaml](examples/flows/smoke.yaml)、[input-smoke.yaml](examples/flows/input-smoke.yaml)和 [scroll-input.yaml](examples/flows/scroll-input.yaml)开始。runner 保存独立产物目录和真实退出码；结果与排错方法见[使用指南](docs/user-guide.md)。
+
+### 执行前检查与视觉回归
+
+假设第一步会点击“提交”，后面的子 Flow 却漏了基准图。可以先在电脑上检查整条用例，避免提交完成后才发现缺图。
+
+```powershell
+maestro --platform harmonyos harmonyos-check --format json -- login.yaml
+```
+
+检查单个文件或整个套件都不需要连接设备，也不会执行用户的 JavaScript。VS Code 可以从“问题”面板跳到出错的子 Flow。直接用新版鸿蒙 CLI 执行 `test` 也会先检查，确认有误时不会派发第一步点击。
+
+| 检查结果 | 退出码 | 接下来怎么做 |
+| --- | ---: | --- |
+| `passed` | 0 | 可以继续执行，设备和应用状态仍需现场确认 |
+| `deferred` | 0 | 查看提示，变量或运行时生成的截图要等执行时确认 |
+| `blocked` | 1 | 根据文件和行号修正命令、固定参数或缺少的依赖 |
+| `error` | 2 | 检查工具和环境日志 |
+
+**文字和 ID 都没变，怎么测出页签状态不对？** 用 `assertScreenshot` 的 `cropOn` 只比对目标控件。在 ComponentCollection 中切换页签后，“组件”仍能按文字找到，图标和文字却从蓝色变成了灰色。下面是同一次断言留下的三张图。
+
+| 选中时的基准图 | 断言时的画面 | 超出颜色容差的像素 |
+| --- | --- | --- |
+| ![蓝色页签](docs/images/flow-check/expected.png) | ![灰色页签](docs/images/flow-check/actual.png) | ![差异区域](docs/images/flow-check/diff.png) |
+
+这次 API 22 模拟器实测的匹配率为 92.28%，低于用例设置的 100%。切回原页签后，同一张基准图通过。报告会分别保留首次执行与重试时的画面。要接受新的设计效果，在 VS Code 里选择“将 PNG 另存为视觉基准”，确认后再更新图片。
 
 ## 实现方式
 
