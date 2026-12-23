@@ -21,7 +21,9 @@ $results = foreach ($module in @('maestro-client', 'maestro-orchestra')) {
         $suite = $xml.testsuite
         if ([int]$suite.failures -or [int]$suite.errors) { throw "Failed core tests in $($file.Name)." }
         $tests += [int]$suite.tests
-        $classes += [string]$suite.name
+        if ($suite.SelectNodes('testcase[not(skipped)]').Count -gt 0) {
+            $classes += [string]$suite.name
+        }
         foreach ($test in $xml.SelectNodes('//testcase[skipped]')) {
             $identity = "$($test.classname)::$($test.name)"
             if (!$IsWindows -or $identity -notin $allowedSkips) { throw "Unexpected skipped core test: $identity" }
@@ -34,6 +36,7 @@ $results = foreach ($module in @('maestro-client', 'maestro-orchestra')) {
         @('maestro.orchestra.debug.OrchestraListenerDispatchTest', 'maestro.orchestra.debug.ScreenRecordingOutputTest',
           'maestro.orchestra.debug.ArtifactsGeneratorTest', 'maestro.orchestra.yaml.YamlCommandReaderTest',
           'maestro.orchestra.workspace.WorkspaceExecutionPlannerErrorsTest', 'maestro.orchestra.AssertScreenshotMatchTest',
+          'maestro.orchestra.workspace.DependencyResolverTest', 'maestro.orchestra.workspace.WorkspaceValidatorTest',
           'maestro.orchestra.debug.ArtifactCollectorTest')
     }
     foreach ($name in $required) { if ($name -notin $classes) { throw "Core test suite was not run: $name" } }
