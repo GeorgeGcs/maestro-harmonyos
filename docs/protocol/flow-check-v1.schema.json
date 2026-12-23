@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:maestro:harmonyos:flow-check:1",
+  "title": "HarmonyOS offline Flow check",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "schemaVersion", "status", "diagnostics", "assets"],
+  "properties": {
+    "protocol": { "const": "maestro.harmonyos.flow-check" },
+    "schemaVersion": { "const": 1 },
+    "status": { "enum": ["passed", "deferred", "blocked", "error"] },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    },
+    "assets": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path"],
+        "properties": {
+          "kind": { "enum": ["screenshot", "media"] },
+          "path": { "$ref": "#/$defs/file" }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "status": { "const": "passed" },
+        "diagnostics": { "maxItems": 0 }
+      }
+    },
+    {
+      "properties": {
+        "status": { "const": "deferred" },
+        "diagnostics": {
+          "minItems": 1,
+          "items": { "properties": { "severity": { "const": "warning" } } }
+        }
+      }
+    },
+    {
+      "properties": {
+        "status": { "enum": ["blocked", "error"] },
+        "diagnostics": { "contains": { "properties": { "severity": { "const": "error" } } } }
+      }
+    }
+  ],
+  "$defs": {
+    "file": {
+      "description": "Absolute local path on the checking host. A consumer must verify its own source root before opening the file.",
+      "type": "string",
+      "minLength": 1
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "code", "message", "file"],
+      "properties": {
+        "severity": { "enum": ["error", "warning"] },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "file": { "$ref": "#/$defs/file" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
