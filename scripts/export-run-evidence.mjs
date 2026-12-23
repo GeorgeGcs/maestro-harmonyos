@@ -12,6 +12,8 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{64}$/;
 const maxFile = 16 * 1024 * 1024;
 const maxReport = 64 * 1024 * 1024;
+const comparisonImage = /(?:^|\/)assert-screenshot\/step-\d{3,}-assertScreenshot(?:-[^/]+)?-(expected|actual|diff)\.png$/;
+const comparisonLabels = { expected: '基准图', actual: '实际图', diff: '差异图' };
 const packScript = fileURLToPath(new URL('./agent-bundle-zip.ps1', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const escapeChars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -130,6 +132,21 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
     }
   }
 
+  async function screenshot(item, role) {
+    const label = comparisonLabels[role];
+    const caption = label ?? (item.phase === 'failure' ? '步骤截图（失败时）' : item.phase ?? path.posix.basename(item.path));
+    append(`<figure><figcaption>${escape(caption)}</figcaption>
+      <img loading="lazy" alt="${label ?? '步骤截图'}" src="data:`);
+    const bytes = await read(item.path, item.sha256, Math.floor(remaining / 4) * 3);
+    const mime = bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
+      : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
+    if (!mime) throw new Error('Unexpected screenshot format.');
+    append(`${mime};base64,`);
+    if (4 * Math.ceil(bytes.length / 3) > remaining) throw new Error('Report size limit exceeded.');
+    append(bytes.toString('base64'));
+    append('"></figure>');
+  }
+
   async function section(entry, position) {
     const event = stepEvents.get(entry.stepId);
     let source = '';
@@ -166,28 +183,45 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
     append(`<details class="step"${isFailure ? ' open' : ''}><summary>${escape(title)}</summary>
       <p id="${identity}" class="id">${escape(entry.stepId)}</p><p>${escape(entry.error?.message)}</p>
       ${waitDetails}${source}<div class="attachments">`);
-    const shown = new Set();
+    // Index entries carry the step identity across retries. Group only within one
+    // entry and one full path stem, never by a shared YAML line or file basename.
+    const comparisons = new Map(), attachments = [], shown = new Map();
     for (const item of entry.evidence) {
       if (item.kind !== 'screenshot' && item.kind !== 'log') continue;
+      if (item.state !== 'available') {
+        attachments.push(item);
+        continue;
+      }
+      const name = path.posix.basename(item.path);
+      if (name === 'retry-trace.jsonl') continue;
+      const previous = shown.get(item.path);
+      if (previous) {
+        if (previous.sha256 !== item.sha256 || previous.kind !== item.kind) throw new Error('Conflicting step attachment references.');
+        continue;
+      }
+      shown.set(item.path, item);
+      const match = isFailure && entry.stepId && item.kind === 'screenshot' && item.phase === 'failure' && comparisonImage.exec(item.path);
+      if (!match) { attachments.push(item); continue; }
+      const role = match[1], stem = item.path.slice(0, -`-${role}.png`.length);
+      if (!comparisons.has(stem)) comparisons.set(stem, new Map());
+      comparisons.get(stem).set(role, item);
+    }
+    let number = 0;
+    for (const group of comparisons.values()) {
+      append(`<section class="comparison"><h3>截图比对${comparisons.size > 1 ? ' ' + (++number) : ''}</h3><div>`);
+      for (const role of Object.keys(comparisonLabels)) {
+        if (group.has(role)) await screenshot(group.get(role), role);
+      }
+      append('</div></section>');
+    }
+    for (const item of attachments) {
       if (item.state !== 'available') {
         append(`<p>${escape(item.kind)} · ${escape(item.phase)} · ${escape(item.state)}</p>`);
         continue;
       }
       const name = path.posix.basename(item.path);
-      if (name === 'retry-trace.jsonl' || shown.has(item.path)) continue;
-      shown.add(item.path);
-      if (item.kind === 'screenshot') {
-        append(`<figure><figcaption>${escape(item.phase ?? name)}</figcaption>
-          <img loading="lazy" alt="步骤截图" src="data:`);
-        const bytes = await read(item.path, item.sha256, Math.floor(remaining / 4) * 3);
-        const mime = bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
-          : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
-        if (!mime) throw new Error('Unexpected screenshot format.');
-        append(`${mime};base64,`);
-        if (4 * Math.ceil(bytes.length / 3) > remaining) throw new Error('Report size limit exceeded.');
-        append(bytes.toString('base64'));
-        append('"></figure>');
-      } else if (/\.(?:log|txt)$/.test(name) || name === 'harmonyos-faults.json') {
+      if (item.kind === 'screenshot') await screenshot(item);
+      else if (/\.(?:log|txt)$/.test(name) || name === 'harmonyos-faults.json') {
         const bytes = await read(item.path, item.sha256);
         append(`<details><summary>${escape(name)}（末尾）</summary><pre>${escape(bytes.subarray(-6000))}</pre></details>`);
       }
@@ -203,6 +237,10 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   h1,h2{margin:0 0 12px} summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere} .id{color:#526175;overflow-wrap:anywhere}
   .step>.id{scroll-margin-top:4em}.state{display:flex;gap:24px;flex-wrap:wrap} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef2f7;padding:12px}
   img{max-width:100%;max-height:480px} figure{display:inline-block;vertical-align:top;margin:0 16px 16px 0}
+  .comparison{margin:18px 0}.comparison h3{margin:0 0 10px}
+  .comparison>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+  .comparison figure{margin:0;padding:10px;background:#f6f8fb;border:1px solid #dce2eb;border-radius:8px;text-align:center}
+  .comparison figcaption{font-weight:600;margin-bottom:8px}.comparison img{display:block;margin:auto}
   .attachments details{margin:10px 0} a{color:#a62335}</style>
   <header><h1>Maestro HarmonyOS 运行证据</h1>
   <div class="state"><p>执行结果 <strong>${escape(result.status)}</strong></p>

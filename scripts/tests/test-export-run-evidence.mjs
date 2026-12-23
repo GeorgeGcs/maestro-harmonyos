@@ -11,7 +11,7 @@ import { buildEvidenceReport, exportRunEvidence, verifyZipTooling } from '../exp
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false,
+async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false, screenshots = [],
   resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
   const directory = await fs.mkdtemp(path.join(temp, 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -44,6 +44,10 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
       source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand' },
       error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
       evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
+    for (const { name, ...overrides } of screenshots[i] ?? []) {
+      const link = await write(name, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(name)]));
+      entries[i].evidence.push({ ...link, kind: 'screenshot', state: 'available', phase: 'failure', ...overrides });
+    }
   }
   const index = await write('evidence-index.json', json('evidenceIndex', { entries }));
   const result = await write('result.json', json('runResult', { status: cleanupErrors.length ? 'passed' : 'failed',
@@ -70,6 +74,59 @@ test('renders each retry with its own evidence and keeps unknown cleanup visible
     assert.ok(step.includes(`log for ${id}`));
     assert.ok(!step.includes(`log for ${ids[1 - i]}`));
   }
+});
+
+test('visual evidence stays with its retry and stem, with ordinary failure screenshots separate', async t => {
+  const stem = 'flows/a/assert-screenshot/step-003-assertScreenshot-结果页';
+  const next = 'flows/b/assert-screenshot/step-003-assertScreenshot-结果页';
+  const other = 'flows/a/assert-screenshot/step-1002-assertScreenshot';
+  const screenshots = [
+    [{ name: stem + '-diff.png' }, { name: 'flows/a/screenshots/step-003-assertScreenshot-actual.png' },
+      { name: stem + '-actual.png' }, { name: stem + '-expected.png' },
+      { name: 'flows/a/assert-screenshot/step-008-assertScreenshot-diff.png', phase: 'before' }],
+    [{ name: next + '-actual.png' }, { name: other + '-diff.png' }, { name: next + '-expected.png' }],
+  ];
+  const { attempt, ids } = await fixture(t, { screenshots });
+  const report = await buildEvidenceReport(attempt);
+  const split = report.indexOf(`id="${ids[1]}"`);
+  const first = report.slice(report.indexOf(`id="${ids[0]}"`), split), second = report.slice(split);
+  const groups = step => [...step.matchAll(/<section class="comparison">([\s\S]*?)<\/section>/g)].map(match => match[1]);
+  const labels = group => [...group.matchAll(/<figcaption>([^<]+)<\/figcaption>/g)].map(match => match[1]);
+  assert.deepEqual(groups(first).map(labels), [['基准图', '实际图', '差异图']]);
+  assert.deepEqual(groups(second).map(labels), [['基准图', '实际图'], ['差异图']]);
+  assert.match(first, /<figcaption>步骤截图（失败时）<\/figcaption>/);
+  assert.equal((first.match(/<img /g) ?? []).length, 5);
+  for (const [i, step] of [first, second].entries()) {
+    for (const { name } of screenshots[i]) {
+      const encoded = (await fs.readFile(path.join(attempt, name))).toString('base64');
+      assert.ok(step.includes(encoded));
+      assert.ok(!(i === 0 ? second : first).includes(encoded));
+    }
+  }
+  const limit = Buffer.byteLength(report);
+  assert.equal(await buildEvidenceReport(attempt, { maxOutputBytes: limit }), report);
+  await assert.rejects(buildEvidenceReport(attempt, { maxOutputBytes: limit - 1 }), /size limit/);
+});
+
+test('a size mismatch shows the two available images and never invents a difference image', async t => {
+  const stem = 'assert-screenshot/step-005-assertScreenshot';
+  const { attempt } = await fixture(t, { screenshots: [[{ name: stem + '-actual.png' }, { name: stem + '-expected.png' }]] });
+  const html = await buildEvidenceReport(attempt);
+  assert.match(html, /alt="基准图"[\s\S]*alt="实际图"/);
+  assert.doesNotMatch(html, /差异图/);
+});
+
+test('visual attachments still require a confined path, matching hash and bounded file size', async t => {
+  const name = 'assert-screenshot/step-005-assertScreenshot-diff.png';
+  const { attempt } = await fixture(t, { screenshots: [[{ name }]] });
+  await fs.appendFile(path.join(attempt, name), 'modified');
+  await assert.rejects(buildEvidenceReport(attempt), /Evidence hash differs/);
+  await fs.truncate(path.join(attempt, name), 16 * 1024 * 1024 + 1);
+  await assert.rejects(buildEvidenceReport(attempt), /read limit/);
+  const escape = await fixture(t, { screenshots: [[{ name, path: '../' + name }]] });
+  await assert.rejects(buildEvidenceReport(escape.attempt), /Invalid relative artifact path/);
+  const conflict = await fixture(t, { screenshots: [[{ name }, { name, sha256: 'f'.repeat(64) }]] });
+  await assert.rejects(buildEvidenceReport(conflict.attempt), /Conflicting step attachment references/);
 });
 
 test('rejects altered attachment and foreign trace even when copied into the attempt', async t => {
