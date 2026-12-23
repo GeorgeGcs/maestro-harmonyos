@@ -16,11 +16,12 @@
 
 ## VSCode 扩展开发工具
 
-扩展通过 VS Code 和本机 Java CLI 执行 Flow。VSIX 随附 YAML 解析器，用于编辑器中的 Flow 识别和运行前文件检查。运行与开发依赖均固定在 `packages/vscode/package-lock.json`。
+扩展通过 VS Code 和本机 Java CLI 执行 Flow。VSIX 随附 YAML 解析器、PNG 解码器及各自的许可证。运行与开发依赖均固定在 `packages/vscode/package-lock.json`。
 
 | 工具 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | [yaml](https://github.com/eemeli/yaml) | 2.9.1 | ISC | 解析 Flow 配置和子流程引用 |
+| [pngjs](https://github.com/pngjs/pngjs) | 7.0.0 | MIT | 保存视觉基准前离线解码 PNG，完整许可证随附于 `node_modules/pngjs/LICENSE` |
 | [TypeScript](https://github.com/microsoft/TypeScript) | 5.8.3 | Apache-2.0 | 扩展编译 |
 | [@types/node](https://github.com/DefinitelyTyped/DefinitelyTyped) | 22.15.3 | MIT | Node.js 类型声明 |
 | [@types/vscode](https://github.com/DefinitelyTyped/DefinitelyTyped) | 1.95.0 | MIT | VSCode API 类型声明 |

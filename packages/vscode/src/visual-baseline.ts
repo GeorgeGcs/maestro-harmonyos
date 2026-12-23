@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { matchesDocumentPath } from './file-path';
-import { readRange } from './replay-evidence';
+
+const maxPngBytes = 32 * 1024 * 1024;
 
 async function existing(file: string) {
   try { return await fs.lstat(file, { bigint: true }); }
@@ -22,24 +24,34 @@ async function baselineDestination(destination: string): Promise<string> {
   return path.join(folder, path.basename(destination));
 }
 
-// Check the PNG header and end marker without loading an entire high-resolution screen into the extension host.
+// Decode the temporary copy off the extension host's event loop. Only a positive
+// result permits publication, including when the worker times out or exits early.
 async function verifyPng(file: string): Promise<void> {
-  const handle = await fs.open(file, 'r');
+  const worker = new Worker(path.join(__dirname, 'baseline-png.js'), {
+    workerData: { file, maxPngBytes }, resourceLimits: { maxOldGenerationSizeMb: 64 }, execArgv: [],
+  });
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const { size } = await handle.stat();
-    const head = await readRange(handle, 0, 24);
-    if (size < 57 || head.length !== 24 || head.subarray(0, 16).toString('hex') !== '89504e470d0a1a0a0000000d49484452' ||
-        !head.readUInt32BE(16) || !head.readUInt32BE(20) ||
-        (await readRange(handle, size - 12, 12)).toString('hex') !== '0000000049454e44ae426082') {
-      throw new Error('所选图片不是完整的 PNG。');
-    }
-  } finally { await handle.close(); }
+    const result = await new Promise<unknown>((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', () => reject(new Error('PNG 校验意外终止，未保存基准。')));
+      timer = setTimeout(() => reject(new Error('PNG 校验超时，未保存基准。')), 15000);
+    });
+    if (result === 'limit') throw new Error('PNG 尺寸超过基准图解码上限，请选择较小的图片。');
+    if (result !== 'valid') throw new Error('所选图片不是完整的 PNG。');
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
 }
 
 export async function saveBaseline(source: string, destination: string, confirmOverwrite: () => Promise<boolean>): Promise<boolean> {
-  if (!/\.png$/i.test(source) || !/\.png$/i.test(destination) || !(await fs.stat(source)).isFile()) {
+  const info = await fs.stat(source);
+  if (!/\.png$/i.test(source) || !/\.png$/i.test(destination) || !info.isFile()) {
     throw new Error('请选择 .png 图片并保存为 .png 文件。');
   }
+  if (info.size > maxPngBytes) throw new Error('所选 PNG 超过 32 MiB，请选择较小的图片。');
   const target = await baselineDestination(destination);
   const previous = await existing(target);
   if (previous && (!previous.isFile() || await matchesDocumentPath(source, target))) {

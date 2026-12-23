@@ -3,10 +3,62 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { test } from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
 import { replayEvidence, replayFileHash, stepImages } from '../src/replay-evidence';
 import { saveBaseline } from '../src/visual-baseline';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('corrupt image data with a valid chunk CRC cannot create or replace a baseline', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-png-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'broken.png'), target = path.join(root, 'baseline.png');
+  const broken = Buffer.from(png);
+  const idat = broken.indexOf('IDAT'), end = idat + 4 + broken.readUInt32BE(idat - 4);
+  broken[idat + 4] = 0; // Invalid zlib header. IHDR, IEND and every chunk checksum remain intact.
+  broken.writeUInt32BE(crc32(broken.subarray(idat, end)), end);
+  await fs.writeFile(source, broken);
+  await fs.writeFile(target, png);
+  await assert.rejects(saveBaseline(source, target, async () => true), /完整的 PNG/);
+  await assert.rejects(saveBaseline(source, path.join(root, 'new.png'), async () => true), /完整的 PNG/);
+  assert.deepEqual(await fs.readFile(source), broken);
+  assert.deepEqual(await fs.readFile(target), png);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['baseline.png', 'broken.png']);
+});
+
+test('baseline validation bounds file and decoded sizes and requires decodable scanlines', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-png-limit-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'source.png'), target = path.join(root, 'baseline.png');
+  await fs.writeFile(target, png);
+  const reject = async (input: Buffer, reason: RegExp) => {
+    await fs.writeFile(source, input);
+    await assert.rejects(saveBaseline(source, target, async () => true), reason);
+    assert.deepEqual(await fs.readFile(target), png);
+    assert.deepEqual(await fs.readFile(source), input);
+  };
+  for (const [width, height] of [[16385, 1], [4097, 4096]]) {
+    const huge = Buffer.from(png);
+    huge.writeUInt32BE(width, 16);
+    huge.writeUInt32BE(height, 20);
+    huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29);
+    await reject(huge, /尺寸超过/);
+  }
+  for (const raw of [Buffer.from([5, 0, 255]), Buffer.alloc(1024 * 1024)]) {
+    // Both streams inflate successfully. The first has an invalid filter, the second exceeds a 1x1 budget.
+    const compressed = deflateSync(raw);
+    const chunk = Buffer.alloc(compressed.length + 12);
+    chunk.writeUInt32BE(compressed.length);
+    chunk.write('IDAT', 4);
+    compressed.copy(chunk, 8);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+    await reject(Buffer.concat([png.subarray(0, 33), chunk, png.subarray(-12)]), /完整的 PNG/);
+  }
+  await fs.truncate(source, 32 * 1024 * 1024 + 1);
+  await assert.rejects(saveBaseline(source, target, async () => true), /32 MiB/);
+  assert.deepEqual(await fs.readFile(target), png);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['baseline.png', 'source.png']);
+});
 
 test('pairs only indexed, verified PNGs in the same failed step, relative directory and command stem', async t => {
   const artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-visual-'));

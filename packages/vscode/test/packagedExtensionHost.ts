@@ -19,6 +19,18 @@ export async function run(): Promise<void> {
     require(path.join(extension.extensionPath, extension.packageJSON.main));
 
   const workspace = vscode.workspace.workspaceFolders![0].uri.fsPath;
+  const { saveBaseline }: typeof import('../src/visual-baseline') =
+    require(path.join(extension.extensionPath, 'dist', 'src', 'visual-baseline.js'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const broken = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVQA2mNk+A8AAQUBAWP5UNAAAAAASUVORK5CYII=', 'base64');
+  const original = path.join(workspace, 'source.png'), baseline = path.join(workspace, 'baseline.png');
+  await fs.writeFile(original, png);
+  assert.equal(await saveBaseline(original, baseline, async () => false), true);
+  await fs.writeFile(original, broken);
+  await assert.rejects(saveBaseline(original, baseline, async () => true), /完整的 PNG/);
+  assert.deepEqual(await fs.readFile(original), broken);
+  assert.deepEqual(await fs.readFile(baseline), png);
+  console.log('PASS: packaged offline PNG decoder rejects damaged image data before replacing the baseline.');
   const cases = path.join(workspace, 'cases');
   const shared = path.join(workspace, 'shared');
   await Promise.all([fs.mkdir(cases), fs.mkdir(shared)]);
