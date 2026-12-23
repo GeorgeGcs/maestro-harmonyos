@@ -294,16 +294,16 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 ### 一次点击会不会执行两遍
 
-使用含步骤通道日志的源码构建时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。以下为简化示例。
+使用含步骤通道日志的源码构建时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。下面是 [API 26 平板断连实测](progress/2026-12-23-rpc-disconnect.md)中的关键记录。
 
 ```text
-step=7 layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback
-step=7 layout=1 hdc=ok route=fallback
-step=7 input=1 kind=INPUT_TAP hdc=requested
-step=7 input=1 kind=INPUT_TAP receipt=confirmed
+step=4 input=1 kind=INPUT_TAP hdc=requested
+step=4 input=1 kind=INPUT_TAP receipt=confirmed
+step=4 layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback
+step=4 layout=1 hdc=ok route=fallback
 ```
 
-前两行是同一次控件树查询。RPC 失败后由 HDC 读取布局。后两行才是请求点击和收到 UITest 成功回执。若看到 `tap=retry reason=no_change`，说明启用了 `retryTapIfNoChange` 并触发了再次点击。这个选项默认关闭。
+前两行是请求点击和收到 UITest 成功回执。后两行是同一次控件树查询，RPC 失败后由 HDC 读取布局。若看到 `tap=retry reason=no_change`，说明启用了 `retryTapIfNoChange` 并触发了再次点击。这个选项默认关闭。
 
 `hdc=process_started` 只说明主机进程已启动，可用 `callId` 核对 HDC 阶段日志。`receipt=confirmed` 也不能证明订单等业务已成功，仍需断言。若看到 `receipt=unknown` 或日志中断、缺少回执，请先核对应用实际状态再重试。步骤附件最多保留末尾 48 条，较早记录的省略数量标为 `omitted`。日志仅供排查，不能据此解除设备隔离。
 

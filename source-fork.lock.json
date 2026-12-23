@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "branch": "feat/step-transport-trace",
+  "branch": "harmonyos/stable",
   "repository": "https://github.com/GeorgeGcs/Maestro-fork.git",
   "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
   "commit": "fa49dbd4f28f8fe2e39462f29856dfe2e0dfe3ee"
