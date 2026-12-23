@@ -1271,10 +1271,10 @@ index f2f7bae..a13e0e6 100644
  
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
 new file mode 100644
-index 0000000..2404f20
+index 0000000..da68aea
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,307 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.MaestroException
@@ -1287,6 +1287,7 @@ index 0000000..2404f20
 +import maestro.orchestra.Command
 +import maestro.orchestra.CompositeCommand
 +import maestro.orchestra.Condition
++import maestro.orchestra.EraseTextCommand
 +import maestro.orchestra.LaunchAppCommand
 +import maestro.orchestra.MaestroCommand
 +import maestro.orchestra.MaestroConfig
@@ -1299,12 +1300,14 @@ index 0000000..2404f20
 +import maestro.orchestra.ScrollUntilVisibleCommand
 +import maestro.orchestra.SetPermissionsCommand
 +import maestro.orchestra.StartRecordingCommand
++import maestro.orchestra.SwipeCommand
 +import maestro.orchestra.TakeScreenshotCommand
 +import maestro.orchestra.TravelCommand
 +import maestro.orchestra.WaitForAnimationToEndCommand
 +import maestro.orchestra.isTruthyConditionValue
 +import maestro.orchestra.normalizeScreenshotPath
 +import maestro.orchestra.screenshotThreshold
++import maestro.orchestra.util.Env
 +import maestro.orchestra.util.NumericFields
 +import maestro.orchestra.validateCommandOutputPath
 +import maestro.orchestra.yaml.YamlCommandReader
@@ -1514,8 +1517,32 @@ index 0000000..2404f20
 +                HarmonyOSCommandInputs.permission(values)
 +            }
 +        }
++        fun launchArguments(values: Map<String, Any?>?) {
++            var dynamic = false
++            values?.forEach { (key, value) ->
++                // Env.evaluateScriptsIncludingKeys resolves both names and string values.
++                if (value == null) throw Env.MissingValueError("launchArguments", setOf(key))
++                if (key.hasExpression() || value is String && value.hasExpression()) {
++                    dynamic = true
++                } else {
++                    HarmonyOSCommandInputs.launchArgument(key, value)
++                }
++            }
++            if (dynamic) issue("DYNAMIC_ARGUMENT", "Check launchApp arguments at runtime.")
++        }
 +        try {
 +            when (command) {
++                is EraseTextCommand -> command.charactersToErase?.let(HarmonyOSCommandInputs::checkEraseCount)
++                is SwipeCommand -> {
++                    HarmonyOSCommandInputs.checkSwipeDuration(command.duration)
++                    // Only absolute coordinate swipes supply both points before device lookup.
++                    val start = command.startPoint
++                    val end = command.endPoint
++                    if (command.direction == null && command.startRelative == null && command.endRelative == null &&
++                        start != null && end != null) {
++                        HarmonyOSCommandInputs.checkSwipeEndpoints(start, end)
++                    }
++                }
 +                is PressKeyCommand -> HarmonyOSCommandInputs.keyEvent(command.code)
 +                is OpenLinkCommand -> {
 +                    if (command.autoVerify != true && command.link.hasExpression()) {
@@ -1525,7 +1552,10 @@ index 0000000..2404f20
 +                    }
 +                }
 +                is SetPermissionsCommand -> permissions(command.permissions)
-+                is LaunchAppCommand -> permissions(command.permissions)
++                is LaunchAppCommand -> {
++                    permissions(command.permissions)
++                    launchArguments(command.launchArguments)
++                }
 +                is AssertConditionCommand -> timeout(command.timeout) { command.timeoutMs() }
 +                is ScrollUntilVisibleCommand -> timeout(command.timeout) { command.normalizedTimeout() }
 +                is WaitForAnimationToEndCommand -> timeout(command.timeout) { command.normalizedTimeout() }
@@ -10653,10 +10683,10 @@ index 0000000..6f5cc51
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
 new file mode 100644
-index 0000000..ad2ace3
+index 0000000..c9872bf
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,658 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -10925,6 +10955,56 @@ index 0000000..ad2ace3
 +            "UNSUPPORTED_COMMAND", "DYNAMIC_ARGUMENT", "DYNAMIC_ARGUMENT", "DYNAMIC_ARGUMENT")
 +        check(flow("- openLink: {link: '\${LINK}', autoVerify: true}"), "blocked")
 +        check(flow("- runFlow: {when: {platform: iOS}, commands: [{pressKey: Lock}]}"), "passed")
++    }
++
++    @Test fun `driver rejects static launch erase and swipe arguments before earlier device actions`() {
++        val file = flow("""
++            - tapOn: Submit
++            - launchApp: {arguments: {order: -1}}
++            - eraseText: 10001
++            - swipe: {direction: DOWN, duration: 0}
++            - swipe: {start: "100,100", end: "100,100"}
++        """)
++        val result = check(file, "blocked")
++        assertThat(codes(result)).isEqualTo(List(4) { "INVALID_ARGUMENT" })
++        val diagnostics = result["diagnostics"]
++        assertThat(diagnostics.map { it["line"].asInt() }).containsExactly(4, 5, 6, 7).inOrder()
++        assertThat(diagnostics[0]["message"].asText()).contains("integer launch arguments")
++        assertThat(diagnostics[1]["message"].asText()).contains("eraseText")
++        assertThat(diagnostics[2]["message"].asText()).contains("duration")
++        assertThat(diagnostics[3]["message"].asText()).contains("endpoints")
++        val scope = FileAccessScope.under(root)
++        val commands = HarmonyOsFlowCheck.readCommands(file, scope)
++        assertThat(commands[2].launchAppCommand!!.launchArguments!!["order"]).isEqualTo(-1)
++        assertThat(HarmonyOsFlowCheck.inspect(commands, file, scope)).isEqualTo(HarmonyOsFlowCheck.check(file))
++        assertThat(commands).isEqualTo(YamlCommandReader.readCommands(file))
++    }
++
++    @Test fun `driver input checks preserve valid bounds dynamic arguments and device-dependent gestures`() {
++        check(flow("""
++            - launchApp: {arguments: {order: 0, max: 2147483647, active: true, empty: "", name: "熊猫"}}
++            - eraseText
++            - eraseText: 0
++            - eraseText: 10000
++            - swipe: {direction: DOWN, duration: 1}
++            - swipe: {start: "100,100", end: "101,100"}
++            - swipe: {start: "50%,50%", end: "51%,50%"}
++            - swipe: {from: {text: Panel}, direction: UP}
++        """), "passed")
++        for (argument in listOf("2147483648", "'-not-an-option'")) {
++            assertThat(codes(check(flow("- launchApp: {arguments: {order: $argument}}"), "blocked")))
++                .containsExactly("INVALID_ARGUMENT")
++        }
++        val dynamic = flow("""
++            - launchApp: {arguments: {"${'$'}{NAME}": 1, order: "${'$'}{ORDER}"}}
++            - launchApp: {arguments: {order: -1}, optional: true}
++            - runFlow: {when: {visible: Next}, commands: [{eraseText: 10001}]}
++            - swipe: {direction: DOWN, duration: 0, optional: true}
++        """)
++        assertThat(codes(check(dynamic, "deferred"))).containsExactly(
++            "DYNAMIC_ARGUMENT", "INVALID_ARGUMENT", "INVALID_ARGUMENT", "INVALID_ARGUMENT")
++        check(flow("- launchApp: {arguments: {other: '\${VALUE}', order: -1}}"), "blocked")
++        check(flow("- runFlow: {when: {platform: iOS}, commands: [{eraseText: 10001}]}"), "passed")
 +    }
 +
 +    @Test fun `scroll and animation timeouts keep their command-specific runtime semantics`() {
@@ -15020,10 +15100,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..02d1516
+index 0000000..348f2ee
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,753 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -15184,22 +15264,7 @@ index 0000000..02d1516
 +        val arguments = mutableListOf("aa", "start", "-b", appId, "-a", ability)
 +        (config.moduleName ?: discovered?.moduleName)?.let { arguments += listOf("-m", it) }
 +        launchArguments.forEach { (key, value) ->
-+            requireIdentifier(key, "Launch argument name")
-+            arguments += when (value) {
-+                is String -> {
-+                    require('\u0000' !in value && !value.startsWith('-')) {
-+                        "aa string launch arguments cannot contain NUL or start with '-'"
-+                    }
-+                    if (value.isEmpty()) listOf("--psn", key) else listOf("--ps", key, value)
-+                }
-+                is Boolean -> listOf("--pb", key, value.toString())
-+                is Byte, is Short, is Int, is Long -> {
-+                    val number = (value as Number).toLong()
-+                    require(number in 0..Int.MAX_VALUE.toLong()) { "aa integer launch arguments must be between 0 and ${Int.MAX_VALUE}" }
-+                    listOf("--pi", key, number.toString())
-+                }
-+                else -> unsupported("launch arguments of type ${value.javaClass.simpleName}")
-+            }
++            arguments += HarmonyOSCommandInputs.launchArgument(key, value)
 +        }
 +        aa(arguments, "start ability successfully.")
 +        awaitAppFocus(appId, if (launchArguments.isEmpty()) arguments else null)
@@ -15340,8 +15405,8 @@ index 0000000..02d1516
 +    private fun swipe(start: Point, end: Point, durationMs: Long, info: DeviceInfo) {
 +        validatePoint(start, info)
 +        validatePoint(end, info)
-+        require(durationMs > 0) { "Swipe duration must be positive" }
-+        require(start != end) { "Swipe endpoints must differ" }
++        HarmonyOSCommandInputs.checkSwipeDuration(durationMs)
++        HarmonyOSCommandInputs.checkSwipeEndpoints(start, end)
 +        // UITest accepts velocity, not duration; requested duration is approximate at its limits.
 +        val velocity = (hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble()) * 1000 / durationMs)
 +            .roundToInt().coerceIn(200, 40000)
@@ -15381,7 +15446,7 @@ index 0000000..02d1516
 +
 +    override fun eraseText(charactersToErase: Int) {
 +        requireOpen()
-+        require(charactersToErase in 0..10000) { "eraseText requires a count between 0 and 10000" }
++        HarmonyOSCommandInputs.checkEraseCount(charactersToErase)
 +        repeat(charactersToErase) { pressKey(KeyCode.BACKSPACE) }
 +    }
 +
@@ -15836,13 +15901,14 @@ index 0000000..d740aef
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSCommandInputs.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSCommandInputs.kt
 new file mode 100644
-index 0000000..f7c584b
+index 0000000..7b0774c
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSCommandInputs.kt
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,118 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.KeyCode
++import maestro.Point
 +import java.net.URI
 +import java.net.URISyntaxException
 +import java.nio.file.Files
@@ -15851,6 +15917,41 @@ index 0000000..f7c584b
 +
 +/** Shared input checks for offline inspection and execution. They never open a device. */
 +object HarmonyOSCommandInputs {
++    @JvmSynthetic
++    fun launchArgument(key: String, value: Any): List<String> {
++        requireIdentifier(key, "Launch argument name")
++        return when (value) {
++            is String -> {
++                require('\u0000' !in value && !value.startsWith('-')) {
++                    "aa string launch arguments cannot contain NUL or start with '-'"
++                }
++                if (value.isEmpty()) listOf("--psn", key) else listOf("--ps", key, value)
++            }
++            is Boolean -> listOf("--pb", key, value.toString())
++            is Byte, is Short, is Int, is Long -> {
++                val number = (value as Number).toLong()
++                require(number in 0..Int.MAX_VALUE.toLong()) { "aa integer launch arguments must be between 0 and ${Int.MAX_VALUE}" }
++                listOf("--pi", key, number.toString())
++            }
++            else -> unsupported("launch arguments of type ${value.javaClass.simpleName}")
++        }
++    }
++
++    @JvmSynthetic
++    fun checkEraseCount(charactersToErase: Int) {
++        require(charactersToErase in 0..10000) { "eraseText requires a count between 0 and 10000" }
++    }
++
++    @JvmSynthetic
++    fun checkSwipeDuration(durationMs: Long) {
++        require(durationMs > 0) { "Swipe duration must be positive" }
++    }
++
++    @JvmSynthetic
++    fun checkSwipeEndpoints(start: Point, end: Point) {
++        require(start != end) { "Swipe endpoints must differ" }
++    }
++
 +    @JvmSynthetic
 +    fun keyEvent(code: KeyCode): String = when (code) {
 +        KeyCode.BACK -> "Back"
@@ -21860,10 +21961,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..31add57
+index 0000000..0fa92d4
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1032 @@
+@@ -0,0 +1,1051 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -22286,6 +22387,25 @@ index 0000000..31add57
 +            listOf("uitest", "uiInput", "keyEvent", "2055"),
 +            listOf("aa", "force-stop", "org.example.demo"),
 +        ).inOrder()
++    }
++
++    @Test
++    fun `invalid erase counts and swipe arguments are rejected before input dispatch`() {
++        val device = Device()
++        val driver = driver(device)
++        driver.open()
++        driver.eraseText(0)
++        for (count in listOf(-1, 10001)) {
++            assertThrows(IllegalArgumentException::class.java) { driver.eraseText(count) }
++        }
++        val duration = assertThrows(IllegalArgumentException::class.java) { driver.swipe(SwipeDirection.DOWN, 0) }
++        assertThat(duration.message).isEqualTo("Swipe duration must be positive")
++        val points = assertThrows(IllegalArgumentException::class.java) {
++            driver.swipe(Point(10, 20), Point(10, 20), 500)
++        }
++        assertThat(points.message).isEqualTo("Swipe endpoints must differ")
++        assertThat(device.commands).isEmpty()
++        driver.close()
 +    }
 +
 +    @Test
@@ -31228,6 +31348,68 @@ index d02ae86..7cca459 100644
          }
      }
  }
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/workspace/DependencyResolver.kt b/maestro-orchestra/src/main/java/maestro/orchestra/workspace/DependencyResolver.kt
+index 4bac344..94bbec4 100644
+--- a/maestro-orchestra/src/main/java/maestro/orchestra/workspace/DependencyResolver.kt
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/workspace/DependencyResolver.kt
+@@ -2,6 +2,7 @@ package maestro.orchestra.workspace
+ 
+ import maestro.orchestra.CompositeCommand
+ import maestro.orchestra.MaestroCommand
++import maestro.orchestra.normalizeScreenshotPath
+ import maestro.orchestra.yaml.MaestroFlowParser
+ import maestro.utils.FileAccessScope
+ import java.nio.file.Files
+@@ -31,7 +32,9 @@ object DependencyResolver {
+                 }
+ 
+                 val flowContent = Files.readString(currentFile)
+-                val commands = MaestroFlowParser.parseFlow(currentFile, flowContent, FileAccessScope.everything)
++                // Only expand inline commands here. The queue visits external Flows once,
++                // with each Flow as the anchor for its own files, even across cycles.
++                val commands = MaestroFlowParser.parseForInspection(currentFile, flowContent, Int.MAX_VALUE)
+ 
+                 // Discover dependencies from each command
+                 val dependencies = commands.flatMap { maestroCommand ->
+@@ -69,9 +72,11 @@ object DependencyResolver {
+             resolveDependencyFile(currentFile, retry.sourceDescription)?.let { commandDependencies.add(it) }
+         }
+ 
+-        // Check for assertScreenshot commands and add the reference image as a dependency
+-        maestroCommand.assertScreenshotCommand?.let { assertScreenshot ->
+-            resolveDependencyFile(currentFile, assertScreenshot.path)?.let { commandDependencies.add(it) }
++        // Orchestra normalizes the name after interpolation. Only static names are known here.
++        maestroCommand.assertScreenshotCommand?.path?.let { path ->
++            if (path.isNotBlank() && "\${" !in path) {
++                resolveDependencyFile(currentFile, normalizeScreenshotPath(path))?.let { commandDependencies.add(it) }
++            }
+         }
+ 
+         // Check for addMedia commands and add the dependency if it exists (mediaPaths is not null)
+@@ -102,20 +107,10 @@ object DependencyResolver {
+         return commandDependencies
+     }
+ 
+-    private fun resolvePath(flowPath: Path, requestedPath: String): Path {
+-        val path = flowPath.fileSystem.getPath(requestedPath)
+-
+-        return if (path.isAbsolute) {
+-            path
+-        } else {
+-            flowPath.resolveSibling(path).toAbsolutePath()
+-        }
+-    }
+-
+     private fun resolveDependencyFile(currentFile: Path, requestedPath: String?): Path? {
+-        val trimmed = requestedPath?.trim()
+-        if (trimmed.isNullOrEmpty()) return null
+-        val resolved = resolvePath(currentFile, trimmed)
++        if (requestedPath.isNullOrBlank()) return null
++        // Preserve quoted filename whitespace and normalize relative segments just as the reader does.
++        val resolved = FileAccessScope.everything.resolve(currentFile.parent, requestedPath)
+         return if (resolved.exists() && !Files.isDirectory(resolved)) resolved else null
+     }
+ 
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/workspace/WorkspaceExecutionPlanner.kt b/maestro-orchestra/src/main/java/maestro/orchestra/workspace/WorkspaceExecutionPlanner.kt
 index 1c2ce1e..435d602 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/workspace/WorkspaceExecutionPlanner.kt
@@ -32308,6 +32490,124 @@ index e3ad6f0..021d6ef 100644
              out
          }.getOrElse {
              out.delete() // don't leak a zero-byte file if capture threw mid-write
+diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt
+index b728631..12df121 100644
+--- a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt
++++ b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt
+@@ -1,10 +1,10 @@
+ package maestro.orchestra.workspace
+ 
+ import com.google.common.truth.Truth.assertThat
+-import org.junit.jupiter.api.Disabled
+ import org.junit.jupiter.api.Test
+ import org.junit.jupiter.api.io.TempDir
+ import java.nio.file.Path
++import java.util.zip.ZipFile
+ import kotlin.io.path.writeText
+ 
+ class DependencyResolverTest {
+@@ -346,7 +346,6 @@ class DependencyResolverTest {
+         assertThat(dependencies).contains(retryNested)
+     }
+ 
+-    @Disabled("Parser has no cycle detection; this test triggers StackOverflowError during YAML parse, which in turn poisons kotlin.text.LinesIterator <clinit> for the whole test JVM. Re-enable once YamlFluentCommand.runFlow rejects cycles explicitly.")
+     @Test
+     fun `test circular dependency prevention`(@TempDir tempDir: Path) {
+         val flow1 = tempDir.resolve("flow1.yaml")
+@@ -367,8 +366,57 @@ class DependencyResolverTest {
+ 
+         val dependencies = DependencyResolver.discoverAllDependencies(flow1)
+ 
+-        assertThat(dependencies.size).isAtLeast(1)
+-        assertThat(dependencies).contains(flow1)
++        assertThat(dependencies).containsExactly(flow1, flow2)
++    }
++
++    @Test
++    fun `subflow hooks and inline commands only include files relative to the declaring Flow`(@TempDir tempDir: Path) {
++        val main = tempDir.resolve("main.yaml")
++        val child = tempDir.resolve("sub/child.yaml")
++        child.parent.toFile().mkdirs()
++        main.writeText("""
++            appId: com.example.app
++            ---
++            - runFlow: sub/child.yaml
++        """.trimIndent())
++        child.writeText("""
++            appId: com.example.app
++            onFlowStart:
++              - runScript: setup.js
++            onFlowComplete:
++              - addMedia: [photo.png]
++            ---
++            - retry:
++                commands:
++                  - assertScreenshot: reference.png
++        """.trimIndent())
++
++        val files = listOf("setup.js", "photo.png", "reference.png").map { name ->
++            tempDir.resolve(name).writeText("unrelated parent file")
++            child.resolveSibling(name).also { it.writeText("subflow input") }
++        }
++
++        assertThat(DependencyResolver.discoverAllDependencies(main))
++            .containsExactlyElementsIn(listOf(main, child) + files)
++    }
++
++    @Test
++    fun `quoted filenames keep leading spaces and relative paths are normalized before lookup`(@TempDir tempDir: Path) {
++        val main = tempDir.resolve("main.yaml")
++        main.writeText("""
++            appId: com.example.app
++            ---
++            - runScript: " setup.js"
++            - addMedia: [" photo.png", "unused/../cover.png"]
++        """.trimIndent())
++        val script = tempDir.resolve(" setup.js")
++        val image = tempDir.resolve(" photo.png")
++        val cover = tempDir.resolve("cover.png")
++        listOf(script, image, cover).forEach { it.writeText("referenced") }
++        tempDir.resolve("setup.js").writeText("unrelated")
++        tempDir.resolve("photo.png").writeText("unrelated")
++
++        assertThat(DependencyResolver.discoverAllDependencies(main)).containsExactly(main, script, image, cover)
+     }
+ 
+     @Test
+@@ -607,6 +655,33 @@ class DependencyResolverTest {
+         assertThat(dependencies).contains(referenceImage)
+     }
+ 
++    @Test
++    fun `single Flow archive uses runtime screenshot names and leaves expressions unresolved`(@TempDir tempDir: Path) {
++        val main = tempDir.resolve("main.yaml")
++        main.writeText("""
++            appId: com.example.app
++            ---
++            - launchApp
++            - assertScreenshot: reference
++            - assertScreenshot: photo.jpg
++            - assertScreenshot: "${'$'}{NAME}"
++        """.trimIndent())
++        val png = tempDir.resolve("reference.png")
++        val jpg = tempDir.resolve("photo.jpg")
++        listOf(png, jpg).forEach { it.writeText("expected reference") }
++        listOf("reference", "photo.jpg.png", "\${NAME}", "\${NAME}.png").forEach {
++            tempDir.resolve(it).writeText("unrelated")
++        }
++
++        assertThat(DependencyResolver.discoverAllDependencies(main)).containsExactly(main, png, jpg)
++        val archive = tempDir.resolve("workspace.zip")
++        WorkspaceUtils.createWorkspaceZip(main, archive)
++        ZipFile(archive.toFile()).use { zip ->
++            val entries = zip.entries().asSequence().map { it.name }.toList()
++            assertThat(entries).containsExactly("main.yaml", "config.yaml", "reference.png", "photo.jpg")
++        }
++    }
++
+     @Test
+     fun `test assertScreenshot inside repeat block is discovered as a dependency`(@TempDir tempDir: Path) {
+         val referenceImage = tempDir.resolve("reference.png")
 diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceExecutionPlannerErrorsTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceExecutionPlannerErrorsTest.kt
 index 6664b6d..be86120 100644
 --- a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceExecutionPlannerErrorsTest.kt
@@ -32364,6 +32664,65 @@ index 6664b6d..be86120 100644
  
          private val PROJECT_DIR = System.getenv("PROJECT_DIR")?.let { Paths.get(it).absolutePathString().trimEnd('/') } ?: throw RuntimeException("Enable to determine project directory")
  
+diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceValidatorTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceValidatorTest.kt
+index 0f17f04..f4bb7fe 100644
+--- a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceValidatorTest.kt
++++ b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/WorkspaceValidatorTest.kt
+@@ -1,5 +1,6 @@
+ package maestro.orchestra.workspace
+ 
++import com.github.michaelbull.result.getOrElse
+ import com.google.common.truth.Truth.assertThat
+ import maestro.js.GraalJsEngine
+ import maestro.js.JsEngine
+@@ -35,7 +36,8 @@ class WorkspaceValidatorTest {
+         val zip = File(tempDir, "workspace_${System.nanoTime()}.zip")
+         ZipOutputStream(zip.outputStream()).use { zos ->
+             resourceDir.walkTopDown().filter { it.isFile }.forEach { file ->
+-                val entryName = file.relativeTo(resourceDir).path
++                // ZIP entry names use '/' even when the fixture is read on Windows.
++                val entryName = file.relativeTo(resourceDir).invariantSeparatorsPath
+                 zos.putNextEntry(ZipEntry(entryName))
+                 file.inputStream().use { it.copyTo(zos) }
+                 zos.closeEntry()
+@@ -490,12 +492,10 @@ class WorkspaceValidatorTest {
+             excludeTags = emptyList(),
+         )
+ 
+-        assertThat(result.isOk).isTrue()
+-        val commands = result.value.flows.first().commands
+-        val addMediaCmd = commands.mapNotNull { it.addMediaCommand }.first()
+-        addMediaCmd.mediaPaths.forEach { path ->
+-            assertThat(path).doesNotContain("..")
+-        }
++        val flow = result.getOrElse { throw it }.flows.single()
++        assertThat(flow.name).isEqualTo("main")
++        val addMediaCmd = flow.commands.mapNotNull { it.addMediaCommand }.single()
++        assertThat(addMediaCmd.mediaPaths).containsExactly("/test-image.jpg")
+     }
+ 
+     @Test
+@@ -510,16 +510,14 @@ class WorkspaceValidatorTest {
+             excludeTags = emptyList(),
+         )
+ 
+-        assertThat(result.isOk).isTrue()
+-        val mainFlowResult = result.value.flows.first { it.name == "test" }
++        val mainFlowResult = result.getOrElse { throw it }.flows.single()
++        assertThat(mainFlowResult.name).isEqualTo("test")
+         val addMediaCmd = mainFlowResult.commands
+             .mapNotNull { it.runFlowCommand }
+             .flatMap { it.commands }
+             .mapNotNull { it.addMediaCommand }
+-            .first()
+-        addMediaCmd.mediaPaths.forEach { path ->
+-            assertThat(path).doesNotContain("..")
+-        }
++            .single()
++        assertThat(addMediaCmd.mediaPaths).containsExactly("/e2e-image.jpg")
+     }
+ 
+     @Test
 diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/yaml/SourceInfoTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/yaml/SourceInfoTest.kt
 index 74e32ba..6714dc3 100644
 --- a/maestro-orchestra/src/test/java/maestro/orchestra/yaml/SourceInfoTest.kt

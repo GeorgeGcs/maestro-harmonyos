@@ -118,6 +118,20 @@ appId: org.example.offline
     $header + '- assertVisible: {text: Login, index: nope}' | Set-Content -LiteralPath $child -Encoding utf8NoBOM
     $null = Confirm-FlowCheck 'numeric' $flow 'blocked' 'INVALID_NUMERIC_FIELD'
     $null = Invoke-CheckProcess 'numeric-before-device' @('--platform','harmonyos','test',$flow) 1
+    # The root would tap Login before reaching the child. Fixed driver errors in that
+    # child must prevent dispatch and retain their individual source locations.
+    $header + @(
+        '- launchApp: {arguments: {order: -1}}'
+        '- eraseText: 10001'
+        '- swipe: {direction: DOWN, duration: 0}'
+        '- swipe: {start: "100,100", end: "100,100"}'
+    ) | Set-Content -LiteralPath $child -Encoding utf8NoBOM
+    $driver = Confirm-FlowCheck 'driver-arguments' $flow 'blocked' 'INVALID_ARGUMENT'
+    $invalidLines = @($driver.diagnostics | Where-Object {
+        $_.code -ceq 'INVALID_ARGUMENT' -and $_.file -eq $child -and $_.severity -ceq 'error'
+    } | Select-Object -ExpandProperty line | Sort-Object -Unique)
+    if (($invalidLines -join ',') -cne '3,4,5,6') { throw 'Driver argument checks lost one or more child locations.' }
+    $null = Invoke-CheckProcess 'driver-arguments-before-device' @('--platform','harmonyos','test',$flow) 1
     $header + '- takeScreenshot: reports/' | Set-Content -LiteralPath $child -Encoding utf8NoBOM
     $null = Confirm-FlowCheck 'output-path' $flow 'blocked' 'INVALID_OUTPUT_PATH'
     [IO.File]::WriteAllBytes("$source/partial.png", [IO.File]::ReadAllBytes($reference)[0..47])
