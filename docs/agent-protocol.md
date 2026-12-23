@@ -70,6 +70,8 @@ v1 的字段、枚举和语义保持固定。新增字段或枚举时更新 Sche
 
 ## 3. 能力与环境
 
+开发版 CLI 在 `agent.describe` 中将 `assertScreenshot` 列在 `cli` 接口下。需要比对图片时交接完整 Flow，不能把这条命令作为 `agent.action` 的录制动作发送。`harmonyos-check` 是独立的[本地检查命令](flow-check.md)，不需要桥接会话，不增加 v1/v2 协议方法。执行前拒绝的任务仍可从结果中看出是否已操作设备。视觉断言的图像沿用原有 `screenshot` 证据类型。
+
 `capabilities` 说明这份执行端实现了什么，不通过设备试点来证明支持。每条命令包括：
 
 - `implementation`：`supported`、`unsupported` 或 `experimental`。

@@ -12,6 +12,8 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
+**源码分支新增了[执行前检查](docs/flow-check.md)和[视觉回归示例](examples/visual-regression/README.md)。** 用 `maestro --platform harmonyos harmonyos-check --format json -- login.yaml` 在电脑上检查 Flow。子流程漏了文件、基准图不可读，或用例一定会用到驱动不支持的命令时，可在触碰设备前定位到引用处。这条命令尚未包含在 v0.1.9 发行包内。
+
 **下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。CLI 的 `--version` 显示上游版本 `2.12.0`。[安装说明](docs/releases/0.1.9.md#附件与安装)
 
 ## 交付进度

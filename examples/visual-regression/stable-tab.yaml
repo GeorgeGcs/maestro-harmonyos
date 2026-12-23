@@ -1,0 +1,15 @@
+# Keep ComponentCollection on its first tab. Read the same control twice.
+appId: ohos.samples.componentcollection
+name: component-collection-stable-tab
+---
+- assertVisible:
+    id: tabBar0
+- takeScreenshot:
+    path: first-tab
+    cropOn:
+      id: tabBar0
+- assertScreenshot:
+    path: first-tab
+    cropOn:
+      id: tabBar0
+    thresholdPercentage: 99

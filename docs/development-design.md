@@ -76,6 +76,12 @@ JVM 适配代码保存在 [0001-harmonyos-host.patch](../patches/maestro/0001-ha
 
 ## 3. 模块职责与代码入口
 
+### Flow 检查与视觉断言
+
+[执行前检查设计](flow-check.md)说明了哪些问题在加载阶段拒绝、哪些检查必须留到设备执行，以及编辑器和自动化调用方如何读取诊断。`HarmonyOsFlowCheck` 复用 Maestro 的命令模型与套件选择逻辑。设备操作的实现状态来自 `HarmonyOsAgentCapabilities`。主机脚本只负责验证和固定本次输入。
+
+`assertScreenshot` 由 Orchestra 调用已有的 `ScreenshotMatch` 比对，驱动提供全屏或裁剪后的截图。证据按执行序号送进 `ArtifactsGenerator`，再由 `HarmonyOsCliAgentReport` 关联到具体的 `stepId`。同一行 YAML 重试两次时，各次的实际画面可以不同。
+
 ### RPC 取树
 
 CLI 可通过常驻的只读 UITest RPC 查询布局和物理屏幕尺寸。没有合适的 RPC 服务时，布局由 HDC 执行 UITest `dumpLayout` 获取。可通过下面的变量控制取树方式：

@@ -304,7 +304,9 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 '- tapOn: 确定' | ../cli/bin/maestro.bat check-syntax -
 ```
 
-单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。子 Flow 和媒体文件能否读取，还需在执行阶段核对。
+单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。它不保证子 Flow、脚本、媒体或截图基准可用。
+
+使用开发版 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
 
 ## 首次运行预检
 
