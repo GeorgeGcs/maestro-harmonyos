@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "branch": "feat/flow-check-visual",
+  "branch": "harmonyos/stable",
   "repository": "https://github.com/GeorgeGcs/Maestro-fork.git",
   "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
   "commit": "098eb79e01f973142017fc64187d327607568b43"

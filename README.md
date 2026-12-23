@@ -234,7 +234,9 @@ maestro --platform harmonyos harmonyos-check --format json -- login.yaml
 | --- | --- | --- |
 | ![蓝色页签](docs/images/flow-check/expected.png) | ![灰色页签](docs/images/flow-check/actual.png) | ![差异区域](docs/images/flow-check/diff.png) |
 
-这次 API 22 模拟器实测的匹配率为 92.28%，低于用例设置的 100%。切回原页签后，同一张基准图通过。报告会分别保留首次执行与重试时的画面。要接受新的设计效果，在 VS Code 里选择“将 PNG 另存为视觉基准”，确认后再更新图片。
+**留白会影响匹配率。** 同样切换页签，API 22 模拟器匹配率为 92.28%，API 26 平板为 97.82%。平板上的页签更宽，默认 95% 仍会通过。对这个稳定控件，将 `thresholdPercentage` 调到 99% 就能检出变化。切回原页签后，平板在 100% 阈值下通过。[查看平板对照结果](docs/progress/2026-12-23-flow-check-visual.md#平板阈值对照)
+
+报告会分别保留首次执行与重试时的画面。要接受新的设计效果，在 VS Code 里选择“将 PNG 另存为视觉基准”，确认后再更新图片。
 
 ## 实现方式
 
