@@ -11,7 +11,7 @@ const document = (kind, data) => ({ protocol: 'maestro.harmonyos.agent', schemaV
 export async function fixtureRuntime(project) {
   const fixtureRepository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   for (const relative of ['scripts/is-main.mjs', 'scripts/validation/io.mjs', 'scripts/validation/static-flows.mjs',
-    'scripts/validation/static-plan.mjs', 'scripts/ci/snapshot-build.mjs',
+    'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs', 'scripts/ci/snapshot-build.mjs',
     'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
     'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs']) {
     const source = path.join(fixtureRepository, relative), destination = path.join(project, relative);
@@ -46,7 +46,7 @@ for (const flow of request.flows) {
   const name = configured ? configured[1].trim() : path.basename(file, path.extname(file));
   if (flow.name !== name) throw new Error('Fixture Flow name differs from its declaration.');
 }
-await fs.writeFile(process.argv[3], JSON.stringify({ protocol: 'maestro.harmonyos.ci-static-flows', schemaVersion: 1,
+await fs.writeFile(process.argv[3], JSON.stringify({ protocol: 'maestro.harmonyos.ci-static-flows', schemaVersion: 1, flowChecks: null,
   flows: request.flows, dependencies }), { flag: 'wx' });
 `);
   await fs.writeFile(path.join(helperDirectory, 'InspectFlows.java'), `class InspectFlows {

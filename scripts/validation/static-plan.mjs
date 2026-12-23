@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { canonical, digestPattern, hashFile, key, requireValue, samePath } from './io.mjs';
 import { readMetadata } from '../ci/snapshot-build.mjs';
+import { verifyFlowChecks } from './flow-check.mjs';
 
 // An in-memory assessment is never taken from a caller's claimed status field.
 const assessments = new WeakMap();
@@ -48,6 +49,7 @@ export async function checkStaticInspection(plan) {
       seen.add(key(dependency.path));
     }
     requireValue(flows.every(flow => seen.has(key(flow.path))), 'Static inspection omitted a top-level Flow.');
+    await verifyFlowChecks(unit, inspection, response.flowChecks);
     for (const reference of references) requireValue(await hashFile(reference.path) === reference.sha256, 'Static inspection evidence changed during verification.');
     verified.add(unit.unitId);
   }

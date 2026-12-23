@@ -70,6 +70,7 @@ try {
     $null = [IO.Directory]::CreateDirectory($outputDirectory)
     $frozen = Invoke-ValidationHelper @{ operation = 'freeze'; planPath = $planFile; outputDirectory = $outputDirectory; projectRoot = $projectRoot;
         powershellPath = (Get-Process -Id $PID).Path }
+    foreach ($notice in $frozen.flowWarnings) { [Console]::Error.WriteLine("Warning - $notice") }
     $summaryPath = $frozen.summaryPath
     $frozenState = Get-Content -LiteralPath $summaryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $stopControl = New-TestStopControl -Directory $outputDirectory -Kind validation -InvocationId ([guid]::NewGuid().ToString()) -PlanId $frozenState.planId -PlanSha256 $frozenState.planSha256

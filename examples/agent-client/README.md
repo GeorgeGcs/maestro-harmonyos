@@ -83,9 +83,13 @@ node examples/agent-client/run.mjs `
 
 检查通过后去掉 `--check-only`，补齐 `--device`、`--ability` 和 `--assert-text` 才会实际执行。使用前台单页 Flow 时按其说明手动准备页面。默认依赖根为 Flow 所在目录；子 Flow 位于相邻目录时用 `--flow-root` 指定共同上级，例如录屏包装的根为 `examples/component-collection`。Flow/JS 依赖必须使用静态相对路径；动态路径、绝对路径或越出该根的依赖均拒绝接管。
 
-直接的 `${NAME}` 引用会检查是否由命令行、Flow 局部环境或 Maestro 环境提供。复杂 JavaScript 表达式和运行时变量不在静态保证范围内，检查过程不执行 JavaScript。不要把该检查当作完整执行沙箱。静态 YAML/JS 副本及解析工具在 CLI 接管前再次校验；原文件后续编辑不影响已保存的本次副本。参数值保存在本地调用材料中，分享前检查是否包含凭据。
+对于必经步骤直接使用的 `${NAME}`，示例会检查命令行、Flow 局部环境或 Maestro 环境是否提供了对应参数。`${true}` 等 JavaScript 字面量无需作为参数传入。是否会执行取决于页面或表达式时，分支内的参数留到运行时检查。检查期间不执行 JavaScript。
 
-脚本需要相对路径的数据文件时，必须逐个加 `--handoff-asset data/payload.txt`，路径相对 `--flow-root`。这些文件按原相对路径保存并校验；不会自动分析 JavaScript 的文件访问，也不会复制整个工程。未列出的数据文件不在执行副本中。每个文件最多 4 MiB，全部输入合计最多 32 MiB；链接、越界路径和重复文件会被拒绝。
+交接前会再次核对 YAML、脚本和解析工具。原文件后续编辑不影响本次副本。参数值保存在本地调用材料中，分享前检查是否包含凭据。
+
+带有[离线检查器](../../docs/flow-check.md)的开发版 CLI 会自动发现静态 `assertScreenshot` 基准和 `addMedia` 媒体，包括子 Flow 引用的文件。交接副本保留目录层级，并在派发前核对摘要。手动声明了同一张图也只保存一次。
+
+脚本另行读取的数据文件、检查时无法确定的文件，或者旧版 CLI 所需的图片要逐个加 `--handoff-asset data/payload.txt`，路径相对 `--flow-root`。入口不会执行 JavaScript 来猜测文件访问，也不会复制整个工程。每个文件最多 4 MiB，全部输入合计最多 32 MiB。链接、越界路径和重复的手动声明会被拒绝。
 
 ## 产物与结果
 

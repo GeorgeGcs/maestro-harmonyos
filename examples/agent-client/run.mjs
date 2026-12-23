@@ -3,13 +3,13 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { spawn } from 'node:child_process';
 import { finished } from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient } from './client.mjs';
 import { readAttemptDocument, verifyEvidence } from './evidence.mjs';
 import { runWorkflow, saveJson, workflowExitCode } from './workflow.mjs';
-import { flowEnvironment, prepareHandoff, verifyHandoff } from './handoff.mjs';
+import { flowEnvironment, prepareHandoff, spawnHandoff, verifyHandoff } from './handoff.mjs';
+import { flowWarnings } from '../../scripts/validation/flow-check.mjs';
 
 const help = `Usage:
   node examples/agent-client/run.mjs --device <hdc-target> --app <bundle-id>
@@ -21,7 +21,7 @@ Options:
   --allow-unknown          Permit unknown preflight checks after reviewing them; failed checks still block.
   --cancel-after-ms <n>     Cancel the assertion n milliseconds after it starts; does not retry it.
   --handoff-flow <file>     Run this YAML only after confirmed release/recovery. Ctrl+C never starts it.
-  --flow-root <dir>         Root containing the Flow and all static YAML/JS dependencies (default: Flow parent).
+  --flow-root <dir>         Root for the Flow, scripts, reference screenshots and media (default: Flow parent).
   --handoff-asset <file>    Repeatable extra data file, relative to --flow-root; copied for script file access.
   --env, -e NAME=value      Repeatable YAML parameters. APP_ID defaults to --app and must match it.
   --check-only             Check and snapshot the handoff Flow without starting a bridge or using a device.
@@ -78,6 +78,11 @@ async function main() {
     assets: values['handoff-asset'],
     java, cliDirectory, environment: flowEnv, processEnvironment: env, directory: path.join(directory, 'handoff-input'),
     timeoutMs: Math.min(timeoutMs, 60000) }) : undefined;
+  if (handoffPlan) {
+    const warnings = flowWarnings(handoffPlan.flowCheck === null ? null : [{ result: handoffPlan.flowCheck }]);
+    for (const warning of warnings) process.stderr.write(warning + '\n');
+    if (handoffPlan.flowCheck === null) process.stderr.write('Supply any reference images or media with --handoff-asset.\n');
+  }
   if (values['check-only']) {
     process.stdout.write(`Handoff inputs checked; no bridge or device commands started.\nPlan: ${path.join(directory, 'handoff-input/plan.json')}\n`);
     return;
@@ -98,9 +103,8 @@ async function main() {
       sha256: createHash('sha256').update(source).digest('hex'), env: handoffPlan.env,
       inputPlan: path.join(directory, 'handoff-input/plan.json') });
     if (signal?.aborted) return { exitCode: null, reason: 'Caller stopped before CLI startup.' };
-    const child = spawn(java, [...args, '--device', deviceId, 'test', '--harmonyos-agent-output', root,
-      '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId, '--harmonyos-attempt-no', '1', ...handoffPlan.envArgs, flow],
-    { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnHandoff(java, [...args, '--device', deviceId, 'test', '--harmonyos-agent-output', root,
+      '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId, '--harmonyos-attempt-no', '1', ...handoffPlan.envArgs, flow], env);
     const log = fs.createWriteStream(path.join(directory, 'handoff.log'), { flags: 'wx' });
     child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false });
     let terminated = false;

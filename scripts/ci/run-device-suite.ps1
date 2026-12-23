@@ -208,6 +208,7 @@ try {
         $powershellPath = (Get-Process -Id $PID).Path
         $frozen = Invoke-StateVerification @{ operation = 'freeze'; manifestPath = $manifestPath; projectRoot = $projectRoot;
             deviceId = $DeviceId; outputDirectory = $directory; powershellPath = $powershellPath } $directory -Helper 'suite.mjs' -MetadataOnly
+        foreach ($notice in $frozen.flowWarnings) { [Console]::Error.WriteLine("Warning - $notice") }
         $videoBudgetSeconds = [int]$frozen.videoBudgetSeconds
         if ($JobTimeoutSeconds -gt 0 -and $DeviceWaitSeconds + $RunTimeoutSeconds + $TerminationWaitSeconds + $OutputDrainSeconds +
             (4 * $VerificationTimeoutSeconds) + $videoBudgetSeconds + 60 -ge $JobTimeoutSeconds) {

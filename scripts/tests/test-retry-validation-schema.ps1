@@ -248,6 +248,47 @@ $staticInspection=@{javaPath='C:\fixture\bin\java.exe';libraryDirectory='C:\fixt
     dependencies=@(@{path='C:\fixture\flows\login.yaml';sha256=$sha;kind='yaml'});scriptsExecuted=$false}
 $frozen3=Copy-Value $frozen2; $frozen3.schemaVersion=3; $frozen3.units[0].staticInspection=Copy-Value $staticInspection
 Assert-Schema 'validation-plan' $frozen3 $true 'v3 development freeze requires retained static inspection'
+$legacyCli=Copy-Value $frozen3
+$legacyCli.units[0].staticInspection.flowChecks=$null
+$legacyCli.units[0].staticInspection.assets=@()
+Assert-Schema 'validation-plan' $legacyCli $true 'current v3 snapshot explicitly records a legacy parser'
+$checked=Copy-Value $frozen3
+$baseline='C:\fixture\flows\reference.png'
+$checked.units[0].staticInspection.flowChecks=@(@{
+    path='C:\fixture\flows\login.yaml';assetPaths=@($baseline,'C:\fixture\flows\runtime.png')
+    result=@{protocol='maestro.harmonyos.flow-check';schemaVersion=1;status='deferred'
+        diagnostics=@(@{file='C:\fixture\flows\login.yaml';line=3;column=1;severity='warning';code='RUNTIME_SCREENSHOT';message='Checked at runtime.'})
+        assets=@(@{path=$baseline;kind='screenshot'},@{path=$baseline;kind='media'})}})
+$checked.units[0].staticInspection.assets=@(@{path=$baseline;kinds=@('screenshot','media');sha256=$sha})
+Assert-Schema 'validation-plan' $checked $true 'deferred checks retain locations, candidates and one digest for both asset roles'
+$clean=Copy-Value $checked
+$clean.units[0].staticInspection.flowChecks[0].result.status='passed'
+$clean.units[0].staticInspection.flowChecks[0].result.diagnostics=@()
+Assert-Schema 'validation-plan' $clean $true 'passed native checks have no diagnostics'
+foreach ($field in @('flowChecks','assets')) {
+    $bad=Copy-Value $checked; $null=$bad.units[0].staticInspection.Remove($field)
+    Assert-Schema 'validation-plan' $bad $false "a new inspection cannot omit only $field"
+}
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks=$null
+Assert-Schema 'validation-plan' $bad $false 'legacy CLI cannot claim discovered assets'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks=@()
+Assert-Schema 'validation-plan' $bad $false 'native check list must identify at least one Flow'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.assets[0].sha256='invalid'
+Assert-Schema 'validation-plan' $bad $false 'static assets require SHA-256'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.assets[0].kinds=@('manual')
+Assert-Schema 'validation-plan' $bad $false 'manual handoff data is not a CI asset kind'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks[0].assetPaths=@('relative.png')
+Assert-Schema 'validation-plan' $bad $false 'asset candidates must be absolute'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks[0].result.diagnostics[0].line=0
+Assert-Schema 'validation-plan' $bad $false 'locations are one-based'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks[0].result.diagnostics[0].severity='error'
+Assert-Schema 'validation-plan' $bad $false 'a deferred check cannot contain an error'
+$bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks[0].result.diagnostics=@()
+Assert-Schema 'validation-plan' $bad $false 'a deferred check needs a warning'
+foreach ($status in @('blocked','error','passed')) {
+    $bad=Copy-Value $checked; $bad.units[0].staticInspection.flowChecks[0].result.status=$status
+    Assert-Schema 'validation-plan' $bad $false "a frozen Flow cannot retain a $status check with warnings"
+}
 $formalFrozen3=Copy-Value $formalFrozen2; $formalFrozen3.schemaVersion=3; $formalFrozen3.units[0].staticInspection=Copy-Value $staticInspection
 Assert-Schema 'validation-plan' $formalFrozen3 $true 'v3 formal freeze retains runtime and preparation requirements'
 $scriptFrozen3=Copy-Value $frozen3

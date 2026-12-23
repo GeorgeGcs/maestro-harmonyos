@@ -1063,9 +1063,95 @@
         }
       }
     },
+    "flowAssetKind": {
+      "enum": ["screenshot", "media"]
+    },
+    "frozenFlowAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "kinds"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/flowAssetKind" }
+        }
+      }
+    },
+    "flowCheckWarning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "code", "message", "file"],
+      "properties": {
+        "severity": { "const": "warning" },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "file": { "$ref": "#/$defs/absolutePath" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "frozenFlowCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "assetPaths", "result"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "assetPaths": {
+          "description": "Static candidates, including absent paths that a runtime capture may supply.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/absolutePath" }
+        },
+        "result": {
+          "description": "Only successful and deferred flow-check-v1 results can be frozen.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["protocol", "schemaVersion", "status", "diagnostics", "assets"],
+          "properties": {
+            "protocol": { "const": "maestro.harmonyos.flow-check" },
+            "schemaVersion": { "const": 1 },
+            "status": { "enum": ["passed", "deferred"] },
+            "diagnostics": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/flowCheckWarning" }
+            },
+            "assets": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "kind"],
+                "properties": {
+                  "path": { "$ref": "#/$defs/absolutePath" },
+                  "kind": { "$ref": "#/$defs/flowAssetKind" }
+                }
+              }
+            }
+          },
+          "if": { "properties": { "status": { "const": "passed" } } },
+          "then": { "properties": { "diagnostics": { "maxItems": 0 } } },
+          "else": { "properties": { "diagnostics": { "minItems": 1 } } }
+        }
+      }
+    },
     "staticInspection": {
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "flowChecks": ["assets"],
+        "assets": ["flowChecks"]
+      },
+      "if": {
+        "required": ["flowChecks"],
+        "properties": { "flowChecks": { "type": "null" } }
+      },
+      "then": { "properties": { "assets": { "maxItems": 0 } } },
       "required": [
         "javaPath",
         "libraryDirectory",
@@ -1117,6 +1203,19 @@
           "items": {
             "$ref": "#/$defs/staticDependency"
           }
+        },
+        "flowChecks": {
+          "description": "Absent with assets on historical snapshots. Null identifies an installed CLI without the checker.",
+          "type": ["array", "null"],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/frozenFlowCheck" }
+        },
+        "assets": {
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/frozenFlowAsset" }
         },
         "scriptsExecuted": {
           "const": false

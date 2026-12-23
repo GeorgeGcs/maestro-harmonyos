@@ -7,6 +7,7 @@ import { artifact, atomicJson, canonical, hash, hashFile, inside, key, noLinks, 
 import { checkFrozen } from '../validation/plan.mjs';
 import { verifyAttemptInput } from '../validation/retry-evidence.mjs';
 import { inspectFlows, javaExecutable } from '../validation/static-flows.mjs';
+import { flowWarnings, verifyFlowChecks } from '../validation/flow-check.mjs';
 import { readMetadata as readJson, verifyBuildReference } from './snapshot-build.mjs';
 import { verifyVideos } from './verify-videos.mjs';
 
@@ -90,7 +91,7 @@ export async function freezeSuite({ manifestPath, projectRoot, deviceId, outputD
     'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
     'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
     'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
-    'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs',
+    'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
     'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs',
     'upstream.lock.json', 'patches/maestro/0001-harmonyos-host.patch', 'config.local.ps1']) {
     const file = path.join(projectRoot, name);
@@ -107,9 +108,10 @@ export async function freezeSuite({ manifestPath, projectRoot, deviceId, outputD
     applicationFiles, toolFiles, confirmation: null, build, staticInspection, videoPolicy,
     installedApplicationCorrespondence: 'unverified', formalEligibility: false };
   await checkFrozen(value, environment);
+  await verifyFlowChecks(value.units[0], staticInspection, staticInspection.flowChecks);
   const snapshotPath = path.join(outputDirectory, 'ci-inputs.json'); await atomicJson(snapshotPath, value, true);
   return { snapshotPath: path.resolve(snapshotPath), snapshotSha256: await hashFile(snapshotPath), suiteId: value.suiteId, unit: value.units[0], profile,
-    videoBudgetSeconds: videoPolicy?.budgetSeconds ?? 0 };
+    flowWarnings: flowWarnings(staticInspection.flowChecks), videoBudgetSeconds: videoPolicy?.budgetSeconds ?? 0 };
 }
 
 export async function loadSuite(snapshotPath, expectedHash, environment = process.env) {
@@ -120,6 +122,9 @@ export async function loadSuite(snapshotPath, expectedHash, environment = proces
   const classpath = (await fs.readdir(snapshot.staticInspection.libraryDirectory)).filter(name => /\.jar$/i.test(name)).sort().map(name => path.join(snapshot.staticInspection.libraryDirectory, name));
   requireValue(canonical(classpath.map(key)) === canonical(snapshot.staticInspection.classpath.map(key)), 'Installed classpath membership changed.');
   for (const file of snapshot.staticInspection.evidenceFiles) requireValue(await hashFile(file.path) === file.sha256, 'Static inspection evidence changed.');
+  const response = snapshot.staticInspection.evidenceFiles.find(file => path.basename(file.path) === 'static-flows.json');
+  requireValue(response, 'Static inspection response is missing.');
+  await verifyFlowChecks(snapshot.units[0], snapshot.staticInspection, (await readJson(response.path)).value.flowChecks);
   const configurationPresent = await fs.stat(path.join(snapshot.projectRoot, 'config.local.ps1')).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
   requireValue(configurationPresent === snapshot.configurationPresent, 'Local configuration presence changed after freezing.');
   await verifyBuildReference(snapshot.build.reference, path.dirname(snapshotPath), snapshot.projectRoot);

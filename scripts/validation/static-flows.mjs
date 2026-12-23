@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { atomicJson, canonical, hashFile, key, physicalPath, requireValue, samePath } from './io.mjs';
 import { readMetadata } from '../ci/snapshot-build.mjs';
+import { freezeFlowChecks } from './flow-check.mjs';
 
 const execute = promisify(execFile);
 
@@ -41,8 +42,9 @@ export async function inspectFlows(projectRoot, sourceRoot, flows, sources, outp
   for (const dependency of value.dependencies) requireValue(typeof dependency.path === 'string' &&
     sourceMap.get(key(dependency.path)) === dependency.sha256 && ['yaml', 'script'].includes(dependency.kind), 'A parsed dependency is outside the frozen YAML/JS source set.');
   for (const flow of flows) requireValue(value.dependencies.some(dependency => samePath(dependency.path, flow.path)), 'Static parser omitted a top-level source.');
+  const assets = await freezeFlowChecks(sourceRoot, flows, value.flowChecks);
   for (const file of files) requireValue(await hashFile(file.path) === file.sha256, 'Static parser implementation changed while reading inputs.');
   return { javaPath: java, libraryDirectory: library, classpath, implementationFiles: files,
     evidenceFiles: await Promise.all([requestPath, responsePath, stdoutPath, stderrPath].map(async file => ({ path: file, sha256: await hashFile(file) }))),
-    dependencies: value.dependencies, scriptsExecuted: false };
+    dependencies: value.dependencies, flowChecks: value.flowChecks, assets, scriptsExecuted: false };
 }

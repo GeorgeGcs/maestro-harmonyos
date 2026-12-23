@@ -1,14 +1,22 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash } from 'node:crypto';
-import { noLinks, readBytes, hashFile, inside, samePath, systemPath } from '../../scripts/validation/io.mjs';
+import { hash, noLinks, readBytes, hashFile, inside, key, requireValue, samePath, systemPath } from '../../scripts/validation/io.mjs';
+import { checkFlowResult, freezeAssets } from '../../scripts/validation/flow-check.mjs';
 
 const execute = promisify(execFile);
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
+
+// On Windows an older JDK can turn an unencodable character into '?' and
+// expand it to a different file before Maestro sees the original arguments.
+// Quote every CRT argument, including a launcher path containing spaces.
+export function spawnHandoff(java, args, env) {
+  const options = { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] };
+  if (process.platform !== 'win32') return spawn(java, args, options);
+  const quote = arg => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
+  return spawn(java, args.map(quote), { ...options, windowsVerbatimArguments: true, argv0: quote(java) });
+}
 
 export function flowEnvironment(appId, entries = []) {
   const values = Object.create(null);
@@ -29,7 +37,7 @@ export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.reso
   directory, assets = [], processEnvironment = process.env, timeoutMs = 20000 }) {
   flow = systemPath(flow); sourceRoot = systemPath(sourceRoot); directory = path.resolve(directory);
   requireValue(inside(sourceRoot, flow), 'Handoff Flow must be below --flow-root.');
-  await noLinks(sourceRoot); await readBytes(flow, 4 * 1024 * 1024);
+  await noLinks(sourceRoot); await noLinks(directory); await readBytes(flow, 4 * 1024 * 1024);
   const helper = fileURLToPath(new URL('./InspectHandoff.java', import.meta.url));
   const library = path.resolve(cliDirectory, 'lib');
   const jars = (await fs.readdir(library)).filter(name => name.endsWith('.jar')).sort();
@@ -57,39 +65,58 @@ export async function prepareHandoff({ flow, sourceRoot = path.dirname(path.reso
   const classpathHint = legacyClasspath && /Error decoding percent encoded characters|package .* does not exist|NoClassDefFoundError/.test(stderr)
     ? ' Try installing the CLI in a path containing only ASCII characters for Windows JDK 17.' : '';
   requireValue(!failed, `Handoff check failed before connecting: ${stderr.trim() || failed?.message || ''}${classpathHint}`);
-  const inspection = JSON.parse((await readBytes(responsePath, 4 * 1024 * 1024)).toString('utf8'));
+  const response = await readBytes(responsePath, 4 * 1024 * 1024);
+  const inspection = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(response));
   requireValue(inspection.protocol === 'maestro.harmonyos.handoff-inspection' && inspection.schemaVersion === 1 &&
     samePath(inspection.flow, flow) && inspection.scriptsExecuted === false && Array.isArray(inspection.dependencies) &&
     inspection.dependencies.length > 0 && inspection.dependencies.length <= 512, 'Invalid handoff inspection.');
+  requireValue(inspection.dependencies.every(entry => ['yaml', 'script'].includes(entry?.kind)), 'Invalid handoff dependency kind.');
+  const automatic = inspection.flowCheck === null ? [] : checkFlowResult(inspection.flowCheck, 'Handoff check failed before connecting');
+  const frozenAssets = await freezeAssets(sourceRoot, automatic, assets);
+  const dependencies = [...inspection.dependencies, ...frozenAssets.map(entry => ({ ...entry, kind: 'asset' }))];
   const frozenRoot = path.join(directory, 'sources'), sources = [], seen = new Set(); let total = 0;
-  requireValue(assets.length <= 128, 'Handoff asset count exceeds its budget.');
-  const dependencies = [...inspection.dependencies];
-  for (const asset of assets) {
-    requireValue(typeof asset === 'string' && asset.length > 0 && !path.isAbsolute(asset), '--handoff-asset must be relative to --flow-root.');
-    const file = path.resolve(sourceRoot, asset);
-    requireValue(inside(sourceRoot, file), 'Handoff asset escapes the selected Flow root.');
-    const bytes = await readBytes(file, 4 * 1024 * 1024);
-    dependencies.push({ path: file, sha256: hash(bytes), kind: 'asset' });
-  }
+  await fs.mkdir(frozenRoot);
   for (const entry of dependencies) {
-    requireValue(typeof entry.path === 'string' && inside(sourceRoot, entry.path) && /^[a-f0-9]{64}$/.test(entry.sha256) &&
-      ['yaml', 'script', 'asset'].includes(entry.kind), 'Dependency escapes the selected Flow root.');
-    const relative = path.relative(sourceRoot, systemPath(entry.path)), key = relative.toLowerCase();
-    requireValue(!seen.has(key), 'Duplicate handoff dependency.'); seen.add(key);
+    requireValue(typeof entry.path === 'string' && path.isAbsolute(entry.path) && inside(sourceRoot, entry.path) &&
+      /^[a-f0-9]{64}$/.test(entry.sha256), 'Dependency escapes the selected Flow root.');
+    const relative = path.relative(sourceRoot, systemPath(entry.path)), identity = relative.toLowerCase();
+    requireValue(!seen.has(identity), 'Duplicate handoff dependency.'); seen.add(identity);
     const bytes = await readBytes(entry.path, 4 * 1024 * 1024); total += bytes.length;
     requireValue(total <= 32 * 1024 * 1024 && hash(bytes) === entry.sha256, 'Handoff source changed or exceeds its budget.');
-    const target = path.join(frozenRoot, relative); await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, bytes, { flag: 'wx' }); sources.push({ path: target, relative, sha256: entry.sha256, kind: entry.kind });
+    const target = path.join(frozenRoot, relative);
+    requireValue(inside(frozenRoot, target), 'Dependency escapes the frozen Flow root.');
+    await noLinks(target); await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, bytes, { flag: 'wx' });
+    sources.push({ path: target, relative, sha256: entry.sha256, kind: entry.kind,
+      ...(entry.kind === 'asset' ? { assetKinds: entry.kinds } : {}) });
   }
   requireValue(sources.some(item => samePath(item.path, path.join(frozenRoot, path.relative(sourceRoot, flow)))), 'Inspection omitted the selected Flow.');
   const plan = { schemaVersion: 1, originalFlow: flow, flow: path.join(frozenRoot, path.relative(sourceRoot, flow)),
-    sources, tools, env: environment.values, envArgs: environment.args, scriptsExecuted: false, variableCheck: inspection.variableCheck };
+    sources, tools, inspection: { path: responsePath, sha256: hash(response) }, flowCheck: inspection.flowCheck,
+    env: environment.values, envArgs: environment.args, scriptsExecuted: false, variableCheck: inspection.variableCheck };
   await verifyHandoff(plan);
   await fs.writeFile(path.join(directory, 'plan.json'), JSON.stringify(plan, null, 2) + '\n', { flag: 'wx' });
   return plan;
 }
 
 export async function verifyHandoff(plan) {
-  for (const entry of [...plan.tools, ...plan.sources]) requireValue(await hashFile(entry.path) === entry.sha256,
+  for (const entry of [...plan.tools, ...plan.sources, plan.inspection]) requireValue(await hashFile(entry.path) === entry.sha256,
     'Frozen handoff input or parser changed; no CLI handoff was started.');
+  // An added source image could shadow a screenshot produced by the Flow itself.
+  // Check only the copy's known directories, never the original project tree.
+  const root = key(path.join(path.dirname(plan.inspection.path), 'sources')), members = new Map();
+  for (const source of plan.sources) {
+    requireValue(inside(root, source.path), 'Frozen handoff source escapes its directory.');
+    for (let file = key(source.path); file !== root; file = path.dirname(file)) {
+      const directory = path.dirname(file);
+      requireValue(directory !== file, 'Unexpected frozen handoff source path.');
+      if (!members.has(directory)) members.set(directory, new Set());
+      members.get(directory).add(path.basename(file));
+    }
+  }
+  for (const [directory, names] of members) {
+    const entries = await fs.readdir(directory);
+    requireValue(entries.length === names.size && entries.every(name => names.has(process.platform === 'win32' ? name.toLowerCase() : name)),
+      'Frozen handoff file set changed.');
+  }
 }

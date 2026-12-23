@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { atomicJson, atomicText, canonical, digestPattern, hash, hashFile, inside, key, noLinks, readBytes, readJson, requireValue, samePath, sourceFiles } from './io.mjs';
 import { freezeRuntime, checkRuntime } from './runtime.mjs';
 import { inspectFlows } from './static-flows.mjs';
+import { flowWarnings } from './flow-check.mjs';
 import { hasRuntimeContract, hasStaticContract, checkStaticInspection, staticInspectionComplete } from './static-plan.mjs';
 import { freezePreparations, checkPreparations, unknownPreparationReview } from './preparation.mjs';
 
@@ -137,14 +138,14 @@ export async function freezePlan(planPath, outputDirectory, projectRoot, environ
   for (const name of ['scripts/run-harmonyos.ps1', 'scripts/test-device-matrix.ps1', 'scripts/test-validation-plan.ps1',
     'scripts/test-stop-control.ps1', 'scripts/stop-test-run.ps1',
     'scripts/is-main.mjs', 'scripts/validation/main.mjs', 'scripts/validation/plan.mjs', 'scripts/validation/io.mjs', 'scripts/validation/retry-evidence.mjs',
-    'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs', 'scripts/validation/static-flows.mjs',
+    'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs', 'scripts/validation/static-flows.mjs', 'scripts/validation/flow-check.mjs',
     'scripts/validation/static-plan.mjs', 'scripts/ci/snapshot-build.mjs', 'scripts/ci/InspectFlows.java',
     'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs',
     'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
     'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
     'config.local.ps1', 'upstream.lock.json', 'patches/maestro/0001-harmonyos-host.patch']) {
     const file = path.resolve(projectRoot, name);
-    try { toolFiles.push({ path: file, sha256: await hashFile(file) }); } catch (error) { if (error.code !== 'ENOENT' || ['scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/ci/snapshot-build.mjs', 'scripts/ci/InspectFlows.java', 'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs', 'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs'].includes(name)) throw error; }
+    try { toolFiles.push({ path: file, sha256: await hashFile(file) }); } catch (error) { if (error.code !== 'ENOENT' || ['scripts/validation/flow-check.mjs', 'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/ci/snapshot-build.mjs', 'scripts/ci/InspectFlows.java', 'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs', 'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs'].includes(name)) throw error; }
   }
   const runtime = await freezeRuntime(projectRoot, options, environment);
   for (const unit of units) {
@@ -176,7 +177,7 @@ export async function freezePlan(planPath, outputDirectory, projectRoot, environ
     planPath: path.resolve(snapshotPath), planSha256: await hashFile(snapshotPath), status: 'running', createdAt: frozen.frozenAt,
     batches: batches.map(batch => ({ ...batch, status: 'pending', matrixExitCode: null, stopDevice: false, releaseConfirmed: false })), slots };
   await saveSummary(summaryPath, state, frozen, { createOnly: true });
-  return { snapshotPath, summaryPath, batches };
+  return { snapshotPath, summaryPath, batches, flowWarnings: [...new Set(units.flatMap(unit => flowWarnings(unit.staticInspection.flowChecks)))] };
 }
 
 export async function checkFrozen(plan, environment = process.env, { executionPreparation = true } = {}) {

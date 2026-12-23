@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { freezeSuite, freezeVideoPolicy, loadSuite, checkJunit, verifySuite, inspectFlows } from '../ci/suite.mjs';
 import { gitIdentity, readMetadata } from '../ci/snapshot-build.mjs';
 import { hash, hashFile, sourceFiles } from '../validation/io.mjs';
+import { verifyFlowChecks } from '../validation/flow-check.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const parent = path.join(repo, 'artifacts/ci-suite-tests');
@@ -21,7 +22,7 @@ const toolNames = ['scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1
   'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
   'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
   'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
-  'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs',
+  'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
   'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs'];
 
 async function setup(t) {
@@ -29,8 +30,15 @@ async function setup(t) {
   await fs.mkdir(flows, { recursive: true });
   t.after(async () => { assert.equal(path.dirname(root), parent); assert.ok(path.basename(root).startsWith('case-')); await fs.rm(root, { recursive: true, force: true }); });
   for (const name of toolNames) { const file = path.join(project, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.copyFile(path.join(repo, name), file); }
-  const fakeParser = path.join(root, 'fixture-parser.mjs');
-  await fs.writeFile(fakeParser, `import fs from 'node:fs/promises'; const input=JSON.parse(await fs.readFile(process.argv[2],'utf8')); await fs.writeFile(process.argv[3],JSON.stringify({protocol:'maestro.harmonyos.ci-static-flows',schemaVersion:1,flows:input.flows,dependencies:input.sources.map(file=>({...file,kind:file.path.endsWith('.js')?'script':'yaml'}))}),{flag:'wx'});`);
+  const fakeParser = path.join(root, 'fixture-parser.mjs'), fixtureCheck = path.join(root, 'fixture-check.json');
+  await json(fixtureCheck, null);
+  await fs.writeFile(fakeParser, `import fs from 'node:fs/promises';
+const input = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
+const result = JSON.parse(await fs.readFile(${JSON.stringify(fixtureCheck)}, 'utf8'));
+const flowChecks = result === null ? null : input.flows.map(flow => ({
+  path: flow.path, assetPaths: [...new Set(result.assets.map(asset => asset.path))], result }));
+await fs.writeFile(process.argv[3], JSON.stringify({ protocol: 'maestro.harmonyos.ci-static-flows', schemaVersion: 1,
+  flowChecks, flows: input.flows, dependencies: input.sources.map(file => ({...file, kind: file.path.endsWith('.js') ? 'script' : 'yaml'})) }), { flag: 'wx' });`);
   await fs.writeFile(path.join(project, 'scripts/ci/InspectFlows.java'), `class InspectFlows { public static void main(String[] args) throws Exception { System.exit(new ProcessBuilder(${JSON.stringify(process.execPath)},${JSON.stringify(fakeParser)},args[0],args[1]).inheritIO().start().waitFor()); } }`);
   const flow = path.join(flows, 'flow.yaml'), dependency = path.join(flows, 'child.yaml');
   await fs.writeFile(flow, 'appId: ${APP_ID}\nname: fixture\n---\n- assertVisible: TestLogin\n');
@@ -53,7 +61,7 @@ async function setup(t) {
     environmentNames: ['TEST_VALUE'], buildManifest: { path: buildPath, sha256: await hashFile(buildPath) } };
   await json(manifestPath, manifest);
   const input = { manifestPath, projectRoot: project, deviceId: 'fixture-device', outputDirectory: path.join(root, 'outputs'), powershellPath: powershell };
-  return { root, project, flow, dependency, patch, outputFiles, buildPath, manifest, manifestPath, input,
+  return { root, project, flow, dependency, patch, outputFiles, buildPath, manifest, manifestPath, input, fixtureCheck,
     freeze: async () => { await json(manifestPath, manifest); return freezeSuite(input, environment); } };
 }
 
@@ -67,6 +75,38 @@ windowsTest('fixed CI inputs retain exact four roles, optional HAP boundary and 
   assert.equal(value.build.files.length, 4); assert.equal(value.installedApplicationCorrespondence, 'unverified');
   assert.equal(value.formalEligibility, false); assert.equal(value.applicationFiles.length, 0);
   assert.equal(value.profiles.suite.environmentHashes.TEST_VALUE, hash(Buffer.from(environment.TEST_VALUE)));
+  assert.equal(value.staticInspection.flowChecks, null);
+  assert.match(frozen.flowWarnings[0], /Legacy CLI/);
+});
+
+windowsTest('CI freezes checked assets separately, reports warnings and rejects changed baselines before dispatch', async t => {
+  const context = await setup(t);
+  const image = path.join(path.dirname(context.flow), 'baseline.png');
+  await fs.writeFile(image, 'fixed input');
+  await json(context.fixtureCheck, { protocol: 'maestro.harmonyos.flow-check', schemaVersion: 1, status: 'deferred',
+    diagnostics: [{ severity: 'warning', code: 'DYNAMIC_REFERENCE', message: 'local only', file: context.dependency, line: 3 }],
+    assets: [{ path: image, kind: 'screenshot' }, { path: image, kind: 'media' }] });
+  const frozen = await context.freeze(), snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
+  assert.match(frozen.flowWarnings.join(' '), /child.yaml:3.*DYNAMIC_REFERENCE/);
+  assert.doesNotMatch(frozen.flowWarnings.join(' '), /local only/);
+  assert.deepEqual(snapshot.staticInspection.assets, [{ path: image, kinds: ['screenshot', 'media'], sha256: await hashFile(image) }]);
+  assert.equal(snapshot.units[0].sources.length, 2, 'Binary assets must not enter the YAML/JS registration set');
+  await fs.writeFile(path.join(path.dirname(image), 'unreferenced.png'), 'ignored');
+  await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
+  await fs.appendFile(image, 'modified');
+  await assert.rejects(loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment), /Frozen Flow assets changed/);
+});
+
+windowsTest('CI refuses blocked results and assets outside the frozen root without creating a snapshot', async t => {
+  for (const mode of ['blocked', 'outside']) await t.test(mode, async t => {
+    const context = await setup(t);
+    const blocked = mode === 'blocked';
+    await json(context.fixtureCheck, { protocol: 'maestro.harmonyos.flow-check', schemaVersion: 1, status: blocked ? 'blocked' : 'passed',
+      diagnostics: blocked ? [{ severity: 'error', code: 'MISSING_SCREENSHOT', message: 'missing baseline', file: context.flow, line: 3 }] : [],
+      assets: blocked ? [] : [{ path: context.patch, kind: 'media' }] });
+    await assert.rejects(context.freeze(), blocked ? /flow.yaml:3.*MISSING_SCREENSHOT/ : /escapes/);
+    await assert.rejects(fs.access(path.join(context.input.outputDirectory, 'ci-inputs.json')), { code: 'ENOENT' });
+  });
 });
 
 windowsTest('maintenance verifier dependencies are frozen before CI dispatch', async t => {
@@ -251,6 +291,46 @@ windowsTest('actual installed Maestro statically accepts common flows and script
   const inspected = await inspectFlows(repo, flows, [{ path: main, name: 'actual-static-fixture' }], await sourceFiles(flows), path.join(root, 'positive'), environment);
   assert.equal(inspected.scriptsExecuted, false); assert.equal(inspected.dependencies.length, 3);
   assert.ok(inspected.dependencies.some(value => value.path === script && value.kind === 'script'));
+  if (process.env.MAESTRO_TEST_REQUIRE_FLOW_CHECK === '1') assert.ok(inspected.flowChecks, 'Expected an offline-capable CLI');
+  if (inspected.flowChecks !== null) {
+    const image = path.join(flows, 'common', 'reference.png');
+    await fs.copyFile(path.join(repo, 'docs/images/component-collection-button.png'), image);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- assertScreenshot: reference\n- addMedia: [reference.png]\n');
+    const inspect = output => sourceFiles(flows).then(sources => inspectFlows(repo, flows,
+      [{ path: main, name: 'actual-static-fixture' }], sources, path.join(root, output), environment));
+    const checked = await inspect('nested-assets');
+    assert.equal(checked.assets.length, 1);
+    assert.equal(checked.assets[0].sha256, await hashFile(image));
+    assert.deepEqual(checked.assets[0].kinds.sort(), ['media', 'screenshot']);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- assertScreenshot: absent\n');
+    await assert.rejects(inspect('missing-image'), /MISSING_SCREENSHOT/);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- takeScreenshot: transient\n- assertScreenshot: transient\n');
+    const generated = await inspect('generated');
+    const unit = { sourceRoot: flows, requiredTopLevelFlows: [{ path: main }] };
+    assert.equal(generated.flowChecks[0].result.status, 'deferred');
+    assert.equal(generated.assets.length, 0);
+    await verifyFlowChecks(unit, generated, generated.flowChecks);
+    await fs.copyFile(image, path.join(flows, 'common/transient.png'));
+    await assert.rejects(verifyFlowChecks(unit, generated, generated.flowChecks), /previously absent/);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- assertScreenshot: ${BASELINE}\n');
+    await assert.rejects(inspect('dynamic-asset'), /Dynamic asset paths cannot be frozen/);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- assertVisble: Submit\n');
+    await assert.rejects(inspect('nested-syntax'), error => {
+      assert.ok(error.message.includes(child + ':3:15'));
+      assert.match(error.message, /FLOW_SYNTAX.*assertVisble/);
+      assert.doesNotMatch(error.message, /InvocationTargetException|Declared Flow name differs/);
+      return true;
+    });
+    const retained = (await readMetadata(path.join(root, 'nested-syntax', 'static-flows.json'))).value;
+    assert.deepEqual(retained.flows, [{ path: main, name: 'actual-static-fixture' }]);
+    const syntax = retained.flowChecks[0].result;
+    assert.equal(syntax.status, 'blocked');
+    assert.equal(syntax.diagnostics[0].file, child);
+    assert.equal(syntax.diagnostics[0].line, 3);
+    assert.equal(syntax.diagnostics[0].column, 15);
+    assert.deepEqual(syntax.assets, []);
+    await fs.writeFile(child, 'appId: example.fixture\n---\n- assertTrue: true\n');
+  }
   const outside = path.join(root, 'outside.yaml'); await fs.writeFile(outside, 'appId: example.fixture\n---\n- assertTrue: true\n');
   for (const [label, command] of [['outside-flow', 'runFlow: ../outside.yaml'], ['outside-script', 'runScript: ../outside.js'],
     ['nonstandard-script', 'runScript: common/helper.txt'], ['nonstandard-flow', 'runFlow: common/child.flow'], ['dynamic-path', 'runFlow: ${CHILD_PATH}']]) {

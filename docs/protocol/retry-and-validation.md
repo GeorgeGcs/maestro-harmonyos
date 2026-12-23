@@ -45,6 +45,10 @@ Schema 保留上游可能记录的负 `maxRetries`，因为执行器当前只限
 
 `units[].staticInspection` 保存 `javaPath`、`libraryDirectory`、完整 `classpath`、解析器 `implementationFiles`、请求/响应及 stdout/stderr 的四项 `evidenceFiles`，以及带 `kind=yaml/script` 的 `dependencies`。文件引用均包含绝对路径与 SHA-256；`classpath` 仅列路径，其字节指纹在 `implementationFiles` 中。派发与复核逻辑还要核对证据内容和关联，不能仅依据这些声明或 Schema 通过。
 
+新冻结的 v3 计划在 `staticInspection` 中成对保存 `flowChecks` 和 `assets`。历史计划可同时省略这两项。旧版 CLI 缺少检查器时，`flowChecks` 为 `null`，`assets` 为空数组，表示未自动检查截图和媒体。带检查器的 CLI 为每个顶层 Flow 保留绝对路径 `path`、静态候选路径 `assetPaths` 和[离线检查结果](flow-check-v1.schema.json) `result`。只有无诊断的 `passed` 或仅含警告的 `deferred` 可以冻结。
+
+`assets` 按文件记录绝对路径、SHA-256 和用途 `kinds`。同一文件可同时用作截图基准和媒体。候选路径还包括冻结时缺失、可能由 `takeScreenshot` 在运行中生成的同名文件。复核时会拒绝事后补入的文件，避免其改变基准选择。动态资产路径无法纳入固定清单，须改为静态路径。
+
 v2 输入的 `preparations` 引用准备记录的路径和 SHA-256。正式计划还要求确认范围、实现/应用文件指纹，以及每个 profile 的 `applicationVersion`：`versionCode` 是十进制字符串，`versionName` 非空。冻结后的准备记录按 profile 和设备区分，保存 HAP、安装记录、包版本观察和准备过程记录的引用。首版凭据使用 `operator_attested`，表示操作者提供的可复核材料；不接受 `device_observed`，也不把人工声明写成设备探测事实。
 
 汇总中的 `slots` 保留所有计划槽位，包括 pending、not-run、cancelled 和 unknown。`firstPassStatus` 与 `finalPass` 分开；groups 中的原始通过率、必测覆盖、无人干预成功数与 `qualified` 也分开。v2 逐槽增加 `runtimeVerification` 和 `preparationVerification`，并单列 `formalEligible`、`formalQualified`。统计达标不能补齐正式资格，开发记录也不会自动成为正式结果。`batches[].releaseConfirmed` 仍独立记录设备交接核验。

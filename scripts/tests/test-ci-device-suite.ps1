@@ -72,7 +72,7 @@ try {
         'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
         'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
         'scripts/validation/io.mjs', 'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
-        'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs',
+        'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
         'scripts/validation/retry-evidence.mjs',
         'examples/agent-client/evidence.mjs', 'examples/agent-client/client.mjs')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot $file) -Destination (Join-Path $fixture $file)
@@ -137,7 +137,7 @@ if (request.schemaVersion !== 1 || request.flows.length !== 1 || path.resolve(re
     request.flows[0].name !== 'fixture' || !request.sources.some(source => path.resolve(source.path) === entry && source.sha256 === sha256)) {
   throw new Error('The mock inspector only supports the known host fixture.');
 }
-await fs.writeFile(process.argv[3], JSON.stringify({protocol:'maestro.harmonyos.ci-static-flows',schemaVersion:1,
+await fs.writeFile(process.argv[3], JSON.stringify({protocol:'maestro.harmonyos.ci-static-flows',schemaVersion:1,flowChecks:null,
   flows:[{path:entry,name:'fixture'}],dependencies:[{path:entry,sha256,kind:'yaml'}]}), {flag:'wx'});
 '@
     Write-TestFile (Join-Path $fixture 'scripts/ci/inspect-flows-fixture.mjs') $fakeInspectionNode

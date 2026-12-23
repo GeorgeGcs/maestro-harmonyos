@@ -408,6 +408,21 @@ test('v3 missing static evidence blocks qualification while preserving native pa
   });
 });
 
+test('historical v3 inspections without native checks still verify the retained YAML and script evidence', async t => {
+  const context = await setup(t), plan = context.plan;
+  for (const unit of plan.units) {
+    const inspection = unit.staticInspection;
+    const evidence = inspection.evidenceFiles.find(entry => entry.path.endsWith('static-flows.json'));
+    const response = (await readJson(evidence.path)).value;
+    delete response.flowChecks; delete inspection.flowChecks; delete inspection.assets;
+    await json(evidence.path, response);
+    evidence.sha256 = await hashFile(evidence.path);
+  }
+  await checkFrozen(plan);
+  await fs.appendFile(plan.units[0].entry, '\n# changed\n');
+  await assert.rejects(checkFrozen(plan), /Frozen Flow sources changed/);
+});
+
 test('a v3 label and claimed passed flag cannot substitute for retained static evidence', async t => {
   const context = await setup(t, { repeat: 1 });
   const plan = structuredClone(context.plan);
