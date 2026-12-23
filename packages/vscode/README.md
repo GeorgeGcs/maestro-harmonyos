@@ -91,11 +91,21 @@
 
 从 v0.1.8 起，有未保存文件时，插件先向配套 CLI 查询本次目录套件实际选中的 Flow，再检查套件配置、子 Flow 和 `runScript` 脚本。包含规则选中的隐藏目录也会检查。被排除且未被引用的文件可以留着草稿。若旧 CLI 无法返回清单，请先保存修改，或换用同版 CLI。面板缺少设备释放凭据时会提示检查会话。
 
+## 离线检查与视觉基准
+
+从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在资源管理器右键选择 YAML 或套件目录并运行同一命令。触摸录制完成后可点击 **检查录制 YAML**。先保存本次涉及的 Flow 和脚本。检查无需连接设备。
+
+配套 CLI 的 `harmonyos-check` 会检查完整 Flow、子 Flow、脚本引用、媒体和截图路径等。**问题（Problems）** 面板按文件显示错误和警告，点击可跳到对应行。动态表达式可能需要运行时确认，警告不会阻止回放。开启 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。详情和已识别的资源路径可在 **HarmonyOS Recorder** 输出面板查看。
+
+回放时，若 CLI 在建立设备会话前发现阻塞项，插件核验本轮未启动凭证后会显示“检查未通过，未占用设备”。修正并保存后可直接 **重跑**。已启动的会话仍需确认设备释放。
+
+若 CLI 明确不支持离线检查，插件会对单个文件改用 `check-syntax` 检查语法。此时套件目录检查需要升级 CLI。工具启动失败、超时或返回无效数据时，请查看输出面板中的检查器错误。要单独检查一段命令，可在支持 `--fragment` 的配套 CLI 上运行 `maestro check-syntax --fragment 文件路径`。
+
+点击 **将 PNG 另存为视觉基准**，手动选择原图，再选择用于 `assertScreenshot` 的目标 PNG。已有基准需要明确确认后才会覆盖。请选择运行证据目录以外的路径，回放不会自动更新基准。
+
+视觉断言失败后，点击 **查看失败证据** 或对应的失败步骤。面板保留普通步骤截图，另行展示同一次断言的基准图、实际图及可用的差异图。差异图中的白色像素表示差异超出容差。尺寸不一致时仅显示前两张。预览会核对证据索引和文件摘要，每张图片上限为 4 MiB。较大图片可从 **打开本轮产物** 中查看。
+
 ## 产物与失败
-
-从命令面板运行 **HarmonyOS: 检查 Flow 语法**，或在录制面板点击 **检查录制 YAML**。检查已保存的完整 Flow 无需连接设备。只有配置、只有命令或仅有注释时，编辑器会标出缺失的段。若文件含 `runFlow: child.yaml`，语法检查会核对写法，回放时还要能从该 Flow 所在目录找到 `child.yaml`。失败详情写入 **HarmonyOS Recorder** 输出面板。单独检查一段命令时可在终端运行 `maestro check-syntax --fragment 文件路径`。
-
-CLI 返回文件位置时，错误会标在 YAML 对应行，并出现在 VS Code 的 **问题（Problems）** 面板。开启工作区设置 `harmonyosRecorder.checkSyntaxOnSave` 后，保存带 `appId` 的本地 YAML 会自动检查。
 
 v0.1.6 发行附件提供常用命令和参数提示。v0.1.7 使用锁定的 Maestro Flow Schema 提供离线补全。在带 `appId` 和 `---` 的 Flow 中，`childOf` 和 `scrollUntilVisible.element` 等嵌套选择器会提示字段，`swipe.direction` 会列出方向。设备支持哪些操作，可在「检查运行环境」中查看。
 
@@ -125,6 +135,9 @@ Maestro 上游更新后，在仓库根目录构建 CLI，再运行 `node scripts
 
 ```powershell
 $env:VSCODE_EXECUTABLE_PATH = '你的 Code.exe 完整路径'
+# 可选，使用支持 harmonyos-check 的配套 CLI 运行跨文件诊断与目录检查
+$env:MAESTRO_TEST_CLI_DIRECTORY = '你的 Maestro installDist 完整路径'
+$env:MAESTRO_TEST_FLOW_CHECK = '1'
 npm run test:extension
 ```
 

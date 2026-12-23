@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { assertSavedFlowInputs, saveRecordedFlow } from '../src/extension';
+import { testOfflineEditor } from './offlineEditor';
 
 async function testSaveRecordedFlow(workspace: vscode.Uri): Promise<void> {
   const uri = vscode.Uri.joinPath(workspace, `recorded-${randomUUID()}.yaml`);
@@ -53,7 +54,7 @@ export async function run(): Promise<void> {
   const api = await extension.activate();
   assert.equal(extension.isActive, true);
   const commands = await vscode.commands.getCommands(true);
-  for (const name of ['open', 'connect', 'save', 'replay', 'stop', 'checkSyntax', 'checkReadiness']) assert.ok(commands.includes(`harmonyosRecorder.${name}`));
+  for (const name of ['open', 'connect', 'save', 'replay', 'stop', 'checkSyntax', 'checkReadiness', 'saveBaseline']) assert.ok(commands.includes(`harmonyosRecorder.${name}`));
   await vscode.commands.executeCommand('harmonyosRecorder.open');
   assert.deepEqual(api.getStatus(), { panelOpen: true, connected: false, busy: false, steps: 0 });
   const yaml = await vscode.workspace.openTextDocument({ language: 'yaml', content: 'appId: org.example.app\n---\n- launchApp\n' });
@@ -75,6 +76,7 @@ export async function run(): Promise<void> {
   const uri = vscode.Uri.file(path.join(file, 'flow.yaml'));
   try {
     await settings.update('cliDirectory', distribution, vscode.ConfigurationTarget.Workspace);
+    await testOfflineEditor(workspace.fsPath);
     await settings.update('checkSyntaxOnSave', true, vscode.ConfigurationTarget.Workspace);
     await fs.writeFile(uri.fsPath, 'appId: org.example.app\n---\n- launchApp\n');
     const document = await vscode.workspace.openTextDocument(uri);

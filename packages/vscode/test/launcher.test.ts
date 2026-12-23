@@ -8,30 +8,96 @@ import { checkFlowSyntax, replayFlow, runFlow } from '../src/launcher';
 const fs = require('node:fs/promises') as typeof import('node:fs/promises');
 const processes = require('node:child_process') as typeof import('node:child_process');
 
+test('Windows quotes Unicode paths and literal parameters throughout checking and replay', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-args-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const flow = path.join(root, 'demo💡.yaml');
+  await fs.mkdir(path.join(root, 'lib'));
+  await fs.writeFile(path.join(root, 'lib', 'maestro-cli.jar'), '');
+  await fs.writeFile(flow, 'appId: demo\n---\n- back\n');
+  const javaPath = path.join(root, 'Program Files', 'java.exe');
+  const settings = { cliDirectory: root, javaPath, hdcPath: '' };
+  const env = ['MESSAGE=💡?', 'TEXT="hello"\\', 'DIR=D:\\My Files\\\\', 'QUOTE=\\"', 'EMPTY=', 'LITERAL=%PATH% & | ^'];
+  let mode = 'offline';
+  t.mock.method(processes, 'spawn', (exe: string, args: string[], options: import('node:child_process').SpawnOptions) => {
+    assert.equal(exe, javaPath);
+    assert.equal(options.argv0, '"' + javaPath + '"');
+    assert.equal(options.windowsVerbatimArguments, true);
+    assert.equal(options.shell, false);
+    assert.equal(args.at(-1), '"' + flow + '"');
+    const echo = processes.spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', '--', ...args],
+      { ...options, encoding: 'utf8', stdio: 'pipe' });
+    assert.equal(echo.status, 0, echo.stderr);
+    const actual = JSON.parse(echo.stdout) as string[];
+    if (mode === 'test') {
+      assert.deepEqual(actual.slice(-env.length * 2 - 2), [...env.flatMap(value => ['-e', value]), '--', flow]);
+    } else {
+      assert.equal(options.timeout, 30000);
+      assert.deepEqual(actual.slice(-5), ['harmonyos-check', '--format', 'json', '--', flow]);
+    }
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(),
+      killed: mode === 'killed', kill() { this.killed = true; } });
+    setImmediate(() => {
+      if (mode === 'offline') child.stdout.write(JSON.stringify({ protocol: 'maestro.harmonyos.flow-check', schemaVersion: 1,
+        status: 'passed', diagnostics: [], assets: [] }));
+      if (mode === 'oversize') child.stderr.write(Buffer.alloc(4 * 1024 * 1024 + 1));
+      child.emit('close', child.killed ? 1 : 0);
+    });
+    return child;
+  });
+  assert.equal((await checkFlowSyntax(root, settings, flow)).status, 'passed');
+  mode = 'killed';
+  await assert.rejects(checkFlowSyntax(root, settings, flow), /超时或被终止/);
+  mode = 'oversize';
+  await assert.rejects(checkFlowSyntax(root, settings, flow), /大小限制/);
+  mode = 'test';
+  const replay = await runFlow(root, settings, { deviceId: 'fixture', appId: 'demo', artifactsDir: root },
+    { flowPath: flow, env }, () => {}, () => {});
+  assert.equal(replay.exitCode, 0);
+});
+
 test('separates parser diagnostics from JVM startup and CLI failures', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-syntax-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'flow.yaml');
   const cliDirectory = path.join(root, 'cli');
   await fs.mkdir(path.join(cliDirectory, 'lib'), { recursive: true });
-  await fs.writeFile(path.join(cliDirectory, 'lib', 'fixture.jar'), '');
+  const jar = path.join(cliDirectory, 'lib', 'maestro-cli-2.12.0.jar');
+  await fs.writeFile(jar, '');
   await fs.writeFile(file, 'appId: org.example.app\n---\n- back\n');
   const settings = { cliDirectory, javaPath: process.execPath, hdcPath: '' };
-  await assert.rejects(checkFlowSyntax(root, settings, file), /语法检查未返回结果/);
+  await assert.rejects(checkFlowSyntax(root, settings, file), /检查器未返回有效结果/);
 
   const execFile = processes.execFile;
   let fixture = "console.log('OK')";
-  t.mock.method(processes, 'execFile', (_java: string, _args: string[], options: import('node:child_process').ExecFileOptions,
-    done: (error: Error | null, stdout: string, stderr: string) => void) =>
-    execFile(process.execPath, ['-e', fixture], { ...options, encoding: 'utf8' }, done));
-  assert.equal((await checkFlowSyntax(root, settings, file)).valid, true);
+  const called: string[][] = [];
+  t.mock.method(processes, 'execFile', (_java: string, args: string[], options: import('node:child_process').ExecFileOptions,
+    done: (error: Error | null, stdout: string, stderr: string) => void) => {
+    called.push(args.slice(args.indexOf('--platform')));
+    assert.equal(options.env?.MAESTRO_DISABLE_UPDATE_CHECK, 'true');
+    const unsupported = args.includes('harmonyos-check') ? "Unmatched arguments from index 2: 'harmonyos-check', '--format', 'json', 'flow.yaml'" :
+      args.includes('--format') ? "Unknown options: '--format', 'flow.yaml'" : undefined;
+    if (unsupported) return done(Object.assign(new Error(), { code: 2 }), '', unsupported);
+    return execFile(process.execPath, ['-e', fixture], { ...options, encoding: 'utf8' }, done);
+  });
+  assert.equal((await checkFlowSyntax(root, settings, file)).status, 'passed');
+  assert.deepEqual(called, [
+    ['--platform', 'harmonyos', 'harmonyos-check', '--format', 'json', '--', file],
+    ['--platform', 'harmonyos', 'check-syntax', '--format', 'json', '--', file],
+    ['--platform', 'harmonyos', 'check-syntax', '--', file],
+  ]);
   const diagnostic = 'Invalid Command at ' + path.join(path.parse(root).root, 'syntax-checker') + ':3:3';
   fixture = 'console.error(' + JSON.stringify(diagnostic) + '); process.exitCode = 1';
   const invalid = await checkFlowSyntax(root, settings, file);
-  assert.equal(invalid.valid, false);
-  assert.equal(invalid.location?.line, 2);
+  assert.equal(invalid.status, 'blocked');
+  assert.equal(invalid.diagnostics[0].line, 3);
+  assert.equal(invalid.syntaxOnly, true);
+  assert.equal(called.length, 4);
+  await assert.rejects(checkFlowSyntax(root, settings, root), /不支持套件/);
+  await fs.appendFile(jar, 'rebuild');
   fixture = "console.error('Maestro code is empty.'); process.exitCode = 1";
-  assert.equal((await checkFlowSyntax(root, settings, file)).valid, false);
+  assert.equal((await checkFlowSyntax(root, settings, file)).status, 'blocked');
+  assert.equal(called.length, 7);
   fixture = "console.error('Could not find or load main class'); process.exitCode = 1";
   await assert.rejects(checkFlowSyntax(root, settings, file), /Could not find or load main class/);
 });

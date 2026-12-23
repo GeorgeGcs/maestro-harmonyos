@@ -14,6 +14,7 @@ export interface ReplayEvidenceLink {
   offset?: number;
   sha256?: string;
   screenshotPhase?: 'before' | 'after' | 'failure';
+  comparison?: { stem: string; role: 'expected' | 'actual' | 'diff' };
 }
 
 interface ElementWait { condition: 'visible' | 'notVisible'; budgetMs: number; elapsedMs: number; satisfied: boolean }
@@ -142,6 +143,18 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       if (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) continue;
       const sha256 = item.sha256;
       if (item.kind === 'screenshot' && /\.(png|jpe?g)$/i.test(name)) {
+        const match = /(?:^|\/)assert-screenshot\/step-\d{3,}-assertScreenshot(?:-[^/]+)?-(expected|actual|diff)\.png$/.exec(item.path);
+        if (match && !(match[1] === 'diff' && item.phase !== 'failure')) {
+          const failed = entries[0].status === 'failed' || (entries[0].status == null &&
+            (target === result.failedStepId || object(entries[0].error)));
+          if (failed && item.phase === 'failure') {
+            const role = match[1] as 'expected' | 'actual' | 'diff';
+            const stem = item.path.slice(0, -(`-${role}.png`).length);
+            links.push({ label: { expected: '基准图', actual: '实际图', diff: '差异图' }[role],
+              file, sha256, screenshotPhase: 'failure', comparison: { stem, role } });
+          }
+          continue;
+        }
         const screenshotPhase = item.phase === 'before' || item.phase === 'failure' ? item.phase : 'after';
         links.push({ label: `步骤截图（${screenshotPhase === 'failure' ? '失败时' : screenshotPhase === 'before' ? '执行前' : '执行后'}）`,
           file, screenshotPhase, sha256 });
@@ -250,5 +263,36 @@ export async function evidenceImage(link: ReplayEvidenceLink): Promise<{ label: 
   if (!link.sha256 || replayFileHash(bytes) !== link.sha256) return;
   const prefix = bytes.subarray(0, 8).toString('hex');
   const mime = prefix === '89504e470d0a1a0a' ? 'png' : prefix.startsWith('ffd8ff') ? 'jpeg' : undefined;
-  if (mime) return { label: link.label, image: `data:image/${mime};base64,${bytes.toString('base64')}` };
+  if (mime && (!link.comparison || mime === 'png')) return { label: link.label, image: `data:image/${mime};base64,${bytes.toString('base64')}` };
+}
+
+// A retry or a second Flow can produce identical basenames in another directory.
+export async function stepImages(links: ReplayEvidenceLink[]) {
+  const preview = (link?: ReplayEvidenceLink) => link && evidenceImage(link).catch(() => undefined);
+  // Older runs may contain just the original rectangle overlay, without the compared inputs.
+  const hasInputs = links.some(link => link.comparison?.role === 'expected' || link.comparison?.role === 'actual');
+  const before = links.find(link => link.screenshotPhase === 'before');
+  const after = links.find(link => link.screenshotPhase === 'failure' && !link.comparison) ??
+    links.find(link => link.screenshotPhase === 'after') ??
+    (!hasInputs ? links.find(link => link.comparison?.role === 'diff') : undefined);
+  const images = (await Promise.all([preview(before), preview(after)])).filter(Boolean);
+  if (!hasInputs) return { images };
+  type Group = { expected?: ReplayEvidenceLink; actual?: ReplayEvidenceLink; diff?: ReplayEvidenceLink; duplicate?: boolean };
+  const groups = new Map<string, Group>();
+  for (const link of links) {
+    if (!link.comparison) continue;
+    const { stem, role } = link.comparison;
+    const group = groups.get(stem) ?? {};
+    if (group[role]) group.duplicate = true;
+    group[role] = link;
+    groups.set(stem, group);
+  }
+  const pairs = [...groups.values()].filter(group => !group.duplicate && group.expected && group.actual);
+  const unavailable = '对比图缺失、无法核验或超过 4 MiB，请在“打开本轮产物”中查看原始文件。';
+  if (pairs.length !== 1) return { images, note: unavailable };
+  const pair = pairs[0];
+  const [expected, actual, diff] = await Promise.all([preview(pair.expected), preview(pair.actual), preview(pair.diff)]);
+  if (!expected || !actual) return { images, note: unavailable };
+  return { images, comparison: diff ? [expected, actual, diff] : [expected, actual],
+    note: diff ? '差异图中的白色像素表示实际图与基准图的差异超出容差。' : pair.diff ? unavailable : undefined };
 }

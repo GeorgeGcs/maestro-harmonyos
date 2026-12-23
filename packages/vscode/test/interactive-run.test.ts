@@ -145,3 +145,65 @@ test('a missing Java executable fails before device use and allows rerun', async
   assert.equal(run.releaseConfirmed, true);
   assert.equal(run.attempt, undefined);
 });
+
+async function blockedBeforeDevice(t: TestContext, changes: object = {}, receipt = 'valid') {
+  const run = await startupFixture(t, 'fixture-java.exe');
+  let started!: () => void;
+  const spawned = new Promise<void>(resolve => { started = resolve; });
+  const child = Object.assign(new EventEmitter(), { pid: 12345, stdout: new PassThrough(), stderr: new PassThrough() });
+  t.mock.method(processes, 'spawn', () => { started(); return child; });
+  const execution = run.execute();
+  await spawned;
+  const { agent, attemptId, attemptDir } = run.attempt!;
+  const data = {
+    runId: path.basename(path.dirname(attemptDir)), attemptId, deviceId: 'fixture', sessionId: null,
+    status: 'blocked', startedAt: null, failedStepId: null, effects: 'none', cleanup: { state: 'complete', errors: [] },
+    error: { code: 'MISSING_SCREENSHOT', message: 'Missing baseline' }, ...changes,
+  };
+  await fs.mkdir(attemptDir, { recursive: true });
+  await fs.writeFile(path.join(attemptDir, 'result.json'), JSON.stringify({
+    protocol: 'maestro.harmonyos.agent', schemaVersion: 1, kind: 'runResult', data,
+  }));
+  const marker = path.join(agent, attemptId + '.not-started');
+  if (receipt !== 'missing') await fs.writeFile(marker, receipt === 'valid' ? attemptId :
+    receipt === 'extra' ? attemptId + '\n' : 'x'.repeat(attemptId.length));
+  if (receipt === 'interactive') {
+    await fs.writeFile(marker, attemptId);
+    await fs.writeFile(path.join(agent, attemptId + '.interactive'), '');
+  }
+  child.emit('close', 1, null);
+  await execution;
+  return { run, marker };
+}
+
+test('only a verified offline block permits rerun without a release receipt', async t => {
+  const { run, marker } = await blockedBeforeDevice(t);
+  assert.equal(run.status, '失败');
+  assert.equal(run.failureReason, 'Missing baseline');
+  assert.equal(run.releaseConfirmed, false);
+  assert.equal(run.notStarted, true);
+  assert.equal(await run.canReuseDevice(), true);
+  await fs.writeFile(marker, 'changed');
+  assert.equal(await run.canReuseDevice(), false);
+  assert.equal(run.notStarted, false);
+});
+
+test('an invalid, contradictory or stale not-started receipt cannot substitute for device release', async t => {
+  for (const receipt of ['missing', 'wrong-id', 'extra', 'interactive']) {
+    await t.test(receipt, async subtest => {
+      const { run } = await blockedBeforeDevice(subtest, {}, receipt);
+      assert.equal(await run.canReuseDevice(), false);
+    });
+  }
+  for (const changes of [
+    { deviceId: 'another' }, { runId: 'other' }, { attemptId: 'other' }, { startedAt: '2026-12-23T00:00:00Z' },
+    { failedStepId: 'failed' }, { sessionId: 'started' }, { effects: 'unknown' }, { status: 'failed' },
+    { cleanup: { state: 'pending', errors: [] } }, { cleanup: { state: 'complete', errors: ['failed'] } },
+  ]) {
+    await t.test(JSON.stringify(changes), async subtest => {
+      const { run } = await blockedBeforeDevice(subtest, changes);
+      assert.equal(run.notStarted, false);
+      assert.equal(await run.canReuseDevice(), false);
+    });
+  }
+});

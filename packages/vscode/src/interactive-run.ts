@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { runFlow, ReplayAttempt, ReplayInput, ToolSettings } from './launcher';
 import { Connection, object } from './protocol';
 import { LiveTrace, readPreview, RunProgress } from './live-trace';
-import { localFile, record } from './replay-evidence';
+import { boundedRead, localFile, record } from './replay-evidence';
 
 export interface RunRequest { root: string; tools: ToolSettings; connection: Connection; input: ReplayInput }
 export type RunStatus = '正在启动' | '正在执行' | '正在停止' | '通过' | '失败' | '已停止' | '结果未确认';
@@ -11,11 +11,29 @@ export type RunStatus = '正在启动' | '正在执行' | '正在停止' | '通�
 const startupStopGraceMs = 5_000;
 const runningStopGraceMs = 45_000;
 
+function matchesAttempt(data: Record<string, unknown> | undefined, attempt: ReplayAttempt, deviceId: string): data is Record<string, unknown> {
+  return data?.runId === path.basename(path.dirname(attempt.attemptDir)) &&
+    data.attemptId === attempt.attemptId && data.deviceId === deviceId;
+}
+
+// The offline checker can block before device discovery. Its receipt never proves device release.
+async function verifiedNotStarted(attempt: ReplayAttempt, data: Record<string, unknown>): Promise<boolean> {
+  if (data.status !== 'blocked' || data.effects !== 'none' || data.startedAt !== null ||
+      data.failedStepId !== null || data.sessionId !== null || !object(data.cleanup) ||
+      data.cleanup.state !== 'complete' || !Array.isArray(data.cleanup.errors) || data.cleanup.errors.length ||
+      await localFile(attempt.agent, `${attempt.attemptId}.interactive`)) return false;
+  const file = await localFile(attempt.agent, `${attempt.attemptId}.not-started`);
+  if (!file) return false;
+  const expected = Buffer.from(attempt.attemptId, 'utf8');
+  return boundedRead(file, expected.length).then(bytes => bytes.equals(expected), () => false);
+}
+
 export class InteractiveRun {
   status: RunStatus = '正在启动';
   progress: RunProgress = { flows: [], steps: [] };
   canStop = false;
   releaseConfirmed = false;
+  notStarted = false;
   previewEnabled = false;
   frame?: string;
   failure?: string;
@@ -29,12 +47,23 @@ export class InteractiveRun {
   private timer?: NodeJS.Timeout;
   private stopDeadline?: NodeJS.Timeout;
   private spawned = false;
+  private observedSession = false;
   private readonly startup = new AbortController();
 
   constructor(readonly request: RunRequest, private readonly change: () => void,
     private readonly log: (text: string) => void, private readonly visible: () => boolean) {}
 
   get active(): boolean { return this.status === '正在启动' || this.status === '正在执行' || this.status === '正在停止'; }
+
+  async canReuseDevice(): Promise<boolean> {
+    if (this.active) return false;
+    if (this.releaseConfirmed) return true;
+    if (!this.notStarted || !this.attempt) return false;
+    const data = await record(this.attempt.attemptDir, 'result.json', 'runResult').catch(() => undefined);
+    this.notStarted = matchesAttempt(data, this.attempt, this.request.connection.deviceId) &&
+      await verifiedNotStarted(this.attempt, data);
+    return this.notStarted;
+  }
 
   async execute(verifyBeforeLaunch?: (signal: AbortSignal) => Promise<void>): Promise<void> {
     try {
@@ -57,10 +86,10 @@ export class InteractiveRun {
       await this.poll();
       const attempt = this.attempt!;
       const data = await record(attempt.attemptDir, 'result.json', 'runResult');
-      const matching = data?.runId === path.basename(path.dirname(attempt.attemptDir)) &&
-        data?.attemptId === attempt.attemptId && data?.deviceId === connection.deviceId;
+      const matching = matchesAttempt(data, attempt, connection.deviceId);
       this.releaseConfirmed = matching && object(data.cleanup) && data.cleanup.state === 'complete' &&
         !!await localFile(attempt.agent, `${attempt.attemptId}.released`);
+      this.notStarted = matching && !this.releaseConfirmed && !this.observedSession && await verifiedNotStarted(attempt, data);
       this.failure = matching && typeof data.failedStepId === 'string' ? this.trace!.failureStep(data.failedStepId) : undefined;
       if (matching && object(data.error) && typeof data.error.message === 'string') {
         this.failureReason = data.error.message.slice(0, 1200);
@@ -148,6 +177,7 @@ export class InteractiveRun {
     const attempt = this.attempt!;
     const progress = await this.trace!.read();
     const available = this.active && !!await localFile(attempt.agent, `${attempt.attemptId}.interactive`);
+    if (available || progress.flows.length || progress.steps.length) this.observedSession = true;
     const changed = available !== this.canStop || JSON.stringify(this.progress) !== JSON.stringify(progress);
     this.progress = progress;
     this.canStop = available;

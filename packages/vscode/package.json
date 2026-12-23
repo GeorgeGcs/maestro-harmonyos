@@ -73,6 +73,10 @@
         "title": "HarmonyOS: 检查 Flow 语法"
       },
       {
+        "command": "harmonyosRecorder.saveBaseline",
+        "title": "HarmonyOS: 将 PNG 另存为视觉基准"
+      },
+      {
         "command": "harmonyosRecorder.checkReadiness",
         "title": "HarmonyOS: 检查运行环境"
       },
@@ -85,6 +89,14 @@
         "title": "HarmonyOS: 停止当前任务"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "harmonyosRecorder.checkSyntax",
+          "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /\\.ya?ml$/i)"
+        }
+      ]
+    },
     "configuration": {
       "title": "HarmonyOS Recorder",
       "properties": {

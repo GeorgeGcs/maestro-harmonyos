@@ -38,7 +38,7 @@
     element('replayTouch').disabled = state.busy || !state.touch?.canReplay;
     element('checkTouchSyntax').disabled = !state.touch?.canReplay;
     element('runArtifacts').disabled = !state.run?.artifacts;
-    element('rerun').disabled = state.busy || !state.run?.release;
+    element('rerun').disabled = state.busy || !(state.run?.release || state.run?.notStarted);
     element('runPreview').disabled = !state.run?.active || !state.run.canPreview || state.run.status === '正在停止';
     element('runEvidence').hidden = !state.run?.artifacts || state.run.active || state.run.status === '通过';
     element('exportEvidence').hidden = !state.canExportEvidence;
@@ -46,9 +46,8 @@
     element('artifacts').disabled = !state.artifactsDir && !state.run?.artifacts;
   }
   function paintRun(run) {
-    element('runStatus').textContent = run
-      ? run.status + (run.active ? '' : run.release ? ' · 设备已释放' : ' · 设备释放未确认')
-      : '尚未运行';
+    element('runStatus').textContent = !run ? '尚未运行' : run.notStarted ? '检查未通过，未占用设备' :
+      run.status + (run.active ? '' : run.release ? ' · 设备已释放' : ' · 设备释放未确认');
     element('runReason').textContent = run?.failureReason || '';
     element('runReason').hidden = !element('runReason').textContent;
     element('runPreview').checked = !!run?.preview;
@@ -145,7 +144,7 @@
       snapshotId: state.snapshot?.snapshotId, nodeId: selectedNode.nodeId, yaml: selectorPreview.selected.yaml,
     });
   });
-  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'rerun', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax']) element(id).addEventListener('click', () => send(id));
+  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'rerun', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax', 'saveBaseline']) element(id).addEventListener('click', () => send(id));
   element('runPreview').addEventListener('change', event => send('runPreview', { enabled: event.currentTarget.checked }));
   element('runArtifacts').addEventListener('click', () => send('artifacts'));
   element('runEvidence').addEventListener('click', () => send('replayFailure'));
@@ -199,19 +198,23 @@
       element('evidenceSource').hidden = !evidence.source;
       element('evidenceLog').textContent = evidence.log || '';
       element('evidenceLog').hidden = !evidence.log;
-      const gallery = element('evidenceImages');
-      gallery.replaceChildren();
-      for (const item of evidence.images || []) {
-        const frame = document.createElement('figure');
-        const image = document.createElement('img');
-        image.src = item.image;
-        image.alt = item.label;
-        const caption = document.createElement('figcaption');
-        caption.textContent = item.label;
-        frame.append(image, caption);
-        gallery.append(frame);
+      for (const [id, items] of [['comparisonImages', evidence.comparison], ['evidenceImages', evidence.images]]) {
+        const gallery = element(id);
+        gallery.replaceChildren();
+        for (const item of items || []) {
+          const frame = document.createElement('figure');
+          const image = document.createElement('img');
+          image.src = item.image;
+          image.alt = item.label;
+          const caption = document.createElement('figcaption');
+          caption.textContent = item.label;
+          frame.append(image, caption);
+          gallery.append(frame);
+        }
+        gallery.hidden = !gallery.childElementCount;
       }
-      gallery.hidden = !gallery.childElementCount;
+      element('comparisonNote').textContent = evidence.note || '';
+      element('comparisonNote').hidden = !evidence.note;
       const links = element('evidenceLinks');
       links.replaceChildren();
       for (const [index, label] of (evidence.links || []).entries()) {

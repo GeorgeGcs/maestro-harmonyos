@@ -7,24 +7,28 @@ import { BridgeClient } from './bridge';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
-import { boundedRead, evidenceImage, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
+import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
+import { saveBaseline } from './visual-baseline';
 import { InteractiveRun, RunRequest } from './interactive-run';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
-import { syntaxSummary } from './syntax-location';
+import { FlowCheck } from './flow-check';
+import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
 import { collectFlowFiles } from './flow-dependencies';
-import { documentFileKey, matchesDocumentPath } from './file-path';
+import { documentFileKey, matchesDocumentPath, pathKey } from './file-path';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
   recorder = new Recorder(context);
   context.subscriptions.push(recorder, registerMaestroCompletion());
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.importTouch', () => recorder!.handle(() => recorder!.pickTouchRecording())));
-  context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkSyntax', () => recorder!.handle(() => recorder!.checkSyntax())));
+  context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkSyntax', (uri?: vscode.Uri) =>
+    recorder!.handle(() => recorder!.checkSyntax(uri?.scheme === 'file' ? uri.fsPath : undefined))));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkReadiness', () => recorder!.handle(() => recorder!.checkReadiness())));
+  context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.saveBaseline', () => recorder!.handle(() => recorder!.pickBaseline())));
   for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
     context.subscriptions.push(vscode.commands.registerCommand(`harmonyosRecorder.${name}`, () => recorder!.handle(action)));
   }
@@ -54,10 +58,11 @@ export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): P
   await vscode.window.showTextDocument(existing ?? await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
 }
 
-export async function assertSavedFlowInputs(flowPath: string, context?: Pick<RunRequest, 'root' | 'tools'>, signal?: AbortSignal): Promise<void> {
+export async function assertSavedFlowInputs(flowPath: string, context?: Pick<RunRequest, 'root' | 'tools'>, signal?: AbortSignal,
+  changed?: ReadonlySet<vscode.TextDocument>): Promise<void> {
   const stat = await fs.stat(flowPath);
   const isDirty = (document: vscode.TextDocument) => document.uri.scheme === 'file' && document.isDirty;
-  if (!vscode.workspace.textDocuments.some(isDirty)) return;
+  if (!changed?.size && !vscode.workspace.textDocuments.some(isDirty)) return;
   let seeds = [flowPath];
   let config: string | null = null;
   if (stat.isDirectory()) {
@@ -71,11 +76,12 @@ export async function assertSavedFlowInputs(flowPath: string, context?: Pick<Run
     try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
   });
   if (config) files.unshift(config);
-  const dirty = vscode.workspace.textDocuments.filter(isDirty);
+  const dirty = [...vscode.workspace.textDocuments.filter(isDirty), ...(changed ?? [])];
   const dirtyFiles = new Set(await Promise.all(dirty.map(document => documentFileKey(document.uri.fsPath))));
   if (!dirtyFiles.size) return;
   for (const file of files) {
-    if (dirtyFiles.has(await documentFileKey(file))) throw new Error('请先保存此次运行涉及的文件：' + file);
+    if (dirtyFiles.has(await documentFileKey(file))) throw new Error(
+      (changed ? '检查期间文件发生改动，请保存后重新检查：' : '请先保存此次操作涉及的文件：') + file);
   }
   if (!complete && dirty.some(doc => /\.(?:ya?ml|js)$/i.test(doc.uri.fsPath) || ['yaml', 'javascript'].includes(doc.languageId))) {
     throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 和 JavaScript 文件，再运行。');
@@ -107,20 +113,26 @@ class Recorder implements vscode.Disposable {
   private highlightRequest = '';
   private decorationRevision = 0;
   private liveSource?: { attempt: string; snapshot: string; bytes: Promise<Buffer | undefined> };
-  private readonly syntaxDiagnostics = vscode.languages.createDiagnosticCollection('maestro-syntax');
-  private readonly syntaxChecks = new Map<string, AbortController>();
+  private readonly syntaxDiagnostics = new FlowProblems();
+  private readonly syntaxChecks = new Map<string, { job: AbortController; changed: Set<vscode.TextDocument> }>();
   private readonly editorListeners = [
     vscode.window.onDidChangeVisibleTextEditors(() => this.decorate()),
     vscode.workspace.onDidChangeTextDocument(() => this.decorate()),
-    vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) this.clearSyntax(event.document); }),
-    vscode.workspace.onDidCloseTextDocument(document => this.clearSyntax(document)),
+    vscode.workspace.onDidChangeTextDocument(event => {
+      if (!event.contentChanges.length || event.document.uri.scheme !== 'file') return;
+      this.clearSyntax(event.document.uri);
+      for (const { changed } of this.syntaxChecks.values()) changed.add(event.document);
+    }),
+    vscode.workspace.onDidCloseTextDocument(document => {
+      if (document.uri.scheme === 'file') this.clearSyntax(document.uri);
+    }),
     vscode.workspace.onDidSaveTextDocument(document => {
       const root = vscode.workspace.getWorkspaceFolder(document.uri);
       if (!vscode.workspace.isTrusted || !root || document.uri.scheme !== 'file' ||
           !/\.ya?ml$/i.test(document.uri.fsPath) ||
           !vscode.workspace.getConfiguration('harmonyosRecorder', document.uri).get('checkSyntaxOnSave', false) ||
           !hasFlowHeader(document.getText())) return;
-      void this.validateSyntax(document, root.uri.fsPath).catch(error => this.output.appendLine(errorMessage(error)));
+      void this.validateSyntax(document.uri, root.uri.fsPath, document).catch(error => this.output.appendLine(errorMessage(error)));
     }),
   ];
   private readonly output = vscode.window.createOutputChannel('HarmonyOS Recorder');
@@ -171,7 +183,7 @@ class Recorder implements vscode.Disposable {
         deviceId = await vscode.window.showQuickPick(devices.map(device => device.id), { placeHolder: '选择录制用的鸿蒙测试设备' });
       } finally { await discovery.dispose(); }
       if (!deviceId || this.preparationCancelled || this.disposed) return;
-      if (this.run?.request.connection.deviceId === deviceId && !this.run.releaseConfirmed) {
+      if (this.run?.request.connection.deviceId === deviceId && !await this.run.canReuseDevice()) {
         throw new Error('上一轮回放未确认释放设备，请先检查设备会话。');
       }
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
@@ -335,50 +347,54 @@ class Recorder implements vscode.Disposable {
     if ((await openFileDocuments(file, true)).length) {
       throw new Error('请先保存当前 YAML，再运行语法检查。');
     }
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const root = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? await this.workspaceRoot();
-    const result = await this.validateSyntax(document, root);
+    const uri = vscode.Uri.file(file);
+    const document = (await fs.stat(file)).isDirectory() ? undefined : await vscode.workspace.openTextDocument(uri);
+    const root = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? await this.workspaceRoot();
+    const result = await this.validateSyntax(uri, root, document);
     if (!result) {
-      if (document.isDirty) void vscode.window.showInformationMessage('YAML 在检查期间有改动，请保存后重新检查。');
+      if (document?.isDirty) void vscode.window.showInformationMessage('YAML 在检查期间有改动，请保存后重新检查。');
       return;
     }
-    if (result.valid) void vscode.window.showInformationMessage(`${path.basename(file)} 通过 Maestro 语法检查。`);
-    else {
+    const name = path.basename(file);
+    const scope = result.syntaxOnly ? '语法检查（旧版 CLI 仅检查语法）' : '离线检查';
+    if (result.status === 'blocked') {
       this.output.show(true);
-      void vscode.window.showErrorMessage(`${path.basename(file)} 的语法检查未通过，请查看编辑器标记或 HarmonyOS Recorder 输出。`);
+      void vscode.window.showErrorMessage(`${name} 的${scope}未通过，请查看“问题”面板或 HarmonyOS Recorder 输出。`);
+    } else if (result.status === 'deferred' || result.diagnostics.length) {
+      void vscode.window.showWarningMessage(`${name} 没有阻塞项。${result.diagnostics.length} 条警告，部分检查需在运行时确认。`);
+    } else {
+      void vscode.window.showInformationMessage(`${name} 通过 Maestro ${scope}。`);
     }
   }
-  private clearSyntax(document: vscode.TextDocument): void {
-    const key = document.uri.toString();
-    this.syntaxChecks.get(key)?.abort();
+  private clearSyntax(uri: vscode.Uri): void {
+    const key = pathKey(uri.fsPath);
+    this.syntaxChecks.get(key)?.job.abort();
     this.syntaxChecks.delete(key);
-    this.syntaxDiagnostics.delete(document.uri);
+    this.syntaxDiagnostics.clear(uri);
   }
-  private async validateSyntax(document: vscode.TextDocument, root: string): Promise<{ valid: boolean } | undefined> {
-    if (this.disposed || document.isDirty || document.isClosed) return;
-    const key = document.uri.toString();
-    this.clearSyntax(document);
-    const job = new AbortController();
-    this.syntaxChecks.set(key, job);
+  private async validateSyntax(uri: vscode.Uri, root: string, document?: vscode.TextDocument): Promise<FlowCheck | undefined> {
+    if (this.disposed || document?.isDirty || document?.isClosed) return;
+    const key = pathKey(uri.fsPath);
+    this.clearSyntax(uri);
+    const job = new AbortController(), changed = new Set<vscode.TextDocument>();
+    this.syntaxChecks.set(key, { job, changed });
     try {
-      const result = await checkFlowSyntax(root, this.settings(document.uri), document.uri.fsPath, job.signal);
-      const issue = result.valid ? undefined : result.location
-        ?? { line: 0, column: 0, message: syntaxSummary(result.output) };
-      if (job.signal.aborted || this.disposed || document.isDirty || document.isClosed) return;
-      this.output.appendLine(`语法检查 ${path.basename(document.uri.fsPath)}\n${result.output}`);
-      if (issue && issue.line < document.lineCount) {
-        const line = document.lineAt(issue.line);
-        const start = Math.min(issue.column, line.text.length);
-        const range = new vscode.Range(issue.line, start, issue.line, Math.min(start + 1, line.text.length));
-        const diagnostic = new vscode.Diagnostic(range, issue.message, vscode.DiagnosticSeverity.Error);
-        diagnostic.source = 'Maestro';
-        this.syntaxDiagnostics.set(document.uri, [diagnostic]);
+      const tools = this.settings(uri);
+      await assertSavedFlowInputs(uri.fsPath, { root, tools }, job.signal);
+      const result = await checkFlowSyntax(root, tools, uri.fsPath, job.signal);
+      if (changed.size) await assertSavedFlowInputs(uri.fsPath, { root, tools }, job.signal, changed);
+      if (job.signal.aborted || this.disposed || document?.isDirty || document?.isClosed) return;
+      await this.syntaxDiagnostics.publish(uri, result.diagnostics, job.signal);
+      this.output.appendLine(`${result.syntaxOnly ? '仅检查语法' : '离线检查'} ${uri.fsPath} [${result.status}]`);
+      for (const issue of result.diagnostics) {
+        this.output.appendLine(`${issue.file}:${issue.line ?? 1}:${issue.column ?? 1} [${issue.severity} · ${issue.code}] ${issue.message}`);
       }
+      for (const asset of result.assets) this.output.appendLine(`[${asset.kind}] ${asset.path}`);
       return result;
     } catch (error) {
       if (!job.signal.aborted) throw error;
     } finally {
-      if (this.syntaxChecks.get(key) === job) this.syntaxChecks.delete(key);
+      if (this.syntaxChecks.get(key)?.job === job) this.syntaxChecks.delete(key);
     }
   }
   private async workspaceRoot(): Promise<string> {
@@ -514,8 +530,9 @@ class Recorder implements vscode.Disposable {
     });
   }
   async rerun(): Promise<void> {
-    if (!this.run?.releaseConfirmed) throw new Error('需要确认上一轮设备释放后才能重跑。');
-    const request = this.run.request;
+    const previous = this.run;
+    if (!previous || !await previous.canReuseDevice() || previous !== this.run) throw new Error('未确认上一轮设备已释放或未启动，无法重跑。');
+    const request = previous.request;
     await this.prepare(async () => {
       if (request.input.flowPath) await assertSavedFlowInputs(request.input.flowPath, request, this.preparingInputs?.signal);
       return request;
@@ -568,12 +585,10 @@ class Recorder implements vscode.Disposable {
     const selected = run?.progress.steps.find(step => step.id === target);
     const { links, reason, elapsedMs, elementWaits, faultSummaries } = await replayEvidence(failure, target, stepId === undefined);
     const yaml = links.find(link => link.offset !== undefined);
-    const before = links.find(link => link.screenshotPhase === 'before');
-    const after = links.find(link => link.screenshotPhase === 'failure') ?? links.find(link => link.screenshotPhase === 'after');
     const log = links.find(link => link.label.startsWith('日志')) ?? links.find(link => link.label === '回放控制台日志');
-    const [sourceBytes, images, logPreview] = await Promise.all([
+    const [sourceBytes, previews, logPreview] = await Promise.all([
       yaml ? boundedRead(yaml.file, 4 * 1024 * 1024).catch(() => undefined) : undefined,
-      Promise.all([before, after].map(link => link && evidenceImage(link).catch(() => undefined))),
+      stepImages(links),
       log ? logTail(log).catch(error => errorMessage(error)) : undefined,
     ]);
     if (request !== this.evidenceRequest || run !== this.run || (!run && legacy !== this.session.state.replayFailure) || this.busy) return;
@@ -592,13 +607,33 @@ class Recorder implements vscode.Disposable {
       stepLabel: selected ? `第 ${selected.sequence + 1} 步${selected.tryNo ? ` · 第 ${selected.tryNo} 次尝试` : ''}` : undefined,
       reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined), elapsedMs, elementWaits, faultSummaries,
       log: logPreview,
-      images: images.filter(Boolean),
+      ...previews,
       links: links.map(link => link.label) });
   }
   private clearEvidence(): void {
     ++this.evidenceRequest;
     this.evidenceLinks = [];
     void this.panel?.webview.postMessage({ type: 'clearEvidence' });
+  }
+  async pickBaseline(): Promise<void> {
+    const filters = { PNG: ['png'] };
+    const selected = await vscode.window.showOpenDialog({
+      openLabel: '选择用作基准的 PNG', canSelectMany: false, filters,
+    });
+    const source = selected?.[0];
+    if (!source) return;
+    if (source.scheme !== 'file') throw new Error('请选择本地 PNG。');
+    const folder = await this.workspaceRoot();
+    const destination = await vscode.window.showSaveDialog({
+      title: '将 PNG 另存为视觉基准', filters, defaultUri: vscode.Uri.file(path.join(folder, 'baseline.png')),
+    });
+    if (!destination) return;
+    if (destination.scheme !== 'file') throw new Error('请将视觉基准保存为本地 PNG。');
+    if ((await openFileDocuments(destination.fsPath, true)).length) throw new Error('目标文件有未保存的编辑，请另选路径。');
+    const saved = await saveBaseline(source.fsPath, destination.fsPath, async () =>
+      await vscode.window.showWarningMessage('确认覆盖已有视觉基准？',
+        { modal: true, detail: destination.fsPath }, '覆盖基准') === '覆盖基准');
+    if (saved) void vscode.window.showInformationMessage(`已保存视觉基准 ${destination.fsPath}`);
   }
   private get exportableAttempt() {
     const run = this.run;
@@ -668,7 +703,7 @@ class Recorder implements vscode.Disposable {
     void this.stop().catch(() => undefined);
     this.activeLine.dispose();
     for (const listener of this.editorListeners) listener.dispose();
-    for (const job of this.syntaxChecks.values()) job.abort();
+    for (const { job } of this.syntaxChecks.values()) job.abort();
     this.syntaxChecks.clear();
     this.syntaxDiagnostics.dispose();
     this.output.dispose();
@@ -761,6 +796,7 @@ class Recorder implements vscode.Disposable {
       case 'stopTouch': await this.stopTouch(); return;
       case 'replayTouch': await this.replayTouch(); return;
       case 'checkSyntax': await this.checkSyntax(); return;
+      case 'saveBaseline': await this.pickBaseline(); return;
       case 'checkTouchSyntax': await this.checkSyntax(this.touchFlow?.input.flowPath); return;
       case 'save': await this.save(); return;
       case 'replay': await this.replay(); return;
@@ -805,7 +841,8 @@ class Recorder implements vscode.Disposable {
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
       run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.active,
         canPreview: this.run.canStop,
-        release: this.run.releaseConfirmed, progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
+        release: this.run.releaseConfirmed, notStarted: this.run.notStarted,
+        progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
         preview: this.run.previewEnabled, artifacts: !!this.run.attempt,
         frame: this.run.previewEnabled && panel.visible ? this.run.frame : undefined } : undefined });
     if (recordingChanged) {
@@ -827,11 +864,13 @@ class Recorder implements vscode.Disposable {
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">
 <button id="runFile">运行 YAML 或套件</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
-<label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
+<button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
 <p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
 <details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>
 <section id="stepEvidence" hidden aria-labelledby="evidenceHeading"><h3 id="evidenceHeading">步骤证据</h3><p id="evidenceReason"></p>
-<p id="evidenceTiming" hidden></p><ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul><pre id="evidenceSource" hidden></pre><div id="evidenceImages" hidden></div><pre id="evidenceLog" aria-label="日志末尾摘要" hidden></pre><div class="row" id="evidenceLinks"></div></section>
+<p id="evidenceTiming" hidden></p><ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul><pre id="evidenceSource" hidden></pre>
+<div id="comparisonImages" class="gallery" role="group" aria-label="视觉断言对比" hidden></div><p id="comparisonNote" hidden></p>
+<div id="evidenceImages" class="gallery" hidden></div><pre id="evidenceLog" aria-label="日志末尾摘要" hidden></pre><div class="row" id="evidenceLinks"></div></section>
 <p id="runPreviewStatus" hidden>等待执行过程中的截图。</p><img id="runFrame" alt="最近一次运行截图" hidden></section>
 <p id="status" role="status" aria-live="polite">连接手机后开始录制。</p><div class="workspace"><section class="device"><h2>设备画面 <span id="dimensions"></span></h2><p id="empty">连接设备后显示截图。每次操作后自动刷新。</p><div id="imageWrap"><img id="screen" alt="当前鸿蒙设备截图" hidden><div id="highlight" hidden></div><div id="point" hidden></div></div></section>
 <section class="controls"><h2>选择与操作</h2><p id="selection">尚未选择控件</p>

@@ -8,7 +8,8 @@ import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
 import { parseSuiteInputs } from './flow-dependencies';
-import { syntaxLocation, syntaxSummary, type SyntaxLocation } from './syntax-location';
+import { syntaxLocation, syntaxSummary } from './syntax-location';
+import { CheckProcess, FlowCheck, parseFlowCheck, parseSyntaxJson, unsupported } from './flow-check';
 
 export interface ToolSettings {
   cliDirectory: string;
@@ -17,8 +18,11 @@ export interface ToolSettings {
   hostRecordingFfmpeg?: string;
   hostRecordingDeduplicateFrames?: boolean;
 }
+function cliDirectory(root: string, settings: ToolSettings): string {
+  return settings.cliDirectory ? path.resolve(root, settings.cliDirectory) : path.join(root, '.upstream', 'maestro', 'maestro-cli', 'build', 'install', 'maestro');
+}
 export async function javaLaunch(root: string, settings: ToolSettings, args: string[], connection?: Connection): Promise<Launch> {
-  const distribution = settings.cliDirectory ? path.resolve(root, settings.cliDirectory) : path.join(root, '.upstream', 'maestro', 'maestro-cli', 'build', 'install', 'maestro');
+  const distribution = cliDirectory(root, settings);
   const libraries = await fs.readdir(path.join(distribution, 'lib')).catch(() => { throw new Error('找不到 Maestro CLI 的 lib 目录。请先构建 installDist，或设置 harmonyosRecorder.cliDirectory。'); });
   if (!libraries.some(name => name.endsWith('.jar'))) throw new Error('CLI 目录没有 JAR，请先完成 installDist 构建。');
   const java = settings.javaPath || (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java');
@@ -41,13 +45,58 @@ export async function createRunDirectory(root: string, kind: string): Promise<st
   return directory;
 }
 
+// Older Windows JDKs can expand an unquoted, unencodable filename as a '?' wildcard
+// before the CLI gets control. Quote each CRT argument separately, including argv[0].
+function javaArguments(launch: Launch) {
+  if (process.platform !== 'win32' || !launch.args.some(arg => /[^\x00-\x7f]|\?/.test(arg))) {
+    return { args: launch.args, options: {} };
+  }
+  const quote = (arg: string) => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
+  return { args: launch.args.map(quote), options: { windowsVerbatimArguments: true, argv0: quote(launch.executable) } };
+}
+
+function inspected(code: number, stdout: string, stderr: string): CheckProcess {
+  // The VM prints these before running main(). Never expose the environment option values.
+  const clean = stderr.replace(/^(?:(?:Picked up (?:JAVA_TOOL_OPTIONS|_JAVA_OPTIONS)|NOTE: Picked up JDK_JAVA_OPTIONS):[^\r\n]*(?:\r?\n|$))+/, '');
+  return { code, stdout, output: [stdout, clean].map(value => value.trim()).filter(Boolean).join('\n') };
+}
+
 async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  return new Promise<{ code: number; stdout: string; output: string }>((resolve, reject) => {
-    execFile(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, windowsHide: true,
-      timeout: 30000, maxBuffer, signal }, (error, stdout, stderr) => {
-      if (error && (typeof error.code !== 'number' || error.killed)) { reject(error); return; }
-      resolve({ code: error ? Number(error.code) : 0, stdout, output: [stdout, stderr].map(value => value.trim()).filter(Boolean).join('\n') });
+  const { args, options } = javaArguments(launch);
+  const common = { cwd: launch.cwd, env: { ...launch.env, MAESTRO_DISABLE_UPDATE_CHECK: 'true' }, shell: false,
+    windowsHide: true, timeout: 30000, signal };
+  return new Promise<CheckProcess>((resolve, reject) => {
+    if (!options.windowsVerbatimArguments) {
+      execFile(launch.executable, args, { ...common, maxBuffer }, (error, stdout, stderr) => {
+        // On timeout execFile can include all stderr (including JVM options) in error.message.
+        if (error?.killed || error?.signal) { reject(new Error('Maestro 检查器已超时或被终止。')); return; }
+        if (error && typeof error.code !== 'number') { reject(error); return; }
+        resolve(inspected(error ? Number(error.code) : 0, stdout, stderr));
+      });
+      return;
+    }
+    // execFile does not pass argv0 through to spawn, breaking Java paths containing spaces.
+    const child = spawn(launch.executable, args, { ...common, ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    const read = (stream: NodeJS.ReadableStream) => {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      stream.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes <= maxBuffer) chunks.push(chunk);
+        else {
+          child.kill();
+          reject(new Error('Maestro 检查器的输出超出大小限制。'));
+        }
+      });
+      stream.once('error', reject);
+      return () => Buffer.concat(chunks).toString('utf8');
+    };
+    const stdout = read(child.stdout), stderr = read(child.stderr);
+    child.once('error', reject);
+    child.once('close', code => {
+      if (child.killed || code == null) reject(new Error('Maestro 检查器已超时或被终止。'));
+      else resolve(inspected(code, stdout(), stderr()));
     });
   });
 }
@@ -59,14 +108,43 @@ export async function suiteInputs(root: string, settings: ToolSettings, director
   return parseSuiteInputs(directory, stdout);
 }
 
-export async function checkFlowSyntax(root: string, settings: ToolSettings, file: string, signal?: AbortSignal):
-  Promise<{ valid: boolean; output: string; location?: SyntaxLocation }> {
-  const launch = await javaLaunch(root, settings, ['check-syntax', '--', file]);
-  const { code, stdout, output } = await inspectInput(launch, 256 * 1024, signal);
-  if (code === 0 && /^OK\s*$/m.test(stdout)) return { valid: true, output };
+// An older installDist should not start three JVMs on every save. Re-probe on a CLI switch or rebuild.
+let lastChecker: { identity?: string; noOffline?: boolean; noJson?: boolean } = {};
+async function checkerCapabilities(lib: string, java: string) {
+  const candidates = (await fs.readdir(lib)).filter(name => /^maestro-cli(?:-.*)?\.jar$/.test(name));
+  if (candidates.length !== 1) return lastChecker = {} as typeof lastChecker;
+  const jar = path.join(lib, candidates[0]);
+  const stat = await fs.stat(jar, { bigint: true });
+  const identity = JSON.stringify([java, jar, String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]);
+  if (lastChecker.identity !== identity) lastChecker = { identity };
+  return lastChecker;
+}
+
+export async function checkFlowSyntax(root: string, settings: ToolSettings, file: string, signal?: AbortSignal): Promise<FlowCheck> {
+  const launch = await javaLaunch(root, settings, []);
+  const capabilities = await checkerCapabilities(path.join(cliDirectory(root, settings), 'lib'), launch.executable);
+  const check = (...args: string[]) =>
+    inspectInput({ ...launch, args: [...launch.args, ...args, '--', file] }, 4 * 1024 * 1024, signal);
+  if (!capabilities.noOffline) {
+    const offline = await check('harmonyos-check', '--format', 'json');
+    if (!unsupported(offline, 'harmonyos-check')) return parseFlowCheck(offline);
+    capabilities.noOffline = true;
+  }
+  if ((await fs.stat(file)).isDirectory()) throw new Error('当前 CLI 不支持套件离线检查。请更新配套 CLI，或选择单个 Flow 检查语法。');
+  if (!capabilities.noJson) {
+    const syntax = await check('check-syntax', '--format', 'json');
+    if (!unsupported(syntax, '--format')) return parseSyntaxJson(syntax, root);
+    capabilities.noJson = true;
+  }
+  const { code, stdout, output } = await check('check-syntax');
+  if (code === 0 && stdout.trim() === 'OK') return { status: 'passed', diagnostics: [], assets: [], syntaxOnly: true };
   if (code === 1) {
     const location = await syntaxLocation(output, file, root);
-    if (location || syntaxSummary(output) === 'Maestro code is empty.') return { valid: false, output, location };
+    if (location || syntaxSummary(output) === 'Maestro code is empty.') return {
+      status: 'blocked', assets: [], syntaxOnly: true,
+      diagnostics: [{ severity: 'error', code: 'FLOW_SYNTAX', file, message: location?.message ?? syntaxSummary(output),
+        line: (location?.line ?? 0) + 1, column: (location?.column ?? 0) + 1 }],
+    };
   }
   throw new Error(`Maestro 语法检查未返回结果（退出码 ${code}）。${output ? syntaxSummary(output) : ''}`);
 }
@@ -114,7 +192,8 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   check();
   log(`回放产物：${artifactsDir}\n`);
   const output = createWriteStream(path.join(artifactsDir, 'cli.log'), { flags: 'wx' });
-  const child = spawn(launch.executable, launch.args, { cwd: root, env: launch.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const { args, options } = javaArguments(launch);
+  const child = spawn(launch.executable, args, { cwd: root, env: launch.env, ...options, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stopping: Promise<string> | undefined;
   const stop = () => stopping ??= stopOwnProcess(child);
   const flushed = new Promise<void>((resolve, reject) => {

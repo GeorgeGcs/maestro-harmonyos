@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as vscode from 'vscode';
 import type { assertSavedFlowInputs as savedFlowCheck } from '../src/extension';
+import { testOfflineEditor } from './offlineEditor';
 
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder');
@@ -89,6 +90,7 @@ export async function run(): Promise<void> {
 
     const settings = vscode.workspace.getConfiguration('harmonyosRecorder');
     await settings.update('cliDirectory', cliDirectory, vscode.ConfigurationTarget.Workspace);
+    await testOfflineEditor(workspace);
     for (const [name, source, expected] of [
       ['config-only', 'appId: example.fixture', 'Commands Section Required'],
       ['list-only', '- launchApp\n', 'Config Section Required'],
