@@ -6,9 +6,13 @@
 
 应用源码来自 [HMOS 代码工坊](https://atomgit.com/HarmonyOS_Samples/sample_in_harmonyos)固定提交 `7aa95cac4eca15e39fc6638cdf1de7db6fb70ad6`，使用本仓的前台常亮补丁。上游许可证保存在 [examples/hmos-code-lab/LICENSE](../../examples/hmos-code-lab/LICENSE)，运行条件及结果见[测试记录](../progress/2026-11-03-hmos.md)。
 
+## ComponentCollection 页签的视觉比对
+
+`flow-check/expected.png`、`flow-check/actual.png` 和 `flow-check/diff.png` 均来自 2026 年 12 月 23 日 API 22 模拟器上的同一次 `assertScreenshot` 失败。前两张由 `cropOn` 取出 `tabBar0` 的区域，第三张由比对程序生成。三张均按运行产物的原始字节保存，见[复现步骤和测量结果](../progress/2026-12-23-flow-check-visual.md)。
+
 ## ComponentCollection 上游配图
 
-本目录保存 ComponentCollection 上游项目的两张原始配图，用于说明测试页面。实际运行结果见 [ComponentCollection 记录](../../examples/component-collection/README.md#单机开发预跑)。
+下列两张原始配图来自 ComponentCollection 上游项目，用于说明测试页面。实际运行结果见 [ComponentCollection 记录](../../examples/component-collection/README.md#单机开发预跑)。
 
 | 本目录文件 | 上游文件 |
 | --- | --- |
