@@ -292,6 +292,21 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 运行脚本保留 CLI 退出码，非零不能当作通过。逐台脚本退出 0 表示全部计划调用成功，存在失败或未执行时返回 1。不要只看截图是否生成；流程可能在截图后失败。
 
+### 一次点击会不会执行两遍
+
+使用含步骤通道日志的源码构建时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。以下为简化示例。
+
+```text
+step=7 layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback
+step=7 layout=1 hdc=ok route=fallback
+step=7 input=1 kind=INPUT_TAP hdc=requested
+step=7 input=1 kind=INPUT_TAP receipt=confirmed
+```
+
+前两行是同一次控件树查询。RPC 失败后由 HDC 读取布局。后两行才是请求点击和收到 UITest 成功回执。若看到 `tap=retry reason=no_change`，说明启用了 `retryTapIfNoChange` 并触发了再次点击。这个选项默认关闭。
+
+`hdc=process_started` 只说明主机进程已启动，可用 `callId` 核对 HDC 阶段日志。`receipt=confirmed` 也不能证明订单等业务已成功，仍需断言。若看到 `receipt=unknown` 或日志中断、缺少回执，请先核对应用实际状态再重试。步骤附件最多保留末尾 48 条，较早记录的省略数量标为 `omitted`。日志仅供排查，不能据此解除设备隔离。
+
 日志、报告和截图可能包含设备标识、应用内容、输入文字及本机路径，分享前检查并脱敏。默认生成目录已被 Git 忽略；自己的测试工程也应设置相应忽略规则。YAML 和脚本按普通可执行测试代码审查，避免直接运行来源不明的流程。
 
 ## 检查 Flow 语法

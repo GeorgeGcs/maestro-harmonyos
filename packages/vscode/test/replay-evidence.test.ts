@@ -72,6 +72,7 @@ test('opens evidence for the reported retry instance and positions its archived 
     fs.writeFile(path.join(attemptDir, 'first.png'), 'first screenshot'),
     fs.writeFile(path.join(attemptDir, 'before.png'), png),
     fs.writeFile(path.join(attemptDir, 'second.png'), 'second screenshot'),
+    fs.writeFile(path.join(attemptDir, 'transport-second.log'), 'receipt=unknown'),
     writeDoc('result.json', 'runResult', { failedStepId: 'second' }),
     writeDoc('evidence-index.json', 'evidenceIndex', { entries: [
       { stepId: null, evidence: [{ kind: 'log', state: 'available', path: 'retry-trace.jsonl', sha256: replayFileHash(trace) }] },
@@ -79,13 +80,16 @@ test('opens evidence for the reported retry instance and positions its archived 
       { stepId: 'second', error: { message: 'No matching widget' }, evidence: [
         { kind: 'screenshot', state: 'available', phase: 'before', path: 'before.png', sha256: replayFileHash(png) },
         { kind: 'screenshot', state: 'available', phase: 'failure', path: 'second.png', sha256: replayFileHash(Buffer.from('second screenshot')) },
+        { kind: 'log', state: 'available', phase: 'after', path: 'transport-second.log', sha256: replayFileHash(Buffer.from('receipt=unknown')) },
         { kind: 'log', state: 'available', path: 'retry-trace.jsonl', sha256: replayFileHash(trace) },
         { kind: 'log', state: 'available', path: '../../cli.log' }
       ] }
     ] })
   ]);
   const { links, elapsedMs, reason, elementWaits } = await replayEvidence({ artifactsDir, attemptDir });
-  assert.deepEqual(links.map(link => path.basename(link.file)), [path.basename(sourcePath), 'cli.log', 'before.png', 'second.png']);
+  assert.deepEqual(links.map(link => path.basename(link.file)), [path.basename(sourcePath), 'cli.log', 'before.png', 'second.png', 'transport-second.log']);
+  assert.match(links[4].label, /RPC \/ HDC/);
+  assert.equal(await logTail(links[4]), 'receipt=unknown');
   assert.equal(links[0].offset, sourceOffset);
   assert.match(links[0].label, /第 4 行/);
   assert.equal(reason, 'No matching widget');
@@ -100,7 +104,7 @@ test('opens evidence for the reported retry instance and positions its archived 
   assert.match(completed.links[0].label, /跳到执行 YAML/);
   assert.deepEqual(completed.links.map(link => path.basename(link.file)), [path.basename(sourcePath), 'cli.log', 'first.png']);
   await fs.appendFile(path.join(attemptDir, sourcePath), '# changed\n');
-  assert.deepEqual((await replayEvidence({ artifactsDir, attemptDir })).links.map(link => path.basename(link.file)), ['cli.log', 'before.png', 'second.png']);
+  assert.deepEqual((await replayEvidence({ artifactsDir, attemptDir })).links.map(link => path.basename(link.file)), ['cli.log', 'before.png', 'second.png', 'transport-second.log']);
 });
 
 test('uses one verified fault report without attaching events to the wrong retry', async t => {

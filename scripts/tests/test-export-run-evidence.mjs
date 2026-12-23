@@ -44,6 +44,10 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
       source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand' },
       error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
       evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
+    if (i && !recorder) entries[i].evidence.push({
+      ...await write(`transport-${stepId}.log`, 'step=4 input=1 kind=INPUT_TAP receipt=unknown'),
+      kind: 'log', state: 'available', phase: 'after',
+    });
     for (const { name, ...overrides } of screenshots[i] ?? []) {
       const link = await write(name, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(name)]));
       entries[i].evidence.push({ ...link, kind: 'screenshot', state: 'available', phase: 'failure', ...overrides });
@@ -72,6 +76,7 @@ test('renders each retry with its own evidence and keeps unknown cleanup visible
     assert.ok(starts[i] >= 0);
     const step = report.slice(starts[i], starts[i + 1]);
     assert.ok(step.includes(`log for ${id}`));
+    assert.equal(step.includes('设备执行结果未知'), i === 1);
     assert.ok(!step.includes(`log for ${ids[1 - i]}`));
   }
 });

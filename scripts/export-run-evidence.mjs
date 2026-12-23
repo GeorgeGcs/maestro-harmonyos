@@ -223,7 +223,13 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
       if (item.kind === 'screenshot') await screenshot(item);
       else if (/\.(?:log|txt)$/.test(name) || name === 'harmonyos-faults.json') {
         const bytes = await read(item.path, item.sha256);
-        append(`<details><summary>${escape(name)}（末尾）</summary><pre>${escape(bytes.subarray(-6000))}</pre></details>`);
+        if (entry.stepId && name === `transport-${entry.stepId}.log`) {
+          const tail = bytes.subarray(-8192).toString('utf8');
+          const uncertain = /\breceipt=unknown\b/.test(tail);
+          append(`<details${uncertain ? ' open' : ''}><summary>步骤通道日志 · RPC / HDC${uncertain ? ' · 设备执行结果未知，请核对后再重试' : ''}</summary><pre>${escape(tail)}</pre></details>`);
+        } else {
+          append(`<details><summary>${escape(name)}（末尾）</summary><pre>${escape(bytes.subarray(-6000))}</pre></details>`);
+        }
       }
     }
     append('</div></details>');

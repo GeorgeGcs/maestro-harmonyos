@@ -159,7 +159,8 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
         links.push({ label: `步骤截图（${screenshotPhase === 'failure' ? '失败时' : screenshotPhase === 'before' ? '执行前' : '执行后'}）`,
           file, screenshotPhase, sha256 });
       } else if (item.kind === 'log' && /\.(log|txt)$/i.test(name) && name !== 'retry-trace.jsonl') {
-        links.push({ label: `日志 · ${name}`, file, sha256 });
+        const label = name === `transport-${target}.log` ? '步骤通道日志 · RPC / HDC' : `日志 · ${name}`;
+        links.push({ label, file, sha256 });
       }
     }
     const traces = [...evidence, ...flowEvidence].filter(item => object(item) && item.kind === 'log' && item.state === 'available' &&
