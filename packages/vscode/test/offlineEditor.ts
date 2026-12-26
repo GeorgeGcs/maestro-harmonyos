@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import * as vscode from 'vscode';
 
 export async function testOfflineEditor(workspace: string) {
@@ -65,6 +66,7 @@ export async function testOfflineEditor(workspace: string) {
   assert.match(retry.failureReason ?? '', /hdc|device/i, 'The corrected file reaches the intentionally unavailable HDC executable.');
   console.log('PASS: multi-file diagnostics, per-line positions, suite checks, dynamic warnings and stale child removal.');
   await testImpactEditor(workspace, header);
+  await testGitImpact(workspace, header);
   await testBatchEditor(folder, header, problems);
   await testCalibrationEditor(workspace, folder, extension.extensionUri);
 
@@ -149,6 +151,52 @@ async function testImpactEditor(workspace: string, header: string) {
   console.log('PASS: archived YAML does not clear the testing view and a new top-level entry does.');
   console.log('PASS: native Testing entries update on reload and disappear on a dirty child.');
   console.log('PASS: packaged impact preview distinguishes same names, jumps to the reference and rejects unsaved input.');
+}
+
+async function testGitImpact(workspace: string, header: string) {
+  // runExtension creates this fresh directory. Never initialise an arbitrary developer's workspace.
+  assert.equal(path.basename(workspace), 'workspace');
+  assert.match(path.basename(path.dirname(workspace)), /^extension-host-/);
+  await fs.mkdir(path.join(workspace, '.git'));
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (name.toUpperCase().startsWith('GIT_')) delete env[name];
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = path.join(workspace, '.git', 'empty-global');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=unused-hooks', ...args], { cwd: workspace, env, windowsHide: true });
+  git('init', '-q', '--template=');
+  const root = path.join(workspace, 'git-sample');
+  const suite = vscode.Uri.file(path.join(root, 'entries'));
+  const child = vscode.Uri.file(path.join(root, '共享步骤.yaml'));
+  await fs.mkdir(suite.fsPath, { recursive: true });
+  await fs.writeFile(path.join(workspace, '.gitignore'), '/*\n!/git-sample/\n', { flag: 'wx' });
+  await fs.writeFile(child.fsPath, header + '- back\n');
+  await fs.writeFile(path.join(suite.fsPath, 'a.yaml'), header + '- runFlow: ../共享步骤.yaml\n');
+  await fs.writeFile(path.join(suite.fsPath, 'b.yaml'), header + '- launchApp\n');
+  git('add', '--force', '--', '.gitignore', 'git-sample');
+  git('commit', '-qm', 'Git selection fixture');
+  const read = () => vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>(
+    'harmonyosRecorder.impactFromGit', [suite], undefined, 'HEAD');
+  const empty = await read();
+  assert.ok(empty?.git && empty.git.head === empty.git.base);
+  assert.deepEqual(empty.changed, []);
+  const extension = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder')!;
+  const { recommendedRun }: typeof import('../src/flow-impact') = require(path.join(extension.extensionPath, 'dist', 'src', 'flow-impact.js'));
+  assert.equal(recommendedRun(empty).selected.length, 0);
+  await vscode.commands.executeCommand('harmonyosRecorder.runRecommended');
+  await fs.appendFile(child.fsPath, '# update\n');
+  const saved = await read();
+  assert.deepEqual(saved.changed, ['git-sample/共享步骤.yaml']);
+  assert.deepEqual(recommendedRun(saved).selected.map(f => f.file), ['git-sample/entries/a.yaml']);
+  await vscode.commands.executeCommand('harmonyosRecorder.checkImpact');
+  const editor = await vscode.window.showTextDocument(child);
+  assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(0, 0), '# unsaved\n')));
+  assert.deepEqual(extension.exports.getFlowCounts(), { suites: 0, entries: 0 });
+  assert.equal(await read(), undefined, 'Git selection after an unsaved edit must be rejected');
+  assert.ok(await editor.document.save());
+  assert.equal(await vscode.commands.executeCommand('harmonyosRecorder.impactFromGit', [suite], undefined, 'unknown-base'), undefined);
+  assert.deepEqual(extension.exports.getFlowCounts(), { suites: 0, entries: 0 });
+  console.log('PASS: packaged Git selection skips a clean tree, narrows a changed child and rejects dirty or missing input.');
 }
 
 async function testBatchEditor(folder: string, header: string, problems: (uri: vscode.Uri) => vscode.Diagnostic[]) {

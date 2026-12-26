@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { impactQuery, impactSummary, impactWatcher, parseImpact, recommended, workspacePath, type ImpactReport } from '../src/flow-impact';
+import { impactQuery, impactSummary, impactWatcher, parseImpact, recommended, recommendedRun, revisionError, workspacePath, type ImpactReport } from '../src/flow-impact';
 import { pathKey } from '../src/file-path';
 
 const root = path.resolve('example');
@@ -50,6 +50,55 @@ test('same names stay separate, full scope widens and blocked scopes never produ
   second.status = 'blocked';
   assert.ok(impactSummary(decode(value, 1)).blocked);
   assert.deepEqual(recommended(second, true), []);
+});
+
+test('a clean Git query is an empty recommendation, while manual listing still lists every entry', () => {
+  const gitQuery = impactQuery(root, ['a', 'b'], [], 'HEAD');
+  const value = report();
+  const head = '1'.repeat(40);
+  value.git = { base: head, head };
+  value.changed = [];
+  for (const s of value.suites) { s.entries[0].paths = []; s.entries[0].affected = false; }
+  const read = (data: ImpactReport) => parseImpact({ code: 0, stdout: JSON.stringify(data), output: '' }, gitQuery);
+  assert.deepEqual(recommendedRun(read(value)).selected, []);
+  assert.match(recommendedRun(read(value)).label, /未发现改动/);
+  const list = { ...value, git: undefined };
+  assert.equal(impactSummary(list).selected.length, 2);
+  assert.throws(() => recommendedRun(list), /选择改动/);
+  assert.throws(() => read(list));
+  assert.throws(() => decode({ ...report(), git: { base: head, head } }));
+  for (const bad of ['HEAD..topic', 'a b', '--help', 'HEAD\n', ':path', '', '1'.repeat(256)]) {
+    assert.ok(revisionError(bad));
+    assert.throws(() => impactQuery(root, ['a'], [], bad));
+  }
+  for (const ref of ['HEAD', 'HEAD~2', 'HEAD^', 'origin/main', 'fix/abc-123', head]) assert.equal(revisionError(ref), undefined);
+  assert.throws(() => impactQuery(root, ['a'], ['child.yaml'], 'HEAD'));
+  assert.throws(() => read({ ...value, git: { head, base: '2'.repeat(40) } }));
+  assert.throws(() => read({ ...value, git: { head: 'a', base: 'a' } }));
+  assert.throws(() => read({ ...value, changed: ['../outside.yaml'] }));
+  assert.throws(() => read({ ...value, changed: ['a.js', 'a.js'] }));
+  assert.throws(() => read({ ...value, changed: Array.from({ length: 201 }, (_, i) => i + '.js') }));
+});
+
+test('recommendations expand ordered and configured suites, with no implicit run of overlapping entries', () => {
+  const value = report();
+  const [suite, b] = value.suites;
+  suite.entries.push({ ...suite.entries[0], file: 'a/also.yaml', affected: false, paths: [] });
+  suite.inputs.push('a/also.yaml');
+  const partial = recommendedRun(decode(value));
+  assert.equal(partial.selected.length, 2);
+  assert.match(partial.details, /单独运行/);
+  assert.match(partial.details, /录屏/);
+  suite.config = 'a/config.yaml';
+  assert.equal(recommendedRun(decode(value)).selected.length, 3);
+  suite.config = null;
+  suite.entries[1].ordered = true;
+  assert.equal(recommendedRun(decode(value)).selected.length, 3);
+  suite.entries[0].affected = false;
+  suite.entries[0].paths = [];
+  assert.deepEqual(recommendedRun(decode(value)).selected.map(e => e.file), ['b/same.yaml']);
+  assert.throws(() => recommendedRun({ ...value, suites: [b, b] }), /重复/);
+  assert.throws(() => recommendedRun({ ...value, suites: [b, { ...suite, status: 'error' }] }), /诊断/);
 });
 
 test('mismatched CLI inputs, status, traversal and broken reference chains are rejected', () => {

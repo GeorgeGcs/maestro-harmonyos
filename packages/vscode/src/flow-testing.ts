@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { ImpactView, LoadedSuites } from './impact-view';
-import { ImpactSuite, recommended } from './flow-impact';
+import { ImpactSuite, recommendedFor, recommendedRun } from './flow-impact';
 import { changedInputs, failureSelection, historyAttempt, historyNames, reviewRun, Review, selectEntries, SuiteSelection } from './run-review';
 import type { InteractiveRun } from './interactive-run';
 import { boundedRead, replayEvidence, ReplayEvidenceLink, replayFileHash } from './replay-evidence';
@@ -12,6 +12,7 @@ export interface PlannedRun {
   deviceId?: string;
   previous?: Review;
   token?: vscode.CancellationToken;
+  confirmedRecommendation?: boolean;
 }
 type SuiteItems = { suite: ImpactSuite; group: vscode.TestItem; children: Map<string, vscode.TestItem> };
 
@@ -47,7 +48,7 @@ export class FlowTesting implements vscode.Disposable {
       const id = JSON.stringify([folder.uri.toString(), suite.suite]);
       const group = this.controller.createTestItem(id, suite.suite, vscode.Uri.joinPath(folder.uri, suite.suite));
       const children = new Map<string, vscode.TestItem>();
-      const selected = new Set(recommended(suite, !!report.changed.length));
+      const selected = new Set(recommendedFor(report, suite));
       if (suite.status === 'blocked' || suite.status === 'error') group.error = '请先解决套件诊断并刷新。';
       for (const entry of suite.entries) {
         const uri = vscode.Uri.joinPath(folder.uri, entry.file);
@@ -62,13 +63,31 @@ export class FlowTesting implements vscode.Disposable {
     this.controller.items.replace(this.suites.map(s => s.group));
   }
 
-  private async run(request: vscode.TestRunRequest, token: vscode.CancellationToken) {
+  async runRecommended() {
+    const state = this.current;
+    if (!state || state.stale || this.running || !vscode.workspace.isTrusted) {
+      throw new Error('请等待当前执行结束，保存修改并刷新影响分析。');
+    }
+    const proposal = recommendedRun(state.report);
+    if (!proposal.selected.length) { void vscode.window.showInformationMessage(proposal.label); return; }
+    const items = this.suites.flatMap(s => recommendedFor(state.report, s.suite).map(e => s.children.get(e.file)!));
+    const action = '确认复测';
+    const choice = await vscode.window.showWarningMessage(proposal.label, {
+      modal: true, detail: proposal.details,
+    }, action);
+    if (choice !== action) return;
+    if (state.stale || state !== this.current) throw new Error('复测清单已变更，请重新分析。');
+    await this.run(new vscode.TestRunRequest(items), undefined, true);
+  }
+
+  private async run(request: vscode.TestRunRequest, controllerToken?: vscode.CancellationToken, confirmedRecommendation = false) {
     const state = this.current;
     if (!state || state.stale || this.running || !vscode.workspace.isTrusted) {
       void vscode.window.showWarningMessage('请等待当前执行结束，保存并重新载入测试套件。');
       return;
     }
     const job = this.controller.createTestRun(request);
+    const token = controllerToken ?? job.token;
     this.running = true;
     const pending = new Set<vscode.TestItem>();
     try {
@@ -86,7 +105,7 @@ export class FlowTesting implements vscode.Disposable {
       for (const { pairs, selection } of plans) {
         if (token.isCancellationRequested || state.stale || state !== this.current) break;
         for (const [, test] of pairs) job.started(test);
-        const run = await this.execute({ state, selection, token, deviceId });
+        const run = await this.execute({ state, selection, token, deviceId, confirmedRecommendation });
         if (!run) break;
         deviceId = run.request.connection.deviceId;
         const review = run.attempt && await reviewRun(state.folder.uri.fsPath, run.attempt).catch(() => undefined);

@@ -103,7 +103,8 @@ export async function inspectCalibration(root: string, settings: ToolSettings, q
 
 export async function inspectImpact(root: string, settings: ToolSettings, query: ImpactQuery, signal?: AbortSignal) {
   const launch = await javaLaunch(root, settings, ['harmonyos-impact', '--root', root,
-    ...query.suites.map(s => '--suite=' + s), ...query.changed.map(f => '--changed=' + f)]);
+    ...query.suites.map(s => '--suite=' + s), ...query.changed.map(f => '--changed=' + f),
+    ...(query.since === undefined ? [] : ['--changed-since=' + query.since])]);
   return parseImpact(await inspectInput(launch, 4 * 1024 * 1024, signal), query);
 }
 
@@ -178,6 +179,7 @@ export async function checkFlowSyntax(root: string, settings: ToolSettings, file
 export interface ReplayInput {
   yaml?: string; flowPath?: string; additionalFlows?: readonly string[]; env?: readonly string[];
   previousAttemptId?: string;
+  gitSelection?: boolean;
 }
 
 export function replayInputs(input: ReplayInput): string | string[] | undefined {
@@ -198,6 +200,8 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const check = () => { if (signal?.aborted) throw new Error('任务已停止，未启动新的回放。'); };
   check();
   const artifactsDir = await createRunDirectory(root, 'replay');
+  // A first suite must not turn its own evidence into untracked inputs for the second one.
+  if (input.gitSelection) await fs.writeFile(path.join(artifactsDir, '.gitignore'), '*\n', { flag: 'wx' });
   check();
   const flow = input.flowPath ?? path.join(artifactsDir, 'recorded-flow.yaml');
   if (!input.flowPath) await fs.writeFile(flow, input.yaml ?? '', 'utf8');

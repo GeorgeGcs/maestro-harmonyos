@@ -33,6 +33,9 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
       recorder!.handle(() => recorder!.impact.show(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined))),
     vscode.commands.registerCommand('harmonyosRecorder.loadSuites', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
       recorder!.handle(() => recorder!.impact.show(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined, true))),
+    vscode.commands.registerCommand('harmonyosRecorder.impactFromGit', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[], since?: string) =>
+      recorder!.handle(() => recorder!.impact.fromGit(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined, since))),
+    vscode.commands.registerCommand('harmonyosRecorder.runRecommended', () => recorder!.handle(() => recorder!.tests.runRecommended())),
     vscode.commands.registerCommand('harmonyosRecorder.refreshImpact', () => recorder!.handle(() => recorder!.impact.reload())),
     vscode.commands.registerCommand('harmonyosRecorder.exportImpact', () => recorder!.handle(() => recorder!.impact.exportReport())),
     vscode.commands.registerCommand('harmonyosRecorder.checkImpact', () => recorder!.handle(() => recorder!.impact.checkAffected())),
@@ -644,7 +647,7 @@ class Recorder implements vscode.Disposable {
     this.trusted();
     const { state, selection, token, previous } = plan;
     const root = state.folder.uri.fsPath;
-    if (selection.partial && !previous) {
+    if (selection.partial && !previous && !plan.confirmedRecommendation) {
       const answer = '确认独立执行';
       const choice = await vscode.window.showWarningMessage('仅运行选中的 ' + selection.entries.length + ' 个入口？', {
         modal: true, detail: '请确认这些用例不需要其他入口准备状态。含录屏的用例仍会录屏。\n' +
@@ -670,6 +673,7 @@ class Recorder implements vscode.Disposable {
         const request = await this.flowRequest(root, selection.files.map(f => path.resolve(root, f)), plan.deviceId);
         if (!request || token?.isCancellationRequested) return;
         if (state.stale) throw new Error('套件已变更，请刷新后重试。');
+        if (state.query.since) request.input.gitSelection = true;
         if (previous) request.input.previousAttemptId = previous.attempt.attemptId;
         return request;
       }, root, () => {

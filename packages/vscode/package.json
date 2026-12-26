@@ -2,7 +2,7 @@
   "name": "maestro-harmonyos-recorder",
   "displayName": "Maestro HarmonyOS Recorder",
   "description": "Inspect HarmonyOS controls, record standard Maestro YAML, and replay it on a selected device.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "HarmonyPandaWorkshop",
   "license": "Apache-2.0",
   "repository": {
@@ -110,6 +110,16 @@
         "icon": "$(folder-opened)"
       },
       {
+        "command": "harmonyosRecorder.impactFromGit",
+        "title": "HarmonyOS: 按 Git 改动分析复测范围",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "harmonyosRecorder.runRecommended",
+        "title": "HarmonyOS: 运行建议复测的 Flow",
+        "icon": "$(run-all)"
+      },
+      {
         "command": "harmonyosRecorder.refreshImpact",
         "title": "HarmonyOS: 刷新影响分析",
         "icon": "$(refresh)"
@@ -146,12 +156,27 @@
           "group": "navigation@11"
         },
         {
+          "command": "harmonyosRecorder.impactFromGit",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
+          "group": "navigation@12"
+        },
+        {
           "command": "harmonyosRecorder.loadSuites",
           "when": "resourceScheme == file && explorerResourceIsFolder",
           "group": "navigation@11"
         }
       ],
       "view/title": [
+        {
+          "command": "harmonyosRecorder.impactFromGit",
+          "when": "view == harmonyosRecorder.impact",
+          "group": "navigation@0"
+        },
+        {
+          "command": "harmonyosRecorder.runRecommended",
+          "when": "view == harmonyosRecorder.impact",
+          "group": "navigation@3"
+        },
         {
           "command": "harmonyosRecorder.refreshImpact",
           "when": "view == harmonyosRecorder.impact",
@@ -165,7 +190,7 @@
         {
           "command": "harmonyosRecorder.exportImpact",
           "when": "view == harmonyosRecorder.impact",
-          "group": "navigation@3"
+          "group": "actions@1"
         },
         {
           "command": "harmonyosRecorder.history",

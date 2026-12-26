@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import { impactQuery, ImpactQuery, ImpactReport, impactSummary, impactWatcher, recommended } from './flow-impact';
+import { impactQuery, ImpactQuery, ImpactReport, impactSummary, impactWatcher, recommendedFor, revisionError } from './flow-impact';
 import { inspectImpact, ToolSettings } from './launcher';
 import { documentFileKey, pathKey } from './file-path';
 
@@ -32,7 +32,7 @@ function inside(folder: vscode.WorkspaceFolder, uri: vscode.Uri) {
 }
 
 function uniqueInputs(state: LoadedSuites) {
-  return new Set([...state.query.changed, ...state.report.suites.flatMap(s =>
+  return new Set([...state.report.changed, ...state.report.suites.flatMap(s =>
     [...s.inputs, ...s.reasons.map(r => r.file)])].map(f => pathKey(path.join(state.folder.uri.fsPath, f))));
 }
 
@@ -83,6 +83,30 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
     if (!suites?.length) return;
     const query = impactQuery(root, suites, listSuites ? [] : targets.map(t => t.fsPath));
     if (query.suites.some(s => !inside(folder, vscode.Uri.file(path.resolve(root, s))))) throw new Error('套件目录必须在同一个工作区内。');
+    return this.load({ folder, query });
+  }
+
+  async fromGit(files?: readonly vscode.Uri[], ref?: string) {
+    if (!vscode.workspace.isTrusted) throw new Error('请先信任当前工作区。');
+    const folders = vscode.workspace.workspaceFolders?.filter(f => f.uri.scheme === 'file') ?? [];
+    const folder = files?.length ? vscode.workspace.getWorkspaceFolder(files[0]) :
+      this.selection?.folder ?? (folders.length === 1 ? folders[0] :
+        await vscode.window.showWorkspaceFolderPick({ placeHolder: '选择要分析的本地工作区' }));
+    if (!folder) return;
+    if (folder.uri.scheme !== 'file' || files?.some(f => !inside(folder, f))) throw new Error('请选择同一工作区下的本地套件。');
+    const configured = vscode.workspace.getConfiguration('harmonyosRecorder', folder.uri).get<string[]>('flowSuites', []);
+    const prior = this.selection?.folder.uri.toString() === folder.uri.toString() ? this.selection.query : undefined;
+    const suites = files?.length ? files.map(f => f.fsPath) : prior?.suites.length ? prior.suites :
+      configured.length ? configured : (await this.choose(folder.uri, true))?.map(t => t.fsPath);
+    if (!suites?.length) return;
+    const since = ref ?? await vscode.window.showInputBox({
+      title: '根据 Git 改动选择复测入口', prompt: 'HEAD 检查本地改动，origin/main 还包含分支提交。只读取本地历史。',
+      value: prior?.since ?? 'HEAD', validateInput: revisionError,
+    });
+    if (since === undefined) return;
+    const root = folder.uri.fsPath;
+    const query = impactQuery(root, suites, [], since);
+    if (query.suites.some(s => !inside(folder, vscode.Uri.file(path.resolve(root, s))))) throw new Error('请在同一工作区内选择套件。');
     return this.load({ folder, query });
   }
 
@@ -145,6 +169,9 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
       const inputs = uniqueInputs(next);
       relevant = impactWatcher(root, report, inputs);
       const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === 'file');
+      if (query.since && dirty.some(doc => inside(folder, doc.uri))) {
+        throw new Error('Git 只能读取已保存的文件。请保存工作区中的修改后再刷新。');
+      }
       if (dirty.length) {
         const ids = new Set(await Promise.all(dirty.map(doc => documentFileKey(doc.uri.fsPath))));
         for (const name of inputs) {
@@ -179,14 +206,19 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
   private render(state: LoadedSuites) {
     const { report } = state;
     const overview = impactSummary(report);
-    this.tree.message = overview.label + ' · ' + report.suites.length + ' 个套件 · 离线';
+    const git = report.git ? ' · Git ' + state.query.since + ' (' + report.git.base.slice(0, 8) +
+      ') · 改动 ' + report.changed.length + ' 个文件' : '';
+    this.tree.message = overview.label + git + ' · ' + report.suites.length + ' 个套件 · 离线';
     const link = (row: Item, file: string, line?: number | null) => {
       row.command = { command: 'harmonyosRecorder.openReference', title: '打开引用行', arguments: [file, line ?? 1] };
       return row;
     };
     this.rows = report.suites.map(s => {
-      const entries = recommended(s, !!report.changed.length);
+      const entries = recommendedFor(report, s);
       const problems = s.reasons.map(r => link(item(messages[r.code] ?? r.code, 'warning', r.file), r.file, r.line));
+      if (entries.length && report.changed.length && !s.reasons.length && (s.config || s.entries.some(e => e.ordered))) {
+        problems.push(item('保留整套执行', 'info', '避免拆开配置或有顺序依赖的用例'));
+      }
       const children = entries.map(e => {
         const hints = [e.direct && '文件本身改动', e.recording && '含录屏', e.ordered && '按序运行',
           e.paths.length && e.paths.length + (e.truncated ? '+' : '') + ' 条引用路径'].filter(Boolean);
@@ -226,6 +258,10 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
 
   async verify(state: LoadedSuites, signal?: AbortSignal) {
     if (this.ready() !== state) throw new Error('套件选择已变更，请重新确认。');
+    if (state.query.since && vscode.workspace.textDocuments.some(doc => doc.isDirty && inside(state.folder, doc.uri))) {
+      this.invalidate(state);
+      throw new Error('Git 分析后有文件尚未保存，请保存并刷新。');
+    }
     const latest = await inspectImpact(state.folder.uri.fsPath, this.tools(state.folder.uri), state.query, signal);
     if (JSON.stringify(latest) !== JSON.stringify(state.report) || this.ready() !== state) {
       this.invalidate(state);
@@ -235,6 +271,7 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
 
   async checkAffected() {
     const state = this.ready();
+    if (state.query.since) await this.verify(state);
     const overview = impactSummary(state.report);
     if (overview.blocked) throw new Error('请先处理套件诊断，再重新分析。');
     if (!overview.selected.length) { void vscode.window.showInformationMessage(overview.label); return; }
@@ -244,6 +281,7 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
 
   async exportReport() {
     const state = this.ready();
+    if (state.query.since) await this.verify(state);
     const destination = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.joinPath(state.folder.uri, 'flow-impact.json'),
       filters: { JSON: ['json'] }, title: '导出套件和引用路径，另存为新文件' });
     if (!destination || this.ready() !== state) return;
