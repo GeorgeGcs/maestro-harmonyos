@@ -12,7 +12,7 @@ import { buildEvidenceReport, buildEvidenceSummary, exportRunEvidence, verifyZip
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false, screenshots = [],
-  timed = false, reversed = false, recovered = false, channel = 'step=4 input=1 kind=INPUT_TAP receipt=unknown',
+  timed = false, reversed = false, recovered = false, firstSequence = 3, channel = 'step=4 input=1 kind=INPUT_TAP receipt=unknown',
   resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
   const directory = await fs.mkdtemp(path.join(temp, 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -34,8 +34,8 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
     { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: traceVersion, event: 'traceStarted', runId,
       attemptId: foreignTrace ? randomUUID() : attemptId, flowExecutionId },
     ...ids.flatMap((stepId, index) => [
-      ...(timed ? [{ event: 'stepStarted', stepId, flowExecutionId, executionSequence: index + 3, elapsedNanos: index * 1e9 }] : []),
-      { event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + 3,
+      ...(timed ? [{ event: 'stepStarted', stepId, flowExecutionId, executionSequence: index + firstSequence, elapsedNanos: index * 1e9 }] : []),
+      { event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + firstSequence,
       elapsedNanos: index * 1e9 + (index ? 160 : 420) * 1e6,
       commandName: syntheticFirstStep && index === 0 ? 'DefineVariablesCommand' : 'AssertConditionCommand',
       retryContext: [{ tryNo: index + 1 }], sourcePath: source.path, sourceSha256: source.sha256,
@@ -86,6 +86,9 @@ test('summary distinguishes the first failed try, the final outcome and cleanup'
   assert.ok(html.includes(`href="#${ids[0]}">首次失败`));
   assert.ok(html.includes(`href="#${ids[0]}">最慢步骤 · 420 ms`));
   assert.ok(html.includes(`href="#${ids[1]}">取树回退`));
+  assert.deepEqual(summary.steps.map(step => step.sequence), [3, 4]);
+  assert.match(html, /<span>#4 · assertVisible · 第 3 行/);
+  assert.match(html, /<span>#5 · assertVisible · 第 3 行/);
 });
 
 test('the CI file contains counts and step IDs without log, source or device content', async t => {
@@ -245,11 +248,13 @@ test('failure link targets content inside the step so fragment navigation reopen
   assert.equal(detail.length, 1);
 });
 
-test('a generated step without a YAML source uses the name from its own trace event', async t => {
-  const { attempt } = await fixture(t, { syntheticFirstStep: true });
+test('the first trace event is step one in both the timeline and the details, including generated steps', async t => {
+  const { attempt } = await fixture(t, { syntheticFirstStep: true, firstSequence: 0, channel: null });
   const html = await buildEvidenceReport(attempt);
-  assert.match(html, /#3 · DefineVariablesCommand/);
-  assert.match(html, /#4 · AssertConditionCommand/);
+  assert.match(html, /<span>#1 · DefineVariablesCommand/);
+  assert.match(html, /<summary>#1 · DefineVariablesCommand/);
+  assert.match(html, /<summary>#2 · AssertConditionCommand/);
+  assert.deepEqual((await buildEvidenceSummary(attempt)).steps.map(step => step.sequence), [0, 1]);
 });
 
 test('recorder replay exports its registered flow.yaml without inventing a line number', async t => {

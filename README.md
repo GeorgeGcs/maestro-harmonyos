@@ -251,7 +251,7 @@ node scripts/export-run-evidence.mjs --attempt $attempt --output ./run.html
 node scripts/export-run-evidence.mjs --attempt $attempt --output ./run-summary.json
 ```
 
-HTML 可直接跳到首次失败、比对图或最慢步骤。设备回执未知时先核对应用状态，避免重复提交。流水线可以读取 [JSON 摘要](docs/ci.md#运行摘要)，原始退出码、JUnit 和设备释放凭据仍分别保留。[导出说明](docs/user-guide.md#离线查看运行证据)
+HTML 可直接跳到首次失败、比对图或最慢步骤。图中的第 5 步在 VS Code 中编号相同。流水线读取 [JSON 摘要](docs/ci.md#运行摘要) 时，可用 `stepId` 关联同一次操作。设备回执未知时先核对应用状态，避免重复提交。原始退出码、JUnit 和设备释放凭据仍分别保留。[导出说明](docs/user-guide.md#离线查看运行证据)
 
 ## 实现方式
 

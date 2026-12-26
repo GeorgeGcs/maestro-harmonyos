@@ -232,6 +232,11 @@ function screenshotMime(bytes) {
   throw new Error('Unexpected screenshot format.');
 }
 
+// Match VS Code's step labels without changing the zero-based trace or JSON fields.
+function stepNumber(step) {
+  return step.sequence === null ? '' : `#${step.sequence + 1}`;
+}
+
 function unconfirmed(step) {
   const t = step.transport;
   return !!t && (!t.available || t.unknown > 0 || t.missing > 0);
@@ -329,7 +334,7 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
         <p>设备操作 · 请求 ${totals.requested} 次，成功回执 ${totals.confirmed} 次，拒绝 ${totals.rejected} 次，未知 ${totals.unknown} 次，缺回执 ${totals.missing} 次。</p>`);
     }
     if (totals.incomplete) append(`<p>有 ${totals.incomplete} 步的通道记录不完整，统计仅覆盖可核对的记录。</p>`);
-    append(`<p class="id"># 对应从 0 开始的轨迹序号。${totals.timed} 步有计时，空缺用 — 表示。父步骤可能包含子步骤的时间。</p>
+    append(`<p class="id">步骤从 1 开始编号，与 VS Code 一致。${totals.timed} 步有计时，空缺用 — 表示。父步骤可能包含子步骤的时间。</p>
       <details${steps.length <= 16 ? ' open' : ''}><summary>全部步骤（${steps.length}）</summary><ol class="timeline">`);
     for (const step of steps) {
       const { entry, event } = byId.get(step.stepId);
@@ -340,7 +345,7 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
         channel?.retryTaps ? '点击重试' : '', step.waitUnsatisfied ? '等待未满足' : '', step.comparisons ? '截图比对' : ''].filter(Boolean);
       const ms = step.elapsedMs;
       const ratio = ms === null || !longest?.elapsedMs ? 0 : Math.round(100 * ms / longest.elapsedMs);
-      const label = [step.sequence === null ? '' : `#${step.sequence}`, step.command ?? entry.source?.commandName ?? event?.commandName ?? '步骤',
+      const label = [stepNumber(step), step.command ?? entry.source?.commandName ?? event?.commandName ?? '步骤',
         step.line === null ? '' : `第 ${step.line} 行`,
         step.retry.length ? `尝试 ${step.retry.join(' / ')}` : ''].filter(Boolean).join(' · ');
       append(`<li><a href="#${step.stepId}" class="${step.status === 'failed' ? 'failed' : ''}">
@@ -365,7 +370,7 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
     const { retry, transport, elapsedMs } = step;
     const identity = entry.stepId ?? `flow-${position}`;
     const isFailure = step.status === 'failed';
-    const title = [step.sequence !== null ? `#${step.sequence}` : null,
+    const title = [stepNumber(step),
       entry.source?.commandName ?? event?.commandName ?? (entry.stepId ? '步骤' : 'Flow 产物'),
       retry.length ? `尝试 ${retry.join(' / ')}` : null, entry.stepId ? step.status : null,
       elapsedMs === null ? null : `${elapsedMs} ms`].filter(Boolean).join(' · ');

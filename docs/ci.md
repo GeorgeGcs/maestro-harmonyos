@@ -34,7 +34,7 @@ $run.totals
 | 最终结果和首次失败 | `status` 与 `failedStepId` 保留原执行结果。`firstFailedStepId` 指向首个失败过的步骤，例如一次重试前的断言。`cleanup.state` 单独记录。 |
 | 操作是否需要核对 | `firstUnconfirmedStepId` 指向首个回执未知、回执缺失或通道记录不能归属的步骤。操作请求数见 `totals.requested`。`confirmed` 表示命令回执成功，业务结果仍看断言。 |
 | 读取控件树 | `fallbackOk` 和 `fallbackFailed` 是 HDC 读取次数中的一部分。RPC 失败后改走 HDC 是同一次查询。`retryTaps` 只记录点击后未检测到变化而触发的显式重试。 |
-| 步骤与计时 | `steps[].sequence` 从 0 开始，`line` 从 1 开始。`command` 取自已核对的 YAML，且只输出已知命令名。`retry` 由外到内记录各层尝试序号。`elapsedMs` 对应一对步骤事件。缺失数据以 `null` 表示。 |
+| 步骤与计时 | `steps[].sequence` 沿用从 0 开始的轨迹序号。HTML 和 VS Code 都从 1 开始显示步骤，例如 `sequence: 4` 对应第 5 步。`line` 是从 1 开始的 YAML 行号。`command` 只输出已核对的命令名。`retry` 由外到内记录各层尝试序号。`elapsedMs` 对应一对步骤事件。缺失数据以 `null` 表示。 |
 | 覆盖范围 | `totals.transport` 为能读取通道记录的步骤数。没有可用记录时，对应次数为 `null`。`totals.incomplete` 非零时，次数只覆盖能核对的记录，可能少于实际发生次数。 |
 
 用摘要里的 `stepId` 可在同一尝试的 HTML 末尾加 `#<stepId>` 直接打开对应步骤。JSON 不包含设备号、YAML 参数、原始日志、截图或本机绝对路径。
