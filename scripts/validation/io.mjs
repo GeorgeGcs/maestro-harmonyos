@@ -63,6 +63,30 @@ export async function readBytes(file, limit = 32 * 1024 * 1024) {
   requireValue(bytes.length <= limit, 'Metadata grew beyond its limit.');
   return bytes;
 }
+export function uniqueJson(bytes) {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const value = JSON.parse(text); // Reject invalid syntax and trailing tokens first.
+  // JSON.parse silently replaces duplicate keys. Scan the validated token stream
+  // as well, comparing decoded keys so escaped spellings cannot hide duplicates.
+  const containers = [];
+  for (let cursor = 0; cursor < text.length; cursor++) {
+    const char = text[cursor];
+    if (char === '{' || char === '[') {
+      containers.push(char === '{' ? new Set() : null);
+      requireValue(containers.length <= 64, 'Metadata JSON exceeds the structural limit.');
+    } else if (char === '}' || char === ']') containers.pop();
+    else if (char === '"') {
+      const start = cursor++;
+      while (text[cursor] !== '"') { if (text[cursor] === '\\') cursor++; cursor++; }
+      let next = cursor + 1; while (/\s/.test(text[next] ?? '') && next < text.length) next++;
+      if (text[next] === ':') {
+        const key = JSON.parse(text.slice(start, cursor + 1)), keys = containers.at(-1);
+        requireValue(keys instanceof Set && !keys.has(key), 'Duplicate JSON object key.'); keys.add(key);
+      }
+    }
+  }
+  return value;
+}
 export async function readJson(file) {
   const bytes = await readBytes(file);
   return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), sha256: hash(bytes), path: path.resolve(file) };
