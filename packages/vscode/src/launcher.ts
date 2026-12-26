@@ -167,7 +167,16 @@ export async function checkFlowSyntax(root: string, settings: ToolSettings, file
   throw new Error(`Maestro 语法检查未返回结果（退出码 ${code}）。${output ? syntaxSummary(output) : ''}`);
 }
 
-export interface ReplayInput { yaml?: string; flowPath?: string; env?: readonly string[] }
+export interface ReplayInput {
+  yaml?: string; flowPath?: string; additionalFlows?: readonly string[]; env?: readonly string[];
+  previousAttemptId?: string;
+}
+
+export function replayInputs(input: ReplayInput): string | string[] | undefined {
+  if (!input.additionalFlows?.length) return input.flowPath;
+  if (!input.flowPath) throw new Error('多入口执行缺少首个 Flow。');
+  return [input.flowPath, ...input.additionalFlows];
+}
 export interface ReplayAttempt { artifactsDir: string; attemptDir: string; agent: string; attemptId: string }
 
 export async function replayFlow(root: string, settings: ToolSettings, connection: Connection, yaml: string,
@@ -191,7 +200,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const launch = await javaLaunch(root, settings, ['--device', connection.deviceId, 'test',
     '--test-output-dir', artifactsDir, '--harmonyos-agent-output', agent,
     '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId,
-    ...(input.env ?? []).flatMap(entry => ['-e', entry]), '--', flow], connection);
+    ...(input.env ?? []).flatMap(entry => ['-e', entry]), '--', flow, ...(input.additionalFlows ?? [])], connection);
   if (settings.hostRecordingFfmpeg) {
     if (!path.isAbsolute(settings.hostRecordingFfmpeg) || /[\x00]/.test(settings.hostRecordingFfmpeg)) {
       throw new Error('hostRecordingFfmpeg 需要填写 FFmpeg 可执行文件的绝对路径。');
@@ -204,6 +213,11 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   }
   if (onAttempt) {
     launch.env.MAESTRO_HARMONYOS_INTERACTIVE = '1';
+    if (input.previousAttemptId) {
+      await fs.writeFile(path.join(artifactsDir, 'retest-of.json'), JSON.stringify({
+        schemaVersion: 1, attemptId, previous: input.previousAttemptId,
+      }) + '\n', { flag: 'wx' });
+    }
     await fs.mkdir(agent);
     await onAttempt({ artifactsDir, attemptDir, agent, attemptId });
   }
@@ -276,6 +290,11 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
     const [exitCode] = await Promise.race([completion, aborted]);
     if (spawnError) throw spawnError;
     if (forcedStop) await aborted;
+    if (onAttempt) {
+      await fs.writeFile(path.join(artifactsDir, 'editor-exit.json'),
+        JSON.stringify({ schemaVersion: 1, runId, attemptId, exitCode }) + '\n', { flag: 'wx' })
+        .catch(() => log('未能保存本次进程退出码，历史记录仅可查看。\n'));
+    }
     return { exitCode, artifactsDir, attemptDir };
   } catch (error) {
     if (error === spawnError || forcedStop) throw error;

@@ -14,7 +14,7 @@
 
 **下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.1.md#附件与安装)
 
-源码分支已增加[受影响的 Flow 查询](docs/flow-impact.md)。在 VS Code 选中公共 YAML、脚本或基准图，查看哪些套件入口需要复测，也可以用 `harmonyos-impact` 离线导出引用路径。需要从当前源码构建配套 CLI 和 VSIX。
+源码分支已增加[受影响的 Flow 查询](docs/flow-impact.md)。在 VS Code 选中公共 YAML、脚本或基准图，查看哪些套件入口需要复测，也可以用 `harmonyos-impact` 离线导出引用路径。载入套件后，可从 VS Code 的**测试**侧栏运行。要复测某个失败入口，点**历史失败与复测**，先看原始截图和失败行，再确认当前源码、设备和执行条件。以上功能需要从当前源码构建配套 CLI 和 VSIX。
 
 **v0.2.1 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
 

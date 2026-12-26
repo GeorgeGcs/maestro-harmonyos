@@ -126,7 +126,7 @@ test('stop preserves an existing Flow failure and confirmed release when the CLI
   await fs.writeFile(path.join(attempt.attemptDir, 'result.json'), JSON.stringify({
     protocol: 'maestro.harmonyos.agent', schemaVersion: 1, kind: 'runResult',
     data: { runId: path.basename(path.dirname(attempt.attemptDir)), attemptId: attempt.attemptId, deviceId: 'fixture',
-      cleanup: { state: 'complete' }, status: 'failed', error: { message: 'Flow assertion failed.' } },
+      cleanup: { state: 'complete', errors: [] }, status: 'failed', error: { message: 'Flow assertion failed.' } },
   }));
   await fs.writeFile(path.join(attempt.agent, attempt.attemptId + '.released'), '');
   child.emit('close', 1, null);
@@ -135,6 +135,20 @@ test('stop preserves an existing Flow failure and confirmed release when the CLI
   assert.equal(run.status, '失败');
   assert.equal(run.releaseConfirmed, true);
   assert.equal(run.failureReason, 'Flow assertion failed.');
+  assert.ok(await run.canRepeat());
+  const marker = path.join(attempt.agent, attempt.attemptId + '.released');
+  await fs.writeFile(marker, 'unverified');
+  assert.equal(await run.canRepeat(), false);
+  await fs.writeFile(marker, '');
+  const record = path.join(attempt.attemptDir, 'result.json');
+  const edited = JSON.parse(await fs.readFile(record, 'utf8'));
+  edited.data.cleanup.errors = ['missing receipt'];
+  await fs.writeFile(record, JSON.stringify(edited));
+  assert.equal(await run.canRepeat(), false);
+  edited.data.cleanup.errors = [];
+  edited.data.status = 'passed';
+  await fs.writeFile(record, JSON.stringify(edited));
+  assert.equal(await run.canRepeat(), false);
 });
 
 test('a missing Java executable fails before device use and allows rerun', async t => {

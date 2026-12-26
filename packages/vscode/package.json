@@ -119,6 +119,10 @@
         "command": "harmonyosRecorder.exportImpact",
         "title": "HarmonyOS: 导出影响分析清单",
         "icon": "$(export)"
+      },
+      {
+        "command": "harmonyosRecorder.history",
+        "title": "HarmonyOS: 查看历史失败并复测"
       }
     ],
     "menus": {
@@ -158,6 +162,10 @@
           "command": "harmonyosRecorder.exportImpact",
           "when": "view == harmonyosRecorder.impact",
           "group": "navigation@3"
+        },
+        {
+          "command": "harmonyosRecorder.history",
+          "when": "view == harmonyosRecorder.impact"
         }
       ]
     },

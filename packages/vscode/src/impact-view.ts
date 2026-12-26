@@ -226,6 +226,15 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
     await vscode.window.showTextDocument(uri, { selection: new vscode.Range(pos, pos) });
   }
 
+  async verify(state: LoadedSuites, signal?: AbortSignal) {
+    if (this.ready() !== state) throw new Error('套件选择已变更，请重新确认。');
+    const latest = await inspectImpact(state.folder.uri.fsPath, this.tools(state.folder.uri), state.query, signal);
+    if (JSON.stringify(latest) !== JSON.stringify(state.report) || this.ready() !== state) {
+      this.invalidate(state);
+      throw new Error('入口、配置或依赖关系已变更，请刷新套件。');
+    }
+  }
+
   async checkAffected() {
     const state = this.ready();
     const overview = impactSummary(state.report);

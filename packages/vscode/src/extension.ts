@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
-import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, suiteInputs, ToolSettings } from './launcher';
+import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, replayInputs, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
 import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
@@ -17,14 +17,17 @@ import { previewSelectors } from './selector-preview';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
+import { FlowTesting, PlannedRun } from './flow-testing';
+import { reviewRun, failureSelection } from './run-review';
 import { ImpactView } from './impact-view';
 import { collectFlowFiles } from './flow-dependencies';
 import { documentFileKey, matchesDocumentPath, pathKey } from './file-path';
 
 let recorder: Recorder | undefined;
-export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
+export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number }; getFlowCounts(): { suites: number; entries: number } } {
   recorder = new Recorder(context);
-  context.subscriptions.push(recorder.impact,
+  context.subscriptions.push(recorder.impact, recorder.tests,
+    vscode.commands.registerCommand('harmonyosRecorder.history', () => recorder!.handle(() => recorder!.tests.history())),
     vscode.commands.registerCommand('harmonyosRecorder.impact', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
       recorder!.handle(() => recorder!.impact.show(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined))),
     vscode.commands.registerCommand('harmonyosRecorder.loadSuites', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
@@ -46,7 +49,7 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
   for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
     context.subscriptions.push(vscode.commands.registerCommand(`harmonyosRecorder.${name}`, () => recorder!.handle(action)));
   }
-  return { getStatus: () => recorder!.status() };
+  return { getStatus: () => recorder!.status(), getFlowCounts: () => recorder!.tests.counts() };
 }
 export async function deactivate(): Promise<void> { await recorder?.shutdown(); recorder = undefined; }
 
@@ -108,6 +111,7 @@ class Recorder implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private bridge: BridgeClient | undefined;
   private run?: InteractiveRun;
+  private readonly plans = new WeakMap<InteractiveRun, PlannedRun>();
   private runTask?: Promise<void>;
   private evidenceLinks: ReplayEvidenceLink[] = [];
   private evidenceRequest = 0;
@@ -121,6 +125,7 @@ class Recorder implements vscode.Disposable {
   private preparationCancelled = false;
   private preparingInputs?: AbortController;
   readonly impact = new ImpactView(uri => this.settings(uri), uris => this.checkSelected(uris));
+  readonly tests = new FlowTesting(this.impact, request => this.startPlanned(request), link => this.openLink(link));
   private disposed = false;
   private readonly activeLine = vscode.window.createTextEditorDecorationType({
     isWholeLine: true, backgroundColor: new vscode.ThemeColor('editor.stackFrameHighlightBackground'),
@@ -596,41 +601,101 @@ class Recorder implements vscode.Disposable {
         filters: { YAML: ['yaml', 'yml'] }, openLabel: '选择 YAML 或套件目录',
       });
       if (selected?.[0]?.scheme !== 'file') return;
-      const flowPath = selected[0].fsPath;
-      const tools = this.settings();
-      await assertSavedFlowInputs(flowPath, { root, tools }, this.preparingInputs?.signal);
-      if (this.preparationCancelled || this.disposed) return;
-      const config = vscode.workspace.getConfiguration('harmonyosRecorder');
-      const previous = this.session.state.connected ? this.session.replayConnection : undefined;
-      let deviceId = previous?.deviceId;
-      if (!deviceId) {
-        const discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
-        try {
-          const devices = parseDevices(await discovery.request('devices'));
-          if (!devices.length) throw new Error('未找到设备，请检查 HDC 和 USB 调试授权。');
-          deviceId = (await vscode.window.showQuickPick(devices.map(device => device.id), { placeHolder: '选择运行设备' })) || undefined;
-        } finally { await discovery.dispose(); }
-      }
-      if (!deviceId) return;
-      const env = config.get<string[]>('flowEnvironment', []);
-      if (!Array.isArray(env) || env.some(entry => typeof entry !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*=[^\0]*$/.test(entry))) {
-        throw new Error('flowEnvironment 必须是 NAME=VALUE 格式的字符串数组。');
-      }
-      const connection: Connection = { deviceId: deviceId!, appId: '', abilityName: config.get<string>('abilityName', '').trim() || undefined,
-        moduleName: config.get<string>('moduleName', '').trim() || undefined, artifactsDir: root };
-      return { root, tools, connection, input: { flowPath, env: [...env] } };
+      return this.flowRequest(root, [selected[0].fsPath]);
     });
   }
+
+  private async flowRequest(root: string, files: string[], device?: string): Promise<RunRequest | undefined> {
+    const uri = vscode.Uri.file(root);
+    const tools = this.settings(uri);
+    const [flowPath, ...additionalFlows] = files;
+    if (!flowPath) throw new Error('没有选中的可运行 Flow。');
+    await assertSavedFlowInputs(files.length === 1 ? flowPath : files, { root, tools }, this.preparingInputs?.signal);
+    if (this.preparationCancelled || this.disposed) return;
+    const config = vscode.workspace.getConfiguration('harmonyosRecorder', uri);
+    const previous = this.session.state.connected ? this.session.replayConnection : undefined;
+    let deviceId = previous?.deviceId;
+    if (device && deviceId && device !== deviceId) throw new Error('当前录制设备和目标设备不同，请先断开录制会话。');
+    if (!deviceId) {
+      const discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
+      try {
+        const devices = parseDevices(await discovery.request('devices'));
+        if (!devices.length) throw new Error('未找到设备，请检查 HDC 和 USB 调试授权。');
+        if (device && !devices.some(item => item.id === device)) throw new Error('原设备未连接，已取消复测。');
+        deviceId = device ?? await vscode.window.showQuickPick(devices.map(item => item.id), { placeHolder: '选择运行设备' });
+      } finally { await discovery.dispose(); }
+    }
+    if (!deviceId) return;
+    if (this.run?.request.connection.deviceId === deviceId && !await this.run.canReuseDevice()) {
+      throw new Error('未确认上一轮设备释放，无法运行。请先核对设备会话。');
+    }
+    const env = config.get<string[]>('flowEnvironment', []);
+    if (!Array.isArray(env) || env.some(entry => typeof entry !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*=[^\0]*$/.test(entry))) {
+      throw new Error('flowEnvironment 必须是 NAME=VALUE 格式的字符串数组。');
+    }
+    const connection: Connection = { deviceId, appId: '', abilityName: config.get<string>('abilityName', '').trim() || undefined,
+      moduleName: config.get<string>('moduleName', '').trim() || undefined, artifactsDir: root };
+    return { root, tools, connection, input: { flowPath, additionalFlows, env: [...env] } };
+  }
+
+  private async startPlanned(plan: PlannedRun): Promise<InteractiveRun | undefined> {
+    this.trusted();
+    const { state, selection, token, previous } = plan;
+    const root = state.folder.uri.fsPath;
+    if (selection.partial && !previous) {
+      const answer = '确认独立执行';
+      const choice = await vscode.window.showWarningMessage('仅运行选中的 ' + selection.entries.length + ' 个入口？', {
+        modal: true, detail: '请确认这些用例不需要其他入口准备状态。含录屏的用例仍会录屏。\n' +
+          selection.entries.slice(0, 8).join('\n'),
+      }, answer);
+      if (choice !== answer) return;
+    }
+    if (token?.isCancellationRequested) return;
+    if (this.busy) throw new Error('请等待当前操作完成。');
+    const original = this.run;
+    const cancel = token?.onCancellationRequested(() => { void this.stop().catch(error => this.output.appendLine(errorMessage(error))); });
+    try {
+      await this.prepare(async () => {
+        const signal = this.preparingInputs?.signal;
+        await this.impact.verify(state, signal);
+        if (previous) {
+          const checked = await reviewRun(root, previous.attempt);
+          if (checked.inputHash !== previous.inputHash || checked.deviceId !== previous.deviceId ||
+              checked.attempt.attemptId !== previous.attempt.attemptId) throw new Error('原报告已变化，取消复测。');
+          const current = failureSelection(root, state.report.suites, checked, selection.entries[0]);
+          if (JSON.stringify(current) !== JSON.stringify(selection)) throw new Error('复测范围已改变。');
+        }
+        const request = await this.flowRequest(root, selection.files.map(f => path.resolve(root, f)), plan.deviceId);
+        if (!request || token?.isCancellationRequested) return;
+        if (state.stale) throw new Error('套件已变更，请刷新后重试。');
+        if (previous) request.input.previousAttemptId = previous.attempt.attemptId;
+        return request;
+      }, root, () => {
+        if (state.stale || token?.isCancellationRequested) throw new Error('已取消或套件已变化，未启动执行。');
+      });
+      if (!this.run || this.run === original) return;
+      this.plans.set(this.run, { state, selection, deviceId: this.run.request.connection.deviceId, previous });
+      return this.run;
+    } finally { cancel?.dispose(); }
+  }
+
   async rerun(): Promise<void> {
     const previous = this.run;
-    if (!previous || !await previous.canReuseDevice() || previous !== this.run) throw new Error('未确认上一轮设备已释放或未启动，无法重跑。');
+    if (!previous || !await previous.canRepeat() || previous !== this.run) throw new Error('未确认上一轮结果或设备释放，无法重跑。');
+    const plan = this.plans.get(previous);
+    if (plan) {
+      if (plan.state.stale) throw new Error('原套件已变化，请刷新后重新选择要运行的入口。');
+      await this.startPlanned(plan);
+      return;
+    }
     const request = previous.request;
     await this.prepare(async () => {
-      if (request.input.flowPath) await assertSavedFlowInputs(request.input.flowPath, request, this.preparingInputs?.signal);
-      return request;
+      const inputs = replayInputs(request.input);
+      if (inputs) await assertSavedFlowInputs(inputs, request, this.preparingInputs?.signal);
+      return { ...request, input: { ...request.input, previousAttemptId: previous.attempt?.attemptId } };
     });
   }
-  private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>): Promise<void> {
+  private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>, preferredRoot?: string, verify?: () => void): Promise<void> {
     if (this.busy) throw new Error('请等待当前操作完成。');
     this.open();
     this.preparingRun = true;
@@ -638,7 +703,7 @@ class Recorder implements vscode.Disposable {
     this.preparingInputs = new AbortController();
     this.render();
     try {
-      const request = await makeRequest(await this.workspaceRoot());
+      const request = await makeRequest(preferredRoot ?? await this.workspaceRoot());
       if (!request || this.preparationCancelled || this.disposed) return;
       await this.recoverTouch(request.root, request.tools, request.connection.deviceId);
       await this.session.disconnect();
@@ -651,8 +716,11 @@ class Recorder implements vscode.Disposable {
       this.run = run;
       this.clearEvidence();
       this.highlightRequest = '';
-      const { flowPath } = request.input;
-      this.runTask = run.execute(flowPath ? signal => assertSavedFlowInputs(flowPath, request, signal) : undefined);
+      const inputs = replayInputs(request.input);
+      this.runTask = run.execute(inputs ? async signal => {
+        await assertSavedFlowInputs(inputs, request, signal);
+        verify?.();
+      } : undefined);
     } catch (error) {
       if (!(this.preparationCancelled && error instanceof Error && error.name === 'AbortError')) throw error;
     } finally { this.preparingInputs = undefined; this.preparingRun = false; this.render(); }
@@ -763,6 +831,9 @@ class Recorder implements vscode.Disposable {
     if (request !== this.evidenceRequest || typeof index !== 'number' || !Number.isInteger(index)) return;
     const picked = this.evidenceLinks[index];
     if (!picked || this.busy) return;
+    await this.openLink(picked);
+  }
+  private async openLink(picked: ReplayEvidenceLink) {
     const uri = vscode.Uri.file(picked.file);
     if (picked.offset === undefined) {
       if (picked.sha256 && /\.(?:txt|log|json)$/i.test(picked.file)) {
@@ -893,6 +964,7 @@ class Recorder implements vscode.Disposable {
       case 'save': await this.save(); return;
       case 'replay': await this.replay(); return;
       case 'runFile': await this.pickFlow(); return;
+      case 'history': await this.tests.history(); return;
       case 'rerun': await this.rerun(); return;
       case 'runPreview':
         if (this.run?.active && typeof message.enabled === 'boolean') {
@@ -955,7 +1027,7 @@ class Recorder implements vscode.Disposable {
 <section class="flow"><h2>真机触摸录制</h2><div class="row"><button id="startTouch">开始录制</button><button id="stopTouch">停止并生成 YAML</button><button id="checkTouchSyntax">检查录制 YAML</button><button id="replayTouch">回放触摸流程</button></div>
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">
-<button id="runFile">运行 YAML 或套件</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
+<button id="runFile">运行 YAML 或套件</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
 <button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
 <p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
 <details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>

@@ -65,6 +65,22 @@ export class InteractiveRun {
     return this.notStarted;
   }
 
+  private async released(data: Record<string, unknown>, attempt: ReplayAttempt): Promise<boolean> {
+    if (!object(data.cleanup) || data.cleanup.state !== 'complete' || !Array.isArray(data.cleanup.errors) || data.cleanup.errors.length) return false;
+    const file = await localFile(attempt.agent, attempt.attemptId + '.released');
+    return !!file && await boundedRead(file, 0).then(bytes => bytes.length === 0, () => false);
+  }
+
+  async canRepeat(): Promise<boolean> {
+    if (this.status === '结果未确认') return false;
+    if (!await this.canReuseDevice()) return false;
+    if (!this.attempt || this.notStarted) return true;
+    const data = await record(this.attempt.attemptDir, 'result.json', 'runResult').catch(() => undefined);
+    return matchesAttempt(data, this.attempt, this.request.connection.deviceId) &&
+      ((this.status === '通过' && data.status === 'passed') || (this.status === '失败' && data.status === 'failed') ||
+        (this.status === '已停止' && data.status === 'cancelled')) && await this.released(data, this.attempt);
+  }
+
   async execute(verifyBeforeLaunch?: (signal: AbortSignal) => Promise<void>): Promise<void> {
     try {
       const { root, tools, connection, input } = this.request;
@@ -87,17 +103,16 @@ export class InteractiveRun {
       const attempt = this.attempt!;
       const data = await record(attempt.attemptDir, 'result.json', 'runResult');
       const matching = matchesAttempt(data, attempt, connection.deviceId);
-      this.releaseConfirmed = matching && object(data.cleanup) && data.cleanup.state === 'complete' &&
-        !!await localFile(attempt.agent, `${attempt.attemptId}.released`);
+      this.releaseConfirmed = matching && await this.released(data, attempt);
       this.notStarted = matching && !this.releaseConfirmed && !this.observedSession && await verifiedNotStarted(attempt, data);
       this.failure = matching && typeof data.failedStepId === 'string' ? this.trace!.failureStep(data.failedStepId) : undefined;
       if (matching && object(data.error) && typeof data.error.message === 'string') {
         this.failureReason = data.error.message.slice(0, 1200);
       }
       if (!matching) this.status = '结果未确认';
-      else if (data.status === 'cancelled') this.status = '已停止';
+      else if (data.status === 'cancelled' && result.exitCode === 1) this.status = '已停止';
       else if (data.status === 'passed' && result.exitCode === 0) this.status = '通过';
-      else if (data.status === 'failed' || data.status === 'blocked') this.status = '失败';
+      else if (data.status === 'failed' && result.exitCode === 1 || data.status === 'blocked') this.status = '失败';
       else this.status = '结果未确认';
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

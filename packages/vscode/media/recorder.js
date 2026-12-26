@@ -38,7 +38,8 @@
     element('replayTouch').disabled = state.busy || !state.touch?.canReplay;
     element('checkTouchSyntax').disabled = !state.touch?.canReplay;
     element('runArtifacts').disabled = !state.run?.artifacts;
-    element('rerun').disabled = state.busy || !(state.run?.release || state.run?.notStarted);
+    element('history').disabled = state.busy;
+    element('rerun').disabled = state.busy || state.run?.status === '结果未确认' || !(state.run?.release || state.run?.notStarted);
     element('runPreview').disabled = !state.run?.active || !state.run.canPreview || state.run.status === '正在停止';
     element('runEvidence').hidden = !state.run?.artifacts || state.run.active || state.run.status === '通过';
     element('exportEvidence').hidden = !state.canExportEvidence;
@@ -144,7 +145,7 @@
       snapshotId: state.snapshot?.snapshotId, nodeId: selectedNode.nodeId, yaml: selectorPreview.selected.yaml,
     });
   });
-  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'rerun', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax', 'saveBaseline']) element(id).addEventListener('click', () => send(id));
+  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'rerun', 'history', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax', 'saveBaseline']) element(id).addEventListener('click', () => send(id));
   element('runPreview').addEventListener('change', event => send('runPreview', { enabled: event.currentTarget.checked }));
   element('runArtifacts').addEventListener('click', () => send('artifacts'));
   element('runEvidence').addEventListener('click', () => send('replayFailure'));

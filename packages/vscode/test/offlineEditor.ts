@@ -79,6 +79,8 @@ async function testImpactEditor(workspace: string, header: string) {
   }
   const listed = await vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>('harmonyosRecorder.loadSuites', suites);
   assert.equal(listed?.suites.length, 2, 'The packaged extension must accept a multi-directory selection');
+  const api = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder')!.exports;
+  assert.deepEqual(api.getFlowCounts(), { suites: 2, entries: 2 });
   const get = () => vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>('harmonyosRecorder.impact', [child]);
   const report = await get();
   assert.deepEqual(report.suites.map(s => s.entries[0].affected), [true, true]);
@@ -89,10 +91,13 @@ async function testImpactEditor(workspace: string, header: string) {
   await vscode.commands.executeCommand('harmonyosRecorder.checkImpact');
   const editor = await vscode.window.showTextDocument(child);
   assert.ok(await editor.edit(builder => builder.insert(new vscode.Position(0, 0), '# unsaved\n')));
+  assert.deepEqual(api.getFlowCounts(), { suites: 0, entries: 0 }, 'stale suites must be removed from Testing');
   assert.equal(await get(), undefined, 'Unsaved dependencies must not produce a current impact result');
   assert.ok(await editor.document.save());
   const fresh = await get();
   assert.equal(fresh.suites.length, 2);
+  assert.deepEqual(api.getFlowCounts(), { suites: 2, entries: 2 });
+  console.log('PASS: native Testing entries update on reload and disappear on a dirty child.');
   console.log('PASS: packaged impact preview distinguishes same names, jumps to the reference and rejects unsaved input.');
 }
 
