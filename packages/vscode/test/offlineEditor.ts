@@ -66,6 +66,40 @@ export async function testOfflineEditor(workspace: string) {
   console.log('PASS: multi-file diagnostics, per-line positions, suite checks, dynamic warnings and stale child removal.');
   await testImpactEditor(workspace, header);
   await testBatchEditor(folder, header, problems);
+  await testCalibrationEditor(workspace, folder, extension.extensionUri);
+
+}
+
+async function testCalibrationEditor(workspace: string, folder: string, extension: vscode.Uri) {
+  const packaged = (name: string) => require(path.join(extension.fsPath, 'dist', 'src', name + '.js'));
+  const { inspectCalibration }: typeof import('../src/launcher') = packaged('launcher');
+  const { calibrationQuery }: typeof import('../src/visual-calibration') = packaged('visual-calibration');
+  const { showCalibration }: typeof import('../src/calibration-view') = packaged('calibration-view');
+  const { PNG } = require('pngjs');
+  const settings = { cliDirectory: process.env.MAESTRO_TEST_CLI_DIRECTORY!, javaPath: '', hdcPath: path.join(folder, 'no-hdc') };
+  const files = ['基准.png', '正常 & 稳定.png', '切换.png', '不同尺寸.png'].map(name => path.join(folder, name));
+  for (const [i, file] of files.entries()) {
+    const image = new PNG({ width: 10, height: i === 3 ? 11 : 10 });
+    image.data.fill(255);
+    image.data.fill(0, 0, i * 5 * 4);
+    await fs.writeFile(file, PNG.sync.write(image));
+  }
+  const query = calibrationQuery(workspace, files[0], [files[1]], [files[2]], 95);
+  const data = await inspectCalibration(workspace, settings, query);
+  assert.ok(data.currentSeparates);
+  assert.deepEqual(data.range, { lowerExclusive: 90, upperInclusive: 95 });
+  assert.deepEqual(data.samples.map(s => s.differentPixels), [5, 10]);
+  const panel = showCalibration(extension, data);
+  try {
+    assert.match(panel.webview.html, /正常 &amp; 稳定.png/);
+    assert.match(panel.webview.html, /90% &lt; 阈值 ≤ 95%/);
+    assert.equal(panel.webview.html.split('data:image/png;base64,').length, 3);
+    for (const name of ['calibration.css', 'calibration.js']) await fs.access(path.join(extension.fsPath, 'media', name));
+    assert.ok((await vscode.commands.getCommands(true)).includes('harmonyosRecorder.calibrate'));
+  } finally { panel.dispose(); }
+  await assert.rejects(inspectCalibration(workspace, settings,
+    calibrationQuery(workspace, files[0], [files[1]], [files[3]], 95)), /不同尺寸.png.*10x11.*10x10/);
+  console.log('PASS: offline calibration uses the packaged CLI, reports both masks and rejects size mismatch.');
 }
 
 async function testImpactEditor(workspace: string, header: string) {

@@ -343,6 +343,8 @@ v0.2.0 发行附件使用上游 2.12.0，`check-syntax` 每次检查一个文件
 
 使用 v0.2.0 或更新版 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
 
+使用当前源码构建的 CLI 和 VSIX 时，修改公共文件后可先[查询受影响的入口并选择复测](flow-impact.md)。视觉断言漏检或误报时，可以[离线校准阈值](visual-calibration.md)。
+
 ## 首次运行预检
 
 在仓库根目录或便携包的 `source` 目录执行。使用源码构建的默认位置时可省略 `--cli-dir`。

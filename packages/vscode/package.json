@@ -84,6 +84,10 @@
         "title": "HarmonyOS: 将 PNG 另存为视觉基准"
       },
       {
+        "command": "harmonyosRecorder.calibrate",
+        "title": "HarmonyOS: 校准视觉断言阈值"
+      },
+      {
         "command": "harmonyosRecorder.checkReadiness",
         "title": "HarmonyOS: 检查运行环境"
       },

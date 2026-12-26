@@ -9,6 +9,7 @@ import { Connection, object, parseDevices, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
 import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
 import { saveBaseline } from './visual-baseline';
+import { pickCalibration } from './calibration-view';
 import { InteractiveRun, RunRequest } from './interactive-run';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
@@ -45,6 +46,7 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
     (uri?: vscode.Uri | vscode.Uri[], selection?: vscode.Uri[]) => recorder!.handle(() =>
       recorder!.checkSelected(Array.isArray(uri) ? uri : selection?.length ? selection : uri ? [uri] : undefined))));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkReadiness', () => recorder!.handle(() => recorder!.checkReadiness())));
+  context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.calibrate', () => recorder!.handle(() => recorder!.calibrate())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.saveBaseline', () => recorder!.handle(() => recorder!.pickBaseline())));
   for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
     context.subscriptions.push(vscode.commands.registerCommand(`harmonyosRecorder.${name}`, () => recorder!.handle(action)));
@@ -775,6 +777,9 @@ class Recorder implements vscode.Disposable {
     this.evidenceLinks = [];
     void this.panel?.webview.postMessage({ type: 'clearEvidence' });
   }
+  async calibrate(): Promise<void> {
+    await pickCalibration(this.context, uri => this.settings(uri));
+  }
   async pickBaseline(): Promise<void> {
     const filters = { PNG: ['png'] };
     const selected = await vscode.window.showOpenDialog({
@@ -959,6 +964,7 @@ class Recorder implements vscode.Disposable {
       case 'stopTouch': await this.stopTouch(); return;
       case 'replayTouch': await this.replayTouch(); return;
       case 'checkSyntax': await this.checkSyntax(); return;
+      case 'calibrate': await this.calibrate(); return;
       case 'saveBaseline': await this.pickBaseline(); return;
       case 'checkTouchSyntax': await this.checkSyntax(this.touchFlow?.input.flowPath); return;
       case 'save': await this.save(); return;
@@ -1028,7 +1034,7 @@ class Recorder implements vscode.Disposable {
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">
 <button id="runFile">运行 YAML 或套件</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
-<button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
+<button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><button id="calibrate" class="secondary">校准视觉断言阈值</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
 <p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
 <details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>
 <section id="stepEvidence" hidden aria-labelledby="evidenceHeading"><h3 id="evidenceHeading">步骤证据</h3><p id="evidenceReason"></p>

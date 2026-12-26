@@ -252,6 +252,8 @@ maestro --platform harmonyos harmonyos-check --format json -- login.yaml
 
 **留白会影响匹配率。** 同样切换页签，API 22 模拟器匹配率为 92.28%，API 26 平板为 97.82%。平板上的页签更宽，默认 95% 仍会通过。对这个稳定控件，将 `thresholdPercentage` 调到 99% 就能检出变化。切回原页签后，平板在 100% 阈值下通过。[查看平板对照结果](docs/progress/2026-12-23-flow-check-visual.md#平板阈值对照)
 
+源码分支提供[视觉断言校准](docs/visual-calibration.md)。在 VS Code 里选一张基准图，再选正常和已知变更的样本，调整阈值就能看到哪些图会误报、哪些会漏检。两组匹配率重叠时会提示无法区分。CLI 也可以用 `harmonyos-calibrate` 离线复核。
+
 报告会分别保留首次执行与重试时的画面。要接受新的设计效果，在 VS Code 里选择“将 PNG 另存为视觉基准”，确认后再更新图片。
 
 ### 从运行报告定位问题

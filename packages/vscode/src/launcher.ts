@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
+import { CalibrationQuery, parseCalibration } from './visual-calibration';
 import { ImpactQuery, parseImpact } from './flow-impact';
 import { parseSuiteInputs } from './flow-dependencies';
 import { pathKey } from './file-path';
@@ -91,6 +92,13 @@ async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSig
       else resolve(inspected(code, stdout(), stderr()));
     });
   });
+}
+
+export async function inspectCalibration(root: string, settings: ToolSettings, query: CalibrationQuery, signal?: AbortSignal) {
+  const launch = await javaLaunch(root, settings, ['harmonyos-calibrate', '--root', root, '--diffs',
+    '--baseline=' + query.baseline, '--threshold=' + query.threshold,
+    ...query.normal.map(s => '--normal=' + s), ...query.changed.map(f => '--changed=' + f)]);
+  return parseCalibration(await inspectInput(launch, 12 * 1024 * 1024, signal), query);
 }
 
 export async function inspectImpact(root: string, settings: ToolSettings, query: ImpactQuery, signal?: AbortSignal) {

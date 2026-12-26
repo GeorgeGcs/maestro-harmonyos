@@ -1,0 +1,25 @@
+body { color: var(--vscode-foreground); background: var(--vscode-editor-background); line-height: 1.55; }
+main { max-width: 1050px; margin: 28px auto; padding: 0 6px 28px; }
+h1 { font-size: 1.55rem; font-weight: 500; margin-bottom: .35em; }
+h2 { font-size: 1rem; margin: 0; }
+p { margin: .5em 0; color: var(--vscode-descriptionForeground); }
+section { padding: 15px 20px; margin: 24px 0; border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-textCodeBlock-background); }
+.range { font-size: 1.25rem; color: var(--vscode-foreground); font-variant-numeric: tabular-nums; }
+form { display: flex; align-items: center; flex-wrap: wrap; gap: .7em; }
+input, button { color: var(--vscode-input-foreground); background: var(--vscode-input-background); padding: 6px 9px; border: 1px solid var(--vscode-input-border, transparent); border-radius: 3px; font: inherit; }
+input { width: 11em; }
+button { cursor: pointer; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.scroll { overflow-x: auto; margin: 18px 0; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+td, th { padding: 12px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
+th, .outcome, summary { white-space: nowrap; }
+code { overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family); }
+td code { color: var(--vscode-descriptionForeground); }
+td:first-child { min-width: 9em; max-width: 22em; }
+td:last-child { min-width: 6em; }
+#result, .outcome { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); font-weight: 600; }
+#result.incorrect, .incorrect { color: var(--vscode-errorForeground); }
+summary { color: var(--vscode-textLink-foreground); cursor: pointer; }
+img { display: block; margin-top: 8px; max-width: min(45vw, 440px); max-height: 55vh; border: 1px solid var(--vscode-focusBorder); image-rendering: pixelated; }
