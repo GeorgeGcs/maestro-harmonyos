@@ -43,6 +43,8 @@ sourceSets.main {
 }
 
 dependencies {
+    // StepTransport follows coroutine context across dispatcher switches.
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.jackson.core.databind)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.square.okio.jvm)

@@ -25,13 +25,15 @@
 | `-Group` | 范围 | 额外准备 |
 | --- | --- | --- |
 | `All`（默认） | 下列六组，顺序运行 | 所有对应依赖 |
-| `Jvm` | 客户端、YAML 集成、CLI 协议与持久会话，以及公共录屏产物生命周期测试 | JDK 17、Git Bash、Gradle 8.13、完整本地依赖缓存、已校验 simulator 缓存；固定上游已应用当前补丁 |
+| `Jvm` | 先独立编译 `host-tests` 和它的测试，再运行完整工程的客户端、YAML、CLI、会话和录屏测试 | JDK 17、Git Bash、Gradle 8.13、两个工程的本地依赖缓存、已校验 simulator 缓存。固定上游已应用当前补丁 |
 | `Agent` | 全部 Node 客户端测试及真实 Maestro parser 检查 | JDK 17、当前完整 CLI |
 | `Recovery` | 清理隔离、维护、CI 归档与 PowerShell 核销 | JDK 17、当前与原版完整 CLI、Git Bash |
 | `Scripts` | Node 脚本、runner、矩阵、验证计划及 CI 包装 | JDK 17、Git，PowerShell 7 |
 | `Schemas` | 录屏、retry、维护与清理隔离格式；真实 JVM 成功和 CLI 阻塞响应 | JDK 17、当前完整 CLI、Git Bash |
 | `VSCode` | 编译与扩展单元测试 | 已安装扩展 npm 依赖、Node 附带的 npm |
 | `ExtensionHost`（单独选择） | 真实编辑器的隔离扩展宿主测试 | 扩展 npm 依赖，另传 `-CodePath` 指定现有编辑器 |
+
+完整 CLI 能编译时，独立的 `host-tests` 仍可能缺少依赖。该工程直接使用部分上游源码，依赖由自己的 Gradle 配置声明。新增驱动依赖时，请从固定上游的版本目录引用同一项。首次为该工程准备缓存可运行 `./scripts/test-host.ps1`。主机套件中的 `standalone-test-classes` 只编译，测试数量不重复累加。旧分发包的选择见[恢复兼容性检查](../docs/cleanup-fence-recovery.md#复跑主机兼容性检查)。
 
 可选择一组，例如 `-Group Agent`，或在 PowerShell 调用中选择多组，例如 `-Group Agent,Recovery,Schemas`。`All` 不包含编辑器宿主、真实 FFmpeg 视频检查或任何设备验证；这些范围不能从主机汇总推断为已通过。先加 `-CheckOnly` 会检查依赖并保存执行计划，状态为 `ready`，不计测试通过。
 
