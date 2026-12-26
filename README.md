@@ -1,27 +1,27 @@
 # Maestro HarmonyOS
 
-[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.1 发行说明](docs/releases/0.2.1.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.2 发行说明](docs/releases/0.2.2.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**v0.2.1 发行包已核验** · [构建提交 `eccee4e`](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/commit/eccee4ecb1ce0dc547fbc1cf2ed096d3ee40ece9) · [升级与安装](docs/releases/0.2.1.md) · [测试记录与校验值](docs/progress/2026-12-26-flow-workspace.md) · [运行报告示例](#从运行报告定位问题)
+**v0.2.2** · [下载 CLI、VSIX 和便携包](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.2) · [升级与安装](docs/releases/0.2.2.md#附件与安装) · [功能验证记录](docs/progress/2026-12-27-flow-impact.md) · [运行报告示例](#从运行报告定位问题)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
-**从 v0.2.0 升级时，请一起更新 CLI、主机脚本和 VS Code 插件。** 在资源管理器多选 Flow 后，可以一次检查全部入口。公共登录步骤拼错时，“问题”面板标出子文件的行列，并列出受影响的入口。按 F12 可以打开引用，按 `Ctrl+.` 查看拼写修正建议。
+**从 v0.2.1 升级，请同时更新 CLI 和 VS Code 插件。** 改了公共登录步骤，可以先查出哪些用例引用它。回归失败后，在编辑器里打开执行时的 YAML、截图和日志，修正后再复测。原始报告会保留。
 
 工具运行在开发或测试电脑上，测试应用需提前安装，无需引入 ArkTS/HAR 运行依赖。本项目是独立社区适配项目，与 Maestro 上游及操作系统厂商不存在官方隶属关系。
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.1.md#附件与安装)
+**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.2.md#附件与安装)
 
-源码分支已增加[受影响的 Flow 查询](docs/flow-impact.md)。在 VS Code 选中公共 YAML、脚本或基准图，查看哪些套件入口需要复测，也可以用 `harmonyos-impact` 离线导出引用路径。载入套件后，可从 VS Code 的**测试**侧栏运行。要复测某个失败入口，点**历史失败与复测**，先看原始截图和失败行，再确认当前源码、设备和执行条件。以上功能需要从当前源码构建配套 CLI 和 VSIX。
+**改了一个子 Flow，哪些入口要重跑？** 例如修改 ComponentCollection 的 `common/home.yaml`，会影响 5 个普通入口和 4 个录屏入口。在 VS Code 右键选择 **查看受影响的 Flow** 可以沿引用路径跳到调用行，也可以用 `harmonyos-impact` 离线导出清单。[载入套件、从测试侧栏运行和复测失败入口](docs/flow-impact.md)
 
-**v0.2.1 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
+**v0.2.2 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 26 日 18:42，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 27 日 01:38，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -29,6 +29,8 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 
 | 项目 | 状态 | 验证依据 |
 | --- | --- | --- |
+| v0.2.2 复测范围 | **5 个套件、16 个入口** | 与原执行规划逐个核对，4 个文件分别影响 9、2、2、5 个入口。代码工坊的 `find-below.yaml` 保留 4 条引用路径，合并为 2 个入口。[检查方法](docs/flow-impact.md) |
+| v0.2.2 测试侧栏 | **失败定位到第 4 行，单独复测通过** | API 22 模拟器上，首次运行、故意切错页签、修正后复测、主动停止和释放后重跑均符合预期。5 次均确认释放。离线校准与设备报告得到相同的差异图。[功能验证与限制](docs/progress/2026-12-27-flow-impact.md) |
 | v0.2.1 批量语法检查 | **86.87 秒降至 2.42 秒** | 同机同版 CLI，对 49 份示例交替测 3 组。以逐份启动的中位数为基准，批量检查耗时减少 **97.2%**。包含 JVM 启动与 JSON 核对，不含设备执行和 JUnit 写盘。[原始计时](docs/progress/2026-12-26-flow-workspace.md#49-份示例的检查耗时) |
 | v0.2.1 编辑与检查 | **共享错误可追溯** | 多个入口引用同一处错误时，VS Code 合并显示并保留来源，JUnit 按入口报告。发行 VSIX 在隔离宿主完成 12 项检查，含 F12 跳转、拼写修正和保存后复查。[操作示例](docs/flow-check.md#批量检查与报告) |
 | v0.2.1 发行验证 | **主机 1,979 项通过** | 另有 4 项平台排除。便携包 586 个文件核验通过，201 个 CLI 文件与独立包逐个一致。API 22 模拟器执行 6 次，5 次通过，1 次按预期检出 4,390 个变化像素，6 次均已释放。[Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/51932713337) · [验证与摘要](docs/progress/2026-12-26-flow-workspace.md) |
@@ -179,7 +181,7 @@ node examples/hmos-code-lab/prepare.mjs
 
 ## 跑一个 Flow
 
-先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.1 安装说明](docs/releases/0.2.1.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
+先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.2 安装说明](docs/releases/0.2.2.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
 
 使用便携包时，先在解压根目录打开 PowerShell。没有连接设备也可以核对 CLI 和示例文件：
 
@@ -188,9 +190,9 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.2.1 的两行输出依次为 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。v0.2.0 则为 `2.12.0` 和 `OK`。CI 请按退出码判断结果。
+v0.2.2 的两行输出依次为 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。v0.2.0 则为 `2.12.0` 和 `OK`。CI 请按退出码判断结果。
 
-用 v0.2.1 在同一个进程里检查两份用例，并保存报告。每次运行请指定新的报告文件名。
+用 v0.2.2 在同一个进程里检查两份用例，并保存报告。每次运行请指定新的报告文件名。
 
 ```powershell
 node .\source\scripts\check-flow-syntax.mjs --cli-dir .\cli --junit .\reports\syntax.xml -- .\source\examples\component-collection\ci-smoke.yaml .\source\examples\visual-regression\stable-tab.yaml
@@ -252,7 +254,7 @@ maestro --platform harmonyos harmonyos-check --format json -- login.yaml
 
 **留白会影响匹配率。** 同样切换页签，API 22 模拟器匹配率为 92.28%，API 26 平板为 97.82%。平板上的页签更宽，默认 95% 仍会通过。对这个稳定控件，将 `thresholdPercentage` 调到 99% 就能检出变化。切回原页签后，平板在 100% 阈值下通过。[查看平板对照结果](docs/progress/2026-12-23-flow-check-visual.md#平板阈值对照)
 
-源码分支提供[视觉断言校准](docs/visual-calibration.md)。在 VS Code 里选一张基准图，再选正常和已知变更的样本，调整阈值就能看到哪些图会误报、哪些会漏检。两组匹配率重叠时会提示无法区分。CLI 也可以用 `harmonyos-calibrate` 离线复核。
+v0.2.2 增加了[视觉断言校准](docs/visual-calibration.md)。在 VS Code 里选一张基准图，再选正常和已知变更的样本，调整阈值就能看到哪些图会误报、哪些会漏检。两组匹配率重叠时会提示无法区分。CLI 也可以用 `harmonyos-calibrate` 离线复核。
 
 报告会分别保留首次执行与重试时的画面。要接受新的设计效果，在 VS Code 里选择“将 PNG 另存为视觉基准”，确认后再更新图片。
 
@@ -287,7 +289,7 @@ Maestro 负责解析、编排、等待和断言；适配层将 UITest 布局映�
 
 ## Maestro 源码 fork
 
-适配仓保留补丁，方便审阅鸿蒙改动。要在 IDE 中调试本分支的 Flow 影响分析和视觉校准，请检出[配套源码 `25da6ee0`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/25da6ee0bd46bae90cceaca44ec8e2c0bcd9d977)。复现 v0.2.1 时使用[发行版源码 `ca896275`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)。两者都基于 Maestro 2.14.0。
+适配仓保留补丁，方便审阅鸿蒙改动。要在 IDE 中调试 v0.2.2 的 Flow 影响分析和视觉校准，请检出[配套源码 `25da6ee0`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/25da6ee0bd46bae90cceaca44ec8e2c0bcd9d977)。复现 v0.2.1 时使用[发行版源码 `ca896275`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)。两者都基于 Maestro 2.14.0。
 
 - **适配主仓（本仓）**保存上游锁、鸿蒙补丁、VS Code 扩展、运行脚本和示例。核对改动或复现交付构建，可按[上游锁](upstream.lock.json)和[补丁说明](patches/maestro/README.md)准备源码。
 - **Maestro 源码 fork** 包含完整的 Gradle 工程和已集成的鸿蒙适配。检出对应提交后可直接构建 `:maestro-cli:installDist`。[AtomGit 源码镜像](https://atomgit.com/GeorgeGcs/maestro-source-fork) · [GitHub 稳定分支](https://github.com/GeorgeGcs/Maestro-fork/tree/harmonyos/stable)

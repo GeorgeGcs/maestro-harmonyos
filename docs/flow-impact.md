@@ -2,7 +2,7 @@
 
 在仓库中改动 `examples/component-collection/flows/common/home.yaml`，按钮、弹窗、输入、滚动和收起键盘 5 个用例会直接用到它。前 4 个用例各有一个录屏入口。只搜一遍文件名容易漏掉这 4 个间接调用。
 
-使用本分支构建的 CLI 和 VSIX。影响分析只读文件，不执行 Flow、JavaScript 或设备命令，不要求安装 HDC。原有语法检查、整套回放和 CI 仍可独立使用。
+使用 [v0.2.2 的 CLI 和 VSIX](releases/0.2.2.md#附件与安装)。影响分析只读文件，不执行 Flow、JavaScript 或设备命令，不要求安装 HDC。原有语法检查、整套回放和 CI 仍可独立使用。
 
 ## 在 VS Code 中定位调用方
 
