@@ -12,7 +12,9 @@
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。CLI 的 `--version` 显示上游版本 `2.12.0`。[安装说明](docs/releases/0.2.0.md#附件与安装)
+**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.0.md#附件与安装)
+
+**源码构建使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `check-syntax` 可以一次检查多个文件，按子 Flow 的文件名、行号和列号报告错误。已有 `v0.2.0` 附件仍基于 `2.12.0`。`--version` 显示的是上游版本。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
 
 ## 交付进度
 
@@ -181,7 +183,7 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.2.0 附件应依次输出上游 CLI 版本 `2.12.0` 和 `OK`。接设备后，在 `source` 目录运行下面的脚本；源码构建的用户从仓库根目录运行，省略 `-CliDir ../cli`。
+v0.2.0 附件应依次输出 `2.12.0` 和 `OK`。用当前源码构建时，同一个用例应输出 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。CI 按退出码判断检查结果。接设备后，便携包用户在 `source` 目录运行下面的脚本，源码构建用户从仓库根目录运行并省略 `-CliDir ../cli`。
 
 以 [ComponentCollection 前台按钮用例](examples/component-collection/foreground/01-buttons.yaml)为例：应用已构建、签名并安装后，手动进入 **Button 按钮**页，保持应用前台、设备解锁，且胶囊按钮尚未点击。Flow 通过控件 ID 点击，并检查点击后的 ID：
 
@@ -270,10 +272,10 @@ Maestro 负责解析、编排、等待和断言；适配层将 UITest 布局映�
 
 ## Maestro 源码 fork
 
-项目最初把鸿蒙适配整理成一份补丁，并固定 Maestro 上游提交。维护者能据此查清改了哪些上游文件，CI 也能从相同基线重新构建。为了方便按 Kotlin 类阅读实现、在 IDE 中调试和直接编译，我们后来把应用补丁后的完整源码维护在 `harmonyos/stable` 分支。
+适配仓保留补丁，方便审阅鸿蒙改动。源码 fork 提供完整工程，方便直接在 IDE 中调试。当前源码对应 [Maestro 2.14.0 升级分支](https://github.com/GeorgeGcs/Maestro-fork/tree/upgrade/maestro-2.14.0)，已有发行包可按各自版本的锁文件复现。
 
 - **适配主仓（本仓）**保存上游锁、鸿蒙补丁、VS Code 扩展、运行脚本和示例。核对改动或复现交付构建，可按[上游锁](upstream.lock.json)和[补丁说明](patches/maestro/README.md)准备源码。
-- **Maestro 源码 fork** 包含完整的 Gradle 工程和已集成的鸿蒙适配。检出后可直接打开工程，构建 `:maestro-cli:installDist`。两个平台同步同一条分支历史。[AtomGit 源码镜像](https://atomgit.com/GeorgeGcs/maestro-source-fork) · [GitHub 源码分支](https://github.com/GeorgeGcs/Maestro-fork/tree/harmonyos/stable)
+- **Maestro 源码 fork** 包含完整的 Gradle 工程和已集成的鸿蒙适配。检出对应提交后可直接构建 `:maestro-cli:installDist`。[AtomGit 源码镜像](https://atomgit.com/GeorgeGcs/maestro-source-fork) · [GitHub 稳定分支](https://github.com/GeorgeGcs/Maestro-fork/tree/harmonyos/stable)
 
 复现本仓对应的源码时，以 [source-fork.lock.json](source-fork.lock.json) 中的提交为准。CI 比较该提交的完整源码树与固定上游应用补丁后的结果。构建环境和缓存用法见[构建复现](docs/build-reproducibility.md#用缓存构建)。 [一致性核验](docs/ci.md#核心回归与源码-fork)
 

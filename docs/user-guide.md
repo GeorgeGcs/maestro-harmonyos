@@ -319,7 +319,25 @@ step=4 layout=1 hdc=ok route=fallback
 '- tapOn: 确定' | ../cli/bin/maestro.bat check-syntax -
 ```
 
-单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。它不保证子 Flow、脚本、媒体或截图基准可用。
+单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。被 `runFlow` 引用的子文件仍要有完整的配置和命令段。
+
+从本分支构建的 CLI 使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
+
+```powershell
+$cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
+& $cli check-syntax --format json -- examples/component-collection/ci-smoke.yaml examples/visual-regression/stable-tab.yaml
+$result = $LASTEXITCODE
+```
+
+| 退出码 | 含义 | 下一步 |
+| --- | --- | --- |
+| `0` | 所有输入都通过语法检查 | 用 `harmonyos-check` 进一步检查鸿蒙命令、媒体和截图基准 |
+| `1` | Flow 或其引用有错误 | 根据 `files[].findings` 的 `line`、`column` 和 `code` 定位 |
+| `2` | 输入无法读取、参数有误或检查器异常 | 先看 `files[].error` 或标准错误输出 |
+
+例如 `main.yaml` 引用了 `child.yaml`，子文件第 4、6 行各错拼一个参数。报告里父文件的 `affectedBy` 指向子文件，两条错误出现在子文件的 `findings`。`summary.files` 只统计命令行指定的文件。只传 `main.yaml` 时，该值为 1，`summary.errors` 为 2。
+
+v0.2.0 发行附件使用上游 2.12.0，`check-syntax` 每次检查一个文件，成功时打印 `OK`。集成 CI 时请按退出码判断结果，避免依赖成功提示的文字。
 
 使用 v0.2.0 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
 

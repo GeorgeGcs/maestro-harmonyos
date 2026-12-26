@@ -45,7 +45,7 @@ def repository = requiredDirectoryProperty('maestro.harmonyosRepository')
 def cacheDirectory = requiredDirectoryProperty('maestro.simulatorCache')
 def resources = new JsonSlurper().parse(new File(repository, 'scripts/gradle/simulator-resources.lock.json'))
 def upstream = new JsonSlurper().parse(new File(repository, 'upstream.lock.json'))
-if (resources.schemaVersion != 1 || resources.upstreamCommit != '3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c' ||
+if (resources.schemaVersion != 1 || resources.upstreamCommit != '7c7f4bc7affc80020b6fa14389fe23415c7530da' ||
         upstream.commit != resources.upstreamCommit || resources.simulatorVersion != '37010dc7' ||
         upstream.repository != 'https://github.com/mobile-dev-inc/Maestro.git' ||
         new File(upstream.checkoutPath.toString()).isAbsolute()) {

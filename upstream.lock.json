@@ -1,9 +1,9 @@
 {
   "name": "Maestro",
   "repository": "https://github.com/mobile-dev-inc/Maestro.git",
-  "commit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
-  "sourceRef": "refs/heads/main",
-  "recordedOn": "2026-10-28",
+  "commit": "7c7f4bc7affc80020b6fa14389fe23415c7530da",
+  "sourceRef": "refs/tags/cli-2.14.0",
+  "recordedOn": "2026-12-26",
   "checkoutPath": ".upstream/maestro",
   "strategy": "pinned-checkout-with-versioned-patches",
   "validationStatus": "checkout-verified"

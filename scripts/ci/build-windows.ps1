@@ -81,7 +81,8 @@ try {
     Invoke-BuildStep flow-cli-tests {
         & (Join-Path $upstream 'gradlew.bat') -p $upstream --no-daemon --console=plain `
             :maestro-test:test --tests 'maestro.harmonyos.*' `
-            :maestro-cli:test --tests 'maestro.cli.harmonyos.*' --tests 'maestro.cli.session.*' --tests 'maestro.cli.command.TestCommandTest'
+            :maestro-cli:test --tests 'maestro.cli.harmonyos.*' --tests 'maestro.cli.session.*' `
+            --tests 'maestro.cli.command.TestCommandTest' --tests 'maestro.cli.command.CheckSyntaxCommandTest'
     }
     $report.stage = 'cli'
     $env:GRADLE_USER_HOME = Join-Path $root '.gradle-user-home'

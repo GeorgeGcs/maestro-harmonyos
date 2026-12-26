@@ -55,7 +55,7 @@ flowchart TD
 
 ### 仓库与上游的关系
 
-本仓库固定上游 Maestro 提交 `3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c`，来源和检出位置由 [upstream.lock.json](../upstream.lock.json) 记录。
+当前基线为 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。[upstream.lock.json](../upstream.lock.json) 固定上游提交 `7c7f4bc7affc80020b6fa14389fe23415c7530da`，[source-fork.lock.json](../source-fork.lock.json) 固定应用鸿蒙改动后的完整源码。CI 比较这两条构建路径得到的 Git 源码树。
 
 ```text
 maestro-harmonyos/
@@ -105,7 +105,7 @@ CLI 可通过常驻的只读 UITest RPC 查询布局和物理屏幕尺寸。没�
 
 端到端耗时缩短 **36.57%**。逐条核对了 98 个步骤事件的源码哈希、命令位置和结果，顺序一致。RPC 日志确认已启用，全程未出现回退记录。两轮的设备释放回执均已验证。另在同一平板分别测试了转发缺失、转发已配置但设备服务不可用的情况。两次均回退到 HDC，Flow 通过、释放回执有效。主机测试 166 项通过，2 项因缺少 POSIX shell 跳过。
 
-对照使用 Maestro 上游 `3fc4ef3`，适配补丁 SHA-256 为 `323e5609f14c1be4ff3220e788987d7133c47a79ef5f5752786ed885d5b2f857`。
+这组历史对照使用 Maestro 上游 `3fc4ef3`，当时的适配补丁 SHA-256 为 `323e5609f14c1be4ff3220e788987d7133c47a79ef5f5752786ed885d5b2f857`。核验当前源码请使用[源码树核对命令](ci.md#核心回归与源码-fork)。
 
 此前版本的同机对照为 620.52 秒和 377.72 秒，耗时缩短 39.13%，RPC 轮少执行一条起始状态分支。两组数据分别使用各自固定的 CLI，结论适用于所测设备和套件。
 
@@ -269,6 +269,8 @@ HDC 进程退出 0 仅表示传输层结果，不能据此确认设备动作成�
 普通控件点击会复用刚完成的定位，再取一份新布局核对目标。只有目标身份唯一、窗口清单和边界一致、点击中心仍命中同一可用控件或其子控件时才直接派发。核对失败时用已取得的布局继续全树等待。显式指定等待、变化重试、长按和重复点击仍按原路径执行。
 
 连续正向断言可以在 250 毫秒内共享同一份完整组件树。带 `childOf` 时仍按标准父容器规则匹配，只有命中才复用。含 CSS 的选择器、负向断言和缓存未命中继续实时查找。其他命令会使快照失效。
+
+ArkWeb 的 CSS 查询只在一次选择器求值内复用。`Orchestra` 把当前轮询的完整原生布局交给 `Filters.OnDeviceQueries`，嵌套选择器即使只检查一个节点，也能按完整布局识别目标 WebView。同一选择器的 DOM 匹配结果只查询一次，空结果也只在本轮有效。下一轮重新查询。执行 `tapOn` 时，点击上下文随协程传到 IO 线程，派发前重新核对触点是否落在目标或其子元素上。
 
 API 26 手机的 `uitest help` 提供了按包 `-b`、窗口 `-w` 缩小布局范围的参数，没有提供按控件 ID 直接查询的命令。官方 TestKit 的 `Driver.findComponent` 可以按 ID 查找，但需要受支持的测试端环境。兼容主机当前的 HDC/UITest 入口时，先使用完整树与已有选择器。按窗口取树适合做单窗口实验，启用前要验证弹窗、输入法和跨窗口定位。[官方 UITest 接口](https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/application-test/uitest-guidelines.md)
 

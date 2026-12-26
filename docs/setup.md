@@ -33,6 +33,16 @@ if ($LASTEXITCODE -ne 0) { throw '请先补齐环境。' }
 
 `prepare-upstream.ps1` 按 `upstream.lock.json` 获取固定提交到 `.upstream/maestro`。该目录不提交到本仓；已有改动时脚本会保留目录并报错。`apply-upstream-patches.ps1` 应用 `patches/maestro/0001-harmonyos-host.patch`，内容包括 HDC、布局解析、驱动、CLI 和测试。完整补丁已存在时不重复应用。
 
+如果原目录已经应用 2.12.0 的补丁，建议另建工作树，保留之前的 CLI 和本地修改。以下命令从已切换到新基线的适配仓根目录执行，目标目录应尚不存在。
+
+```powershell
+git worktree add --detach ../maestro-harmonyos-214 HEAD
+if ($LASTEXITCODE -ne 0) { throw '创建工作树失败。' }
+Set-Location ../maestro-harmonyos-214
+./scripts/prepare-upstream.ps1
+./scripts/apply-upstream-patches.ps1
+```
+
 改动上游源码前先阅读其 `AGENTS.md`。测试范围及完整测试命令见[主机测试说明](../host-tests/README.md)。
 
 ## 构建 CLI
@@ -42,9 +52,11 @@ $env:GRADLE_USER_HOME = Join-Path (Get-Location) '.gradle-user-home'
 ./.upstream/maestro/gradlew.bat -p ./.upstream/maestro :maestro-cli:installDist --no-daemon --console=plain
 if ($LASTEXITCODE -ne 0) { throw 'CLI 构建失败。' }
 $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/install/maestro/bin/maestro.bat'
+& $maestroCli --version
+& $maestroCli check-syntax -- examples/component-collection/ci-smoke.yaml
 ```
 
-使用本次构建的分发包运行鸿蒙流程。首次构建遇到的资源下载问题可参考[启动记录](progress/2026-10-28.md)。
+当前源码构建的上游版本为 `2.14.0`。先核对版本和检查命令的退出码，再把 VS Code 和 CI 的 CLI 目录指向本次构建的 `install/maestro`。下载模拟器资源受限时可参考[用缓存构建](build-reproducibility.md#用缓存构建)。
 
 ## 运行脚本
 

@@ -55,11 +55,15 @@ $run.totals
 
 Windows 构建会运行精简主机测试、完整鸿蒙驱动与传输测试，以及编排层的步骤事件、录屏输出和证据生成测试。构建也会执行标准 YAML 集成测试和 CLI 协议、设备会话测试。JUnit 按模块归档，`core-test-results.json` 另行记录驱动和编排的执行数及平台排除项。清理测试使用 Git Bash，核心必测类缺失或异常跳过时停止构建。
 
-源码 fork 固定在根目录 source-fork.lock.json。CI 获取该提交后，用独立 Git 索引将交付补丁应用于固定上游，比较完整源码树。两者不同就停止构建。手工核对也可执行：
+主机套件和 Windows 作业都运行上游 `CheckSyntaxCommandTest` 和鸿蒙 `HarmonyOsCheckSyntaxTest`。另用构建出的 CLI 验证 JSON 中子 Flow 的文件归属、错误行号、片段模式和执行前阻断。上游 2.14.0 更改了成功提示，脚本应使用退出码，详见[检查 Flow 语法](user-guide.md#检查-flow-语法)。
+
+源码 fork 固定在根目录 [source-fork.lock.json](../source-fork.lock.json)。CI 获取该提交后，用独立 Git 索引将补丁应用于固定上游，比较完整源码树。两者不同就停止构建。在含有这两个提交的源码仓库上可以手工核对。
 
 ```powershell
 node scripts/verify-source-fork.mjs --repository ./path/to/source-fork --output ./artifacts/source-fork.json
 ```
+
+[2.14.0 升级验证记录](progress/2026-12-26-maestro-214.md)列出了本次核对的源码树、跨文件诊断、原生截图和双 WebView 点击结果。
 
 本地源码仓需包含锁定的上游和 fork 提交。校验器保留调用方的工作文件和暂存区。升级 fork 时应先完成源码树核验，再共同更新补丁和锁定提交。
 

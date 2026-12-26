@@ -98,6 +98,25 @@ appId: org.example.offline
     }
     if ($hash -cne (Get-FileHash -LiteralPath $reference).Hash) { throw 'Inspection modified the baseline.' }
     $header = @('appId: org.example.offline', '---')
+    # 2.14 reports all errors under the referenced file. A broken child must not
+    # be counted as a second argument or turn into a generic error on its parent.
+    $header + @('- tapOn:', '    txt: Login', '- assertVisible:', '    txet: Next') |
+        Set-Content -LiteralPath $child -Encoding utf8NoBOM
+    $syntax = Invoke-CheckProcess 'syntax-json' @('check-syntax','--format','json','--',$flow) 1 | ConvertFrom-Json
+    $parentResult = @($syntax.files | Where-Object { !$_.referenced })
+    $childResult = @($syntax.files | Where-Object referenced)
+    if ($syntax.summary.files -ne 1 -or $syntax.summary.filesWithErrors -ne 1 -or $syntax.summary.errors -ne 2 -or
+        $syntax.summary.filesNotRead -ne 0 -or $parentResult.Count -ne 1 -or $childResult.Count -ne 1 -or
+        $parentResult[0].findings.Count -ne 0 -or $parentResult[0].affectedBy.Count -ne 1 -or
+        $parentResult[0].affectedBy[0] -cne $childResult[0].path -or
+        [IO.Path]::GetFileName($childResult[0].path) -cne 'child.yaml' -or
+        ($childResult[0].findings.line -join ',') -cne '4,6' -or
+        ($childResult[0].findings.code -join ',') -cne 'unknown-property,unknown-property') {
+        throw 'Expected two syntax errors with source locations in the referenced child.'
+    }
+    '- launchApp' | Set-Content -LiteralPath $child -Encoding utf8NoBOM
+    $null = Invoke-CheckProcess 'fragment' @('check-syntax','--fragment','--',$child) 0
+    $null = Invoke-CheckProcess 'fragment-as-flow' @('check-syntax','--',$child) 1
     # A Windows JDK can expand an unquoted, unencodable filename to a valid sibling.
     # Keep the argument relative so an unrelated space in a checkout path cannot hide it.
     $siblings = (New-Item -ItemType Directory -Path (Join-Path $root 'siblings')).FullName
@@ -173,5 +192,9 @@ appId: org.example.offline
     }
     Write-Output 'Offline Flow contract, child diagnostics, dependency discovery and dispatch guard passed.'
 } finally {
-    foreach ($item in $savedEnv.GetEnumerator()) { [Environment]::SetEnvironmentVariable($item.Key, $item.Value) }
+    # Preserve the difference between an absent setting and a present empty string.
+    foreach ($item in $savedEnv.GetEnumerator()) { Set-Item -LiteralPath "Env:$($item.Key)" -Value $item.Value }
 }
+# The final positive control deliberately returns 1 when its fixture finds no device.
+# Do not leak that expected code to callers invoking this script with &.
+exit 0

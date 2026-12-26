@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "branch": "harmonyos/stable",
+  "branch": "upgrade/maestro-2.14.0",
   "repository": "https://github.com/GeorgeGcs/Maestro-fork.git",
-  "upstreamCommit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
-  "commit": "fa49dbd4f28f8fe2e39462f29856dfe2e0dfe3ee"
+  "upstreamCommit": "7c7f4bc7affc80020b6fa14389fe23415c7530da",
+  "commit": "ca8962759a92994382ae289b663c001769fad681"
 }

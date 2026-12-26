@@ -22,7 +22,7 @@ $flow = '.\examples\component-collection\ci-smoke.yaml'
 
 | 入口 | 能回答的问题 | 会访问设备吗 |
 | --- | --- | --- |
-| `check-syntax` | 这个文件是否符合当前 Maestro 的语法？编辑中的命令片段可用 `--fragment` 或标准输入。 | 否 |
+| `check-syntax` | 文件是否符合当前 Maestro 的语法？2.14.0 源码构建支持[多文件检查和子 Flow 错误定位](user-guide.md#检查-flow-语法)。编辑中的命令片段可用 `--fragment` 或标准输入。 | 否 |
 | `harmonyos-check` | 选中的用例能否解析？必需文件能否读取？有没有确定无法在鸿蒙上执行的步骤？ | 否 |
 | `agent.preflight` | 指定设备是否在线，应用能否找到，所需的录屏或 RPC 条件是否具备？ | 是，只读探测 |
 

@@ -82,6 +82,7 @@ test('schema plan requires actual producer and blocked CLI evidence, JVM include
   assert.ok(full.args.includes('maestro.orchestra.debug.ArtifactCollectorTest'));
   assert.ok(full.args.includes('maestro.orchestra.workspace.*'));
   assert.ok(full.args.includes('maestro.cli.command.TestCommandTest'));
+  assert.ok(full.args.includes('maestro.cli.command.CheckSyntaxCommandTest'));
   const check = plan.find(step => step.id === 'test-flow-check');
   assert.ok(check.args.includes('cli-fixture') && check.args.includes('java-fixture'));
   assert.ok(full.args.some(arg => arg.endsWith('host-test-rerun.init.gradle')));

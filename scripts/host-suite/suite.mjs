@@ -145,6 +145,7 @@ export async function plans(config, output) {
         '-I', path.join(p, 'scripts/gradle/host-test-rerun.init.gradle'),
         ':maestro-client:test', '--tests', 'maestro.harmonyos.*', ':maestro-test:test', '--tests', 'maestro.harmonyos.*',
         ':maestro-cli:test', '--tests', 'maestro.cli.harmonyos.*', '--tests', 'maestro.cli.session.*', '--tests', 'maestro.cli.command.TestCommandTest',
+        '--tests', 'maestro.cli.command.CheckSyntaxCommandTest',
         ':maestro-orchestra:test', '--tests', '*ScreenRecordingOutputTest', '--tests', '*ArtifactsGeneratorTest',
         '--tests', '*OrchestraListenerDispatchTest', '--tests', 'maestro.orchestra.debug.ArtifactCollectorTest',
         '--tests', 'maestro.orchestra.AssertScreenshotMatchTest',

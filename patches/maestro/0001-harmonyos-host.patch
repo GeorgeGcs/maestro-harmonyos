@@ -1,8 +1,8 @@
 diff --git a/maestro-cli/build.gradle.kts b/maestro-cli/build.gradle.kts
-index 0f752ad..2b3e3f2 100644
+index 9819f03..22ea29b 100644
 --- a/maestro-cli/build.gradle.kts
 +++ b/maestro-cli/build.gradle.kts
-@@ -175,6 +175,7 @@ dependencies {
+@@ -173,6 +173,7 @@ dependencies {
      implementation(libs.posthog)
      implementation(libs.dadb)
      implementation(libs.picocli)
@@ -10,72 +10,21 @@ index 0f752ad..2b3e3f2 100644
      implementation(libs.jackson.core.databind)
      implementation(libs.jackson.module.kotlin)
      implementation(libs.jackson.dataformat.yaml)
-diff --git a/maestro-cli/mcp-viewer/package-lock.json b/maestro-cli/mcp-viewer/package-lock.json
-index c2ccec4..baefea6 100644
---- a/maestro-cli/mcp-viewer/package-lock.json
-+++ b/maestro-cli/mcp-viewer/package-lock.json
-@@ -233,9 +233,6 @@
-       "cpu": [
-         "arm64"
-       ],
--      "libc": [
--        "glibc"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
-@@ -252,9 +249,6 @@
-       "cpu": [
-         "arm64"
-       ],
--      "libc": [
--        "musl"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
-@@ -271,9 +265,6 @@
-       "cpu": [
-         "ppc64"
-       ],
--      "libc": [
--        "glibc"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
-@@ -290,9 +281,6 @@
-       "cpu": [
-         "s390x"
-       ],
--      "libc": [
--        "glibc"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
-@@ -309,9 +297,6 @@
-       "cpu": [
-         "x64"
-       ],
--      "libc": [
--        "glibc"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
-@@ -328,9 +313,6 @@
-       "cpu": [
-         "x64"
-       ],
--      "libc": [
--        "musl"
--      ],
-       "license": "MIT",
-       "optional": true,
-       "os": [
+@@ -302,10 +303,10 @@ tasks.register<Exec>("installMcpViewerDeps") {
+     workingDir = mcpViewerDir.asFile
+     inputs.file(mcpViewerDir.file("package.json"))
+     inputs.file(mcpViewerDir.file("package-lock.json"))
+-        .optional()
+         .withPathSensitivity(PathSensitivity.RELATIVE)
+     outputs.dir(mcpViewerDir.dir("node_modules"))
+-    commandLine(npmCommand, "install")
++    // Keep the pinned lockfile identical on Windows and POSIX builds.
++    commandLine(npmCommand, "ci")
+ }
+ 
+ tasks.register<Exec>("buildMcpViewer") {
 diff --git a/maestro-cli/src/main/java/maestro/cli/App.kt b/maestro-cli/src/main/java/maestro/cli/App.kt
-index 8df1b2f..55af672 100644
+index e489a51..66330be 100644
 --- a/maestro-cli/src/main/java/maestro/cli/App.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/App.kt
 @@ -29,6 +29,13 @@ import maestro.cli.command.CheckSyntaxCommand
@@ -101,7 +50,7 @@ index 8df1b2f..55af672 100644
  import maestro.cli.mcp.claimMcpStdout
  import maestro.cli.update.Updates
  import maestro.cli.util.ChangeLogUtils
-@@ -52,6 +61,7 @@ import picocli.AutoComplete.GenerateCompletion
+@@ -51,6 +60,7 @@ import picocli.AutoComplete.GenerateCompletion
  import picocli.CommandLine
  import picocli.CommandLine.Command
  import picocli.CommandLine.Option
@@ -109,7 +58,7 @@ index 8df1b2f..55af672 100644
  import java.util.*
  import kotlin.system.exitProcess
  
-@@ -76,6 +86,13 @@ import kotlin.system.exitProcess
+@@ -75,6 +85,13 @@ import kotlin.system.exitProcess
          CheckSyntaxCommand::class,
          DriverCommand::class,
          McpCommand::class,
@@ -123,7 +72,7 @@ index 8df1b2f..55af672 100644
      ]
  )
  class App {
-@@ -88,7 +105,7 @@ class App {
+@@ -87,7 +104,7 @@ class App {
      @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
      var requestedVersion: Boolean? = false
  
@@ -132,7 +81,7 @@ index 8df1b2f..55af672 100644
      var platform: String? = null
  
      @Option(names = ["--host"], hidden = true)
-@@ -118,11 +135,38 @@ private fun printVersion() {
+@@ -135,11 +152,38 @@ private fun printVersion() {
      println(props["version"])
  }
  
@@ -187,38 +136,53 @@ index 7a8cd5c..ba990f7 100644
  
      private val PATH_LIKE_EXTENSIONS: Set<String> = setOf(
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
-index fee6c7f..8d6d71d 100644
+index 503daaf..642854e 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/CheckSyntaxCommand.kt
-@@ -10,7 +10,7 @@ import java.util.concurrent.Callable
- @CommandLine.Command(
+@@ -14,6 +14,7 @@ import java.util.concurrent.Callable
      name = "check-syntax",
      description = [
--        "Check syntax of Maestro code"
-+        "Check a complete Maestro Flow file. Use --fragment or stdin for individual commands."
-     ]
+         "Check the syntax of Maestro flow files and report every problem found",
++        "Use --fragment or stdin to check commands without a Flow header.",
+         "It does not check the JavaScript inside \${...} or whether a command is supported on a given platform.",
+     ],
  )
- class CheckSyntaxCommand : Callable<Int> {
-@@ -21,6 +21,9 @@ class CheckSyntaxCommand : Callable<Int> {
+@@ -36,6 +37,7 @@ class CheckSyntaxCommand : Callable<Int> {
+ 
+     internal var stdin: () -> String = { System.`in`.readBytes().toString(Charsets.UTF_8) }
+     internal var workingDir: Path = Paths.get("").toAbsolutePath()
++    internal var readBytes: (Path) -> ByteArray = Files::readAllBytes
+     internal var checkFlow: (text: String, path: Path, snippet: Boolean) -> List<SyntaxProblem> =
+         { text, path, snippet -> YamlCommandReader.checkSyntaxReportingAllProblems(text, path, snippet) }
+ 
+@@ -52,6 +54,9 @@ class CheckSyntaxCommand : Callable<Int> {
+         val affectedBy: List<String> = emptyList(),
      )
-     private lateinit var file: File
  
 +    @CommandLine.Option(names = ["--fragment"], description = ["Also allow a command or command list without a Flow header"])
 +    private var fragment = false
 +
      override fun call(): Int {
-         val maestroCode = if (file.path == "-") {
-             System.`in`.readBytes().toString(Charsets.UTF_8)
-@@ -31,7 +34,8 @@ class CheckSyntaxCommand : Callable<Int> {
-         if (maestroCode.isBlank()) throw CliError("Maestro code is empty.")
-         try {
-             val flowPath = if (file.path == "-") null else file.toPath()
--            YamlCommandReader.checkSyntax(maestroCode, flowPath)
-+            if (fragment || flowPath == null) YamlCommandReader.checkSyntax(maestroCode, flowPath)
-+            else YamlCommandReader.checkFlowSyntax(maestroCode, flowPath)
-             println("OK")
-         } catch (e: SyntaxError) {
-             throw CliError(e.message)
+         if ("-" in files && files.size > 1) {
+             System.err.println("\"-\" (stdin) can't be combined with files")
+@@ -184,7 +189,7 @@ class CheckSyntaxCommand : Callable<Int> {
+             }
+             val path = workingDir.resolve(arg).toAbsolutePath().normalize()
+             val (text, readError) = read(path)
+-            val error = readError ?: checkOne(real(path), path, text!!, snippet = false, ::record)
++            val error = readError ?: checkOne(real(path), path, text!!, snippet = fragment, ::record)
+             Triple(arg, real(path), error)
+         }
+ 
+@@ -245,7 +250,7 @@ class CheckSyntaxCommand : Callable<Int> {
+         when {
+             !Files.exists(path) -> null to "file does not exist"
+             Files.isDirectory(path) -> null to "is a directory"
+-            else -> String(Files.readAllBytes(path), Charsets.UTF_8) to null
++            else -> String(readBytes(path), Charsets.UTF_8) to null
+         }
+     } catch (e: AccessDeniedException) {
+         null to "permission denied"
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsBridgeCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsBridgeCommand.kt
 new file mode 100644
 index 0000000..a7b39b1
@@ -700,7 +664,7 @@ index 0000000..0134fd3
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt
-index b752de4..82513d1 100644
+index 781d01a..816b41a 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt
 @@ -4,6 +4,7 @@ import maestro.cli.App
@@ -720,7 +684,7 @@ index b752de4..82513d1 100644
  import picocli.CommandLine
  import java.util.concurrent.Callable
  
-@@ -28,17 +31,33 @@ class ListDevicesCommand : Callable<Int> {
+@@ -29,17 +32,33 @@ class ListDevicesCommand : Callable<Int> {
  
      @CommandLine.Option(
          names = ["--platform"],
@@ -757,10 +721,10 @@ index b752de4..82513d1 100644
          println()
  
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/PrintHierarchyCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/PrintHierarchyCommand.kt
-index 04e371a..ba565a4 100644
+index 2de3eba..9f1da86 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/PrintHierarchyCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/PrintHierarchyCommand.kt
-@@ -108,9 +108,14 @@ class PrintHierarchyCommand : Runnable {
+@@ -112,9 +112,14 @@ class PrintHierarchyCommand : Runnable {
          val startTime = System.currentTimeMillis()
          Analytics.trackEvent(PrintHierarchyStartedEvent(platform = platform))
  
@@ -775,7 +739,7 @@ index 04e371a..ba565a4 100644
              else -> {
                  val platformFilter = parent?.platform?.let { Platform.fromString(it) }
                  val connectedDevices = DeviceService.listConnectedDevices().withPlatform(platformFilter)
-@@ -119,7 +124,7 @@ class PrintHierarchyCommand : Runnable {
+@@ -123,7 +128,7 @@ class PrintHierarchyCommand : Runnable {
                      1 -> connectedDevices[0].instanceId
                      else -> {
                          val hint = if (platformFilter == null) {
@@ -785,10 +749,10 @@ index 04e371a..ba565a4 100644
                          throw CliError("Multiple devices connected. Please specify a device using --device <id>.$hint")
                      }
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/StartDeviceCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/StartDeviceCommand.kt
-index 15c5b42..b80acec 100644
+index e28b868..246bfd9 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/StartDeviceCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/StartDeviceCommand.kt
-@@ -117,6 +117,7 @@ class StartDeviceCommand : Callable<Int> {
+@@ -118,6 +118,7 @@ class StartDeviceCommand : Callable<Int> {
                  locale = deviceLocale?.let { WebLocale.fromString(it) } ?: default.locale,
              )
          }
@@ -797,7 +761,7 @@ index 15c5b42..b80acec 100644
  
      override fun call(): Int {
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
-index 064ff51..fa0cb38 100644
+index 885ea92..37ea92c 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 @@ -19,6 +19,7 @@
@@ -844,7 +808,7 @@ index 064ff51..fa0cb38 100644
  )
  class TestCommand : Callable<Int> {
  
-@@ -155,6 +162,20 @@ class TestCommand : Callable<Int> {
+@@ -156,6 +163,20 @@ class TestCommand : Callable<Int> {
      )
      private var testOutputDir: String? = null
  
@@ -865,7 +829,7 @@ index 064ff51..fa0cb38 100644
      @Option(
          names = ["--flatten-debug-output"],
          description = ["All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with --debug-output. Useful for CI."]
-@@ -219,7 +240,7 @@ class TestCommand : Callable<Int> {
+@@ -220,7 +241,7 @@ class TestCommand : Callable<Int> {
      )
      private var appleTeamId: String? = null
  
@@ -874,7 +838,7 @@ index 064ff51..fa0cb38 100644
      var platform: String? = null
  
      @Option(
-@@ -247,6 +268,79 @@ class TestCommand : Callable<Int> {
+@@ -248,6 +269,79 @@ class TestCommand : Callable<Int> {
      }
    
      override fun call(): Int {
@@ -954,7 +918,7 @@ index 064ff51..fa0cb38 100644
          TestDebugReporter.install(
              debugOutputPathAsString = debugOutput,
              flattenDebugOutput = flattenDebugOutput,
-@@ -272,14 +366,9 @@ class TestCommand : Callable<Int> {
+@@ -273,14 +367,9 @@ class TestCommand : Callable<Int> {
          }
  
          val executionPlan = try {
@@ -971,7 +935,7 @@ index 064ff51..fa0cb38 100644
          }
  
          val resolvedTestOutputDir = resolveTestOutputDir(executionPlan)
-@@ -289,7 +378,7 @@ class TestCommand : Callable<Int> {
+@@ -290,7 +379,7 @@ class TestCommand : Callable<Int> {
          val debugOutputPath = TestDebugReporter.getDebugOutputPath()
  
          // Track test execution start
@@ -980,7 +944,7 @@ index 064ff51..fa0cb38 100644
          val platform = parent?.platform ?: "unknown"
          val deviceCount = getDeviceCount(executionPlan)
  
-@@ -331,6 +420,7 @@ class TestCommand : Callable<Int> {
+@@ -332,6 +421,7 @@ class TestCommand : Callable<Int> {
       * Get the list of device IDs that will be used for test execution
       */
      private fun getDeviceIds(plan: ExecutionPlan): List<String> {
@@ -988,7 +952,7 @@ index 064ff51..fa0cb38 100644
          val includeWeb = executionPlanIncludesWebFlow(plan)
          val connectedDevices = DeviceService.listConnectedDevices(
              includeWeb = includeWeb,
-@@ -344,6 +434,25 @@ class TestCommand : Callable<Int> {
+@@ -345,6 +435,25 @@ class TestCommand : Callable<Int> {
              .toList()
      }
  
@@ -1014,7 +978,7 @@ index 064ff51..fa0cb38 100644
      private fun resolveTestOutputDir(plan: ExecutionPlan): Path? {
          // Command line flag takes precedence
          testOutputDir?.let { return File(it).toPath() }
-@@ -368,27 +477,31 @@ class TestCommand : Callable<Int> {
+@@ -369,27 +478,31 @@ class TestCommand : Callable<Int> {
            PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
          }
  
@@ -1066,7 +1030,7 @@ index 064ff51..fa0cb38 100644
  
          val missingDevices = requestedShards - deviceIds.size
          if (missingDevices > 0) {
-@@ -407,10 +520,11 @@ class TestCommand : Callable<Int> {
+@@ -408,10 +521,11 @@ class TestCommand : Callable<Int> {
              else -> 1
          }
  
@@ -1082,7 +1046,7 @@ index 064ff51..fa0cb38 100644
  
          val chunkPlans = makeChunkPlans(plan, effectiveShards, onlySequenceFlows)
  
-@@ -468,12 +582,14 @@ class TestCommand : Callable<Int> {
+@@ -469,12 +583,14 @@ class TestCommand : Callable<Int> {
          chunkPlans: List<ExecutionPlan>,
          debugOutputPath: Path,
      ): Triple<Int?, Int?, TestExecutionSummary?> {
@@ -1098,7 +1062,7 @@ index 064ff51..fa0cb38 100644
          return MaestroSessionManager.newSession(
              host = parent?.host,
              port = parent?.port,
-@@ -484,49 +600,84 @@ class TestCommand : Callable<Int> {
+@@ -485,49 +601,84 @@ class TestCommand : Callable<Int> {
              isHeadless = headless,
              screenSize = screenSize,
              reinstallDriver = reinstallDriver,
@@ -1219,7 +1183,7 @@ index 064ff51..fa0cb38 100644
              }
          }
      }
-@@ -573,6 +724,7 @@ class TestCommand : Callable<Int> {
+@@ -574,6 +725,7 @@ class TestCommand : Callable<Int> {
              analyze = analyze,
              apiKey = authToken,
              deviceId = deviceId,
@@ -1227,7 +1191,7 @@ index 064ff51..fa0cb38 100644
          )
          val duration = System.currentTimeMillis() - startTime
  
-@@ -620,6 +772,7 @@ class TestCommand : Callable<Int> {
+@@ -621,6 +773,7 @@ class TestCommand : Callable<Int> {
              reporter = ReporterFactory.buildReporter(format, testSuiteName),
              captureSteps = format == ReportFormat.HTML_DETAILED,
              captureFullArtifacts = analyze,
@@ -7946,10 +7910,10 @@ index 0000000..d54f452
 +        Path.of(System.getProperty("user.home"), ".maestro", "harmonyos-sessions")
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt b/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt
-index cc05d69..7bc804a 100644
+index 37c5fdc..f084006 100644
 --- a/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt
-@@ -74,15 +74,27 @@ object MaestroSessionManager {
+@@ -73,15 +73,27 @@ object MaestroSessionManager {
          reinstallDriver: Boolean = true,
          deviceIndex: Int? = null,
          executionPlan: WorkspaceExecutionPlanner.ExecutionPlan? = null,
@@ -7978,7 +7942,7 @@ index cc05d69..7bc804a 100644
              deviceIndex = deviceIndex,
          )
          val sessionId = UUID.randomUUID().toString()
-@@ -225,6 +237,7 @@ object MaestroSessionManager {
+@@ -223,6 +235,7 @@ object MaestroSessionManager {
                      )
  
                      Platform.WEB -> pickWebDevice(isStudio, isHeadless, screenSize)
@@ -7986,6 +7950,84 @@ index cc05d69..7bc804a 100644
                  },
                  device = selectedDevice.device,
              )
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/command/CheckSyntaxCommandTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/command/CheckSyntaxCommandTest.kt
+index 4b2ad93..3eb2f49 100644
+--- a/maestro-cli/src/test/kotlin/maestro/cli/command/CheckSyntaxCommandTest.kt
++++ b/maestro-cli/src/test/kotlin/maestro/cli/command/CheckSyntaxCommandTest.kt
+@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir
+ import picocli.CommandLine
+ import java.io.ByteArrayOutputStream
+ import java.io.PrintStream
++import java.nio.file.AccessDeniedException
+ import java.nio.file.Path
+ import kotlin.io.path.createDirectories
+ import kotlin.io.path.writeText
+@@ -82,13 +83,14 @@ class CheckSyntaxCommandTest {
+         dir.resolve("sub").createDirectories()
+         write("sub/multi.yaml", "appId: a\n---\n- tapOn:\n    txt: x\n- swipe:\n    dirction: UP\n- assertVisible:\n    txet: w\n")
+         write("a.yaml", "appId: a\n---\n- runFlow: sub/multi.yaml\n")
++        val path = Path.of("sub", "multi.yaml").toString()
+         assertThat(run("a.yaml").out.lines().filter { ": error: " in it }).containsExactly(
+-            "sub/multi.yaml:4:5: error: Unknown Property: txt [unknown-property]",
+-            "sub/multi.yaml:5:3: error: Parsing Failed [parsing-failed]",
+-            "sub/multi.yaml:8:5: error: Unknown Property: txet [unknown-property]",
++            "$path:4:5: error: Unknown Property: txt [unknown-property]",
++            "$path:5:3: error: Parsing Failed [parsing-failed]",
++            "$path:8:5: error: Unknown Property: txet [unknown-property]",
+         ).inOrder()
+         val json = jacksonObjectMapper().readTree(run("--format", "json", "a.yaml").out)
+-        val sub = json["files"].single { it["path"].asText() == "sub/multi.yaml" }
++        val sub = json["files"].single { it["path"].asText() == path }
+         assertThat(sub["findings"]).hasSize(3)
+         // The parser supplies no span end and no accepted names, so the fields are there but null and empty.
+         for (finding in sub["findings"]) {
+@@ -119,7 +121,7 @@ class CheckSyntaxCommandTest {
+         val (code, out) = run("-", stdin = "appId: a\n---\n- runFlow: sub/broken.yaml\n")
+         assertThat(code).isEqualTo(1)
+         assertThat(out.lines().filter { ": error: " in it })
+-            .containsExactly("sub/broken.yaml:4:5: error: Unknown Property: txt [unknown-property]")
++            .containsExactly("${Path.of("sub", "broken.yaml")}:4:5: error: Unknown Property: txt [unknown-property]")
+     }
+ 
+     @Test fun `stdin with a lone dash above a comment passes`() {
+@@ -181,22 +183,19 @@ class CheckSyntaxCommandTest {
+ 
+     @Test fun `an unreadable file says why`() {
+         write("u.yaml", clean)
+-        val file = dir.resolve("u.yaml").toFile()
+-        assertThat(file.setReadable(false)).isTrue()
+-        try {
+-            val (code, out) = run("u.yaml")
+-            assertThat(code).isEqualTo(2)
+-            assertThat(out).contains("u.yaml: error: permission denied\n")
+-        } finally {
+-            file.setReadable(true)
++        // setReadable(false) cannot deny reads on Windows or to a privileged CI user.
++        val (code, out) = run("u.yaml") { command ->
++            command.readBytes = { path -> throw AccessDeniedException(path.toString()) }
+         }
++        assertThat(code).isEqualTo(2)
++        assertThat(out.lines()).contains("u.yaml: error: permission denied")
+     }
+ 
+     @Test fun `empty or blank stdin is an input error`() {
+         for (input in listOf("", "  \n\n")) {
+             val (code, out) = run("-", stdin = input)
+             assertThat(code).isEqualTo(2)
+-            assertThat(out).contains("<stdin>: error: input is empty\n")
++            assertThat(out.lines()).contains("<stdin>: error: input is empty")
+             assertThat(out).contains("Checked 1 file: 0 with errors, 0 errors, 1 could not be read.")
+         }
+     }
+@@ -224,7 +223,7 @@ class CheckSyntaxCommandTest {
+             }
+         }
+         assertThat(code).isEqualTo(2)
+-        assertThat(out).contains("sub.yaml: error: internal error: IllegalStateException: boom\n")
++        assertThat(out.lines()).contains("sub.yaml: error: internal error: IllegalStateException: boom")
+         assertThat(out).contains(", 1 could not be read.")
+     }
+ 
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
 new file mode 100644
 index 0000000..605c006
@@ -9827,14 +9869,13 @@ index 0000000..631ef52
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt
 new file mode 100644
-index 0000000..46d71fb
+index 0000000..74bd8e4
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCheckSyntaxTest.kt
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,82 @@
 +package maestro.cli.harmonyos
 +
 +import com.google.common.truth.Truth.assertThat
-+import maestro.cli.CliError
 +import maestro.cli.command.CheckSyntaxCommand
 +import maestro.orchestra.error.SyntaxError
 +import maestro.orchestra.yaml.YamlCommandReader
@@ -9846,10 +9887,10 @@ index 0000000..46d71fb
 +import java.nio.file.Path
 +
 +class HarmonyOsCheckSyntaxTest {
-+    private fun check(file: Path, vararg options: String): Int {
++    private fun checker(file: Path, vararg options: String): CheckSyntaxCommand {
 +        val command = CheckSyntaxCommand()
 +        CommandLine(command).parseArgs(*options, "--", file.toString())
-+        return command.call()
++        return command
 +    }
 +
 +    @Test
@@ -9863,17 +9904,25 @@ index 0000000..46d71fb
 +            "appId: demo.app\n---\n- back\n---\n- launchApp" to "Unexpected YAML document",
 +        )) {
 +            Files.writeString(file, text)
-+            val cli = assertThrows<CliError> { check(file) }
++            val command = checker(file)
++            assertThat(command.call()).isEqualTo(1)
++            val cli = command.check().single()
++            assertThat(cli.ioError).isNull()
++            assertThat(cli.path).isEqualTo(file.toString())
++            val issue = cli.problems.single()
++            assertThat(issue.title).contains(reason)
++            if (reason != "Unexpected YAML document") assertThat(issue.line).isEqualTo(1)
 +            val read = assertThrows<SyntaxError> { YamlCommandReader.readCommands(file) }
-+            for (error in listOf(cli, read)) {
-+                assertThat(error.message).contains(reason)
-+                assertThat(error.message).contains(file.toString())
-+                assertThat(error.message).doesNotContain("NullPointerException")
-+                if (reason != "Unexpected YAML document") assertThat(error.message).contains("sample.yaml:1:")
-+            }
++            assertThat(read.message).contains(reason)
++            assertThat(read.message).contains(file.toString())
++            assertThat(read.message).doesNotContain("NullPointerException")
++            if (reason != "Unexpected YAML document") assertThat(read.message).contains("sample.yaml:1:")
 +        }
 +        Files.writeString(file, "appId: demo.app\n---\n- runFlow: missing-child.yaml")
-+        assertThat(check(file)).isEqualTo(0)
++        // The 2.14 reader resolves runFlow before execution.
++        assertThat(checker(file).call()).isEqualTo(1)
++        Files.writeString(file.resolveSibling("missing-child.yaml"), "appId: demo.app\n---\n- back")
++        assertThat(checker(file).call()).isEqualTo(0)
 +    }
 +
 +    @Test
@@ -9882,12 +9931,28 @@ index 0000000..46d71fb
 +        for (fragment in listOf("- back\n- launchApp", "tapOn: OK")) {
 +            Files.writeString(file, fragment)
 +            YamlCommandReader.checkSyntax(fragment, null)
-+            assertThat(check(file, "--fragment")).isEqualTo(0)
++            assertThat(checker(file, "--fragment").call()).isEqualTo(0)
++            assertThat(checker(file).call()).isEqualTo(1)
 +        }
 +        for (text in listOf("# comment", "appId: demo.app")) {
 +            val error = assertThrows<SyntaxError> { YamlCommandReader.checkSyntax(text, null) }
 +            assertThat(error.message).contains("Section Required")
 +        }
++    }
++
++    @Test
++    fun `fragment mode keeps referenced flows strict`() = TempFileHandler().use { temp ->
++        val dir = temp.createTempDirectory("referenced-fragment-").toPath()
++        val file = dir.resolve("commands.yaml")
++        Files.writeString(file, "- runFlow: child.yaml")
++        Files.writeString(dir.resolve("child.yaml"), "- launchApp")
++        val command = checker(file, "--fragment")
++        assertThat(command.call()).isEqualTo(1)
++        val child = command.check().single { it.referenced }
++        assertThat(child.path).endsWith("child.yaml")
++        assertThat(child.problems.single().title).contains("Config Section Required")
++        Files.writeString(dir.resolve("child.yaml"), "appId: demo.app\n---\n- launchApp")
++        assertThat(command.call()).isEqualTo(0)
 +    }
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCliAgentReportTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCliAgentReportTest.kt
@@ -14644,7 +14709,7 @@ index 0000000..e54096b
 +    }
 +}
 diff --git a/maestro-client/src/main/java/maestro/Filters.kt b/maestro-client/src/main/java/maestro/Filters.kt
-index f3adf5f..a4e2ca0 100644
+index 9638f75..a9e245c 100644
 --- a/maestro-client/src/main/java/maestro/Filters.kt
 +++ b/maestro-client/src/main/java/maestro/Filters.kt
 @@ -19,9 +19,12 @@
@@ -14660,21 +14725,62 @@ index f3adf5f..a4e2ca0 100644
  import kotlin.math.abs
  
  typealias ElementFilter = (List<TreeNode>) -> List<TreeNode>
-@@ -298,9 +301,13 @@ object Filters {
+@@ -303,7 +306,7 @@ object Filters {
  
-     fun css(maestro: Maestro, cssSelector: String): ElementFilter {
+     fun css(queries: OnDeviceQueries, cssSelector: String): ElementFilter {
          return { nodes ->
--            val matchingNodes = runBlocking { maestro.findElementsByOnDeviceQuery(
-+            // The synchronous selector starts another coroutine before dispatching the lookup to IO.
+-            val matchingKeys = queries.matchKeys(OnDeviceElementQuery.Css(css = cssSelector))
++            val matchingKeys = queries.matchKeys(OnDeviceElementQuery.Css(css = cssSelector), nodes)
+             nodes.filter { node ->
+                 node.copy(children = emptyList()) in matchingKeys
+             }
+@@ -321,14 +324,20 @@ object Filters {
+ 
+         private var answers: MutableMap<OnDeviceElementQuery, Set<TreeNode>>? = null
+ 
+-        fun <T> evaluating(block: () -> T): T {
++        // Nested filters may pass a single candidate. ArkWeb needs the complete layout
++        // from this poll to verify the WebView and map DOM bounds to native nodes.
++        private var hierarchy: List<TreeNode>? = null
++
++        fun <T> evaluating(nodes: List<TreeNode>? = null, block: () -> T): T {
+             if (answers != null) return block() // Nested call: keep the outer answers.
+ 
++            hierarchy = nodes
+             answers = mutableMapOf()
+             try {
+                 return block()
+             } finally {
+                 answers = null
++                hierarchy = null
+             }
+         }
+ 
+@@ -337,15 +346,20 @@ object Filters {
+          * the matched element, while nodes from the hierarchy carry their descendants, and
+          * TreeNode equality includes `children`. `bounds` keeps a childless node unique.
+          */
+-        fun matchKeys(query: OnDeviceElementQuery): Set<TreeNode> {
+-            return answers?.getOrPut(query) { ask(query) } ?: ask(query)
++        fun matchKeys(query: OnDeviceElementQuery, candidates: List<TreeNode> = emptyList()): Set<TreeNode> {
++            val nodes = hierarchy ?: candidates
++            return answers?.getOrPut(query) { ask(query, nodes) } ?: ask(query, nodes)
+         }
+ 
+-        private fun ask(query: OnDeviceElementQuery): Set<TreeNode> {
+-            val elements = runBlocking {
++        private fun ask(query: OnDeviceElementQuery, nodes: List<TreeNode>): Set<TreeNode> {
++            // Carry the tap guard across runBlocking and the IO dispatcher.
 +            val tapScope = ArkWebLoopback.cssTapScope
 +            val lookupContext = tapScope.get()?.let { tapScope.asContextElement(it) } ?: EmptyCoroutineContext
-+            val matchingNodes = runBlocking(lookupContext) { maestro.findElementsByOnDeviceQuery(
-                 timeoutMs = 5000,
-                 query = OnDeviceElementQuery.Css(css = cssSelector),
-+                hierarchyNodes = nodes,
-             ) }?.elements?.map { it.treeNode } ?: emptyList()
- 
-             // The on-device CSS query traverses only the matched element (no descendants),
++            val elements = runBlocking(lookupContext) {
+                 maestro.findElementsByOnDeviceQuery(
+                     timeoutMs = ON_DEVICE_QUERY_TIMEOUT_MS,
+                     query = query,
++                    hierarchyNodes = nodes,
+                 )
+             }?.elements ?: emptyList()
+             return elements.mapTo(HashSet()) { it.treeNode.copy(children = emptyList()) }
 diff --git a/maestro-client/src/main/java/maestro/Maestro.kt b/maestro-client/src/main/java/maestro/Maestro.kt
 index ddedf17..a77e1db 100644
 --- a/maestro-client/src/main/java/maestro/Maestro.kt
@@ -22056,10 +22162,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..09edcc7
+index 0000000..025055b
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1094 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -22101,7 +22207,10 @@ index 0000000..09edcc7
 +        val first = maestro.withCssTapScope(".action") {
 +            val step = checkNotNull(scope.get())
 +            assertThat(withContext(Dispatchers.IO) { scope.get() }).isSameInstanceAs(step)
-+            device.onCssQuery = { assertThat(scope.get()).isSameInstanceAs(step) }
++            device.onCssQuery = {
++                assertThat(scope.get()).isSameInstanceAs(step)
++                emptyList()
++            }
 +            Filters.css(maestro, ".action")(emptyList())
 +            step
 +        }
@@ -22115,6 +22224,45 @@ index 0000000..09edcc7
 +        }
 +        maestro.withCssTapScope(null) { assertThat(scope.get()).isNull() }
 +        driver.close()
++    }
++
++    @Test fun `nested CSS filters share the full poll layout and never carry a match into another poll`() = runBlocking {
++        val device = Device()
++        val driver = driver(device)
++        val maestro = Maestro(driver)
++        val queries = Filters.OnDeviceQueries(maestro)
++        val filter = Filters.css(queries, ".action")
++        val marker = TreeNode(mutableMapOf("bounds" to "[0,0][8,8]"))
++        val target = TreeNode(mutableMapOf("bounds" to "[12,20][22,30]"), children = listOf(marker))
++        val hierarchy = listOf(marker, target)
++        var calls = 0
++        driver.open()
++        try {
++            driver.contentDescriptor(false)
++            maestro.withCssTapScope(".action") {
++                val step = checkNotNull(ArkWebLoopback.cssTapScope.get())
++                device.onCssQuery = { nodes ->
++                    assertThat(ArkWebLoopback.cssTapScope.get()).isSameInstanceAs(step)
++                    assertThat(nodes).isSameInstanceAs(hierarchy)
++                    if (++calls == 1) listOf(target.copy(children = emptyList())) else emptyList()
++                }
++                queries.evaluating(hierarchy) {
++                    assertThat(filter(listOf(marker))).isEmpty()
++                    queries.evaluating(listOf(target)) {
++                        assertThat(filter(listOf(target))).containsExactly(target)
++                    }
++                }
++                assertThat(calls).isEqualTo(1)
++                queries.evaluating(hierarchy) {
++                    assertThat(filter(hierarchy)).isEmpty()
++                    assertThat(filter(hierarchy)).isEmpty()
++                }
++                assertThat(calls).isEqualTo(2)
++            }
++            assertThat(ArkWebLoopback.cssTapScope.get()).isNull()
++        } finally {
++            driver.close()
++        }
 +    }
 +
 +    @Test fun `CSS repeat checks the original target before each physical dispatch`() {
@@ -23020,10 +23168,9 @@ index 0000000..09edcc7
 +    )
 +
 +    private class Device : HarmonyOSDevice {
-+        var onCssQuery: () -> Unit = {}
++        var onCssQuery: (List<TreeNode>) -> List<TreeNode> = { emptyList() }
 +        override fun queryCss(selector: String, timeout: Duration, hierarchyNodes: List<TreeNode>): List<TreeNode> {
-+            onCssQuery()
-+            return emptyList()
++            return onCssQuery(hierarchyNodes)
 +        }
 +        var connections = 0
 +        var layoutReads = 0
@@ -30331,7 +30478,7 @@ index 0000000..001faeb
 +    return count
 +}
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
-index c388689..eff6baf 100644
+index 8cf7afb..af7b715 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 @@ -20,7 +20,9 @@
@@ -30459,7 +30606,7 @@ index c388689..eff6baf 100644
      )
  
      /** The flow's declared app, with `${...}` evaluated. Null when it has none or it doesn't evaluate. */
-@@ -223,8 +273,31 @@ class Orchestra(
+@@ -226,8 +276,31 @@ class Orchestra(
      }
  
      suspend fun runFlow(commands: List<MaestroCommand>): FlowResult {
@@ -30492,7 +30639,7 @@ index c388689..eff6baf 100644
  
          val config = YamlCommandReader.getConfig(commands)
  
-@@ -233,9 +306,15 @@ class Orchestra(
+@@ -236,9 +309,15 @@ class Orchestra(
  
          onFlowStart(commands)
          dispatch("onFlowStart") { it.onFlowStart() }
@@ -30508,7 +30655,7 @@ index c388689..eff6baf 100644
          try {
              executeDefineVariablesCommands(commands, config)
              // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
-@@ -248,6 +327,8 @@ class Orchestra(
+@@ -253,6 +332,8 @@ class Orchestra(
                      commands = it,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -30517,7 +30664,7 @@ index c388689..eff6baf 100644
                  )
              } ?: true
  
-@@ -256,52 +337,103 @@ class Orchestra(
+@@ -261,52 +342,103 @@ class Orchestra(
                      commands = filteredCommands,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -30651,7 +30798,7 @@ index c388689..eff6baf 100644
              }
  
              exception?.let { throw it }
-@@ -310,14 +442,33 @@ class Orchestra(
+@@ -315,14 +447,33 @@ class Orchestra(
                  success = onCompleteSuccess && flowSuccess,
                  debugOutput = artifactsGenerator.debugOutput,
                  artifactManifest = artifactsGenerator.artifactManifest,
@@ -30685,7 +30832,7 @@ index c388689..eff6baf 100644
      ): Boolean {
          if (shouldReinitJsEngine) {
              initJsEngine(config)
-@@ -333,11 +484,7 @@ class Orchestra(
+@@ -338,11 +489,7 @@ class Orchestra(
                  // Check for pause before executing each command
                  flowController.waitIfPaused()
  
@@ -30698,7 +30845,7 @@ index c388689..eff6baf 100644
  
                  jsEngine.onLogMessage { msg ->
                      val metadata = getMetadata(command)
-@@ -365,7 +512,7 @@ class Orchestra(
+@@ -370,7 +517,7 @@ class Orchestra(
                          // failed command instead of leaving the step stuck in RUNNING.
                          val evaluatedCommand = command.evaluateScripts(jsEngine)
                          updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
@@ -30707,7 +30854,7 @@ index c388689..eff6baf 100644
                          dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                          onCommandComplete(index, command)
                      } catch (e: MaestroException) {
-@@ -392,16 +539,21 @@ class Orchestra(
+@@ -397,16 +544,21 @@ class Orchestra(
                  } catch (e: DeviceConnectionException) {
                      throw e
                  } catch (e: Throwable) {
@@ -30730,7 +30877,7 @@ index c388689..eff6baf 100644
              }
          return true
      }
-@@ -423,8 +575,14 @@ class Orchestra(
+@@ -428,8 +580,14 @@ class Orchestra(
      /**
       * Returns true if the command mutated device state (i.e. interacted with the device), false otherwise.
       */
@@ -30745,7 +30892,7 @@ index c388689..eff6baf 100644
  
          flowController.waitIfPaused()
  
-@@ -489,7 +647,7 @@ class Orchestra(
+@@ -494,7 +652,7 @@ class Orchestra(
              else -> true
          }.also { mutating ->
              if (mutating) {
@@ -30754,7 +30901,7 @@ index c388689..eff6baf 100644
              }
          }
      }
-@@ -553,6 +711,9 @@ class Orchestra(
+@@ -558,6 +716,9 @@ class Orchestra(
      }
  
      private suspend fun assertConditionCommand(command: AssertConditionCommand): Boolean {
@@ -30764,7 +30911,7 @@ index c388689..eff6baf 100644
          val timeout = (command.timeoutMs() ?: lookupTimeoutMs)
          val debugMessage = """
              Assertion '${command.condition.description()}' failed. Check the UI hierarchy in debug artifacts to verify the element state and properties.
-@@ -562,7 +723,24 @@ class Orchestra(
+@@ -567,7 +728,24 @@ class Orchestra(
              - Element may be temporarily unavailable due to loading state
              - This could be a real regression that needs to be addressed
          """.trimIndent()
@@ -30790,7 +30937,7 @@ index c388689..eff6baf 100644
              throw MaestroException.AssertionFailure(
                  message = "Assertion is false: ${command.condition.description()}",
                  hierarchyRoot = maestro.viewHierarchy().root,
-@@ -673,17 +851,14 @@ class Orchestra(
+@@ -678,17 +856,14 @@ class Orchestra(
          return false
      }
  
@@ -30813,7 +30960,7 @@ index c388689..eff6baf 100644
                      "If you are using a variable, make sure it evaluates to a numeric value."
              )
  
-@@ -710,15 +885,8 @@ class Orchestra(
+@@ -715,15 +890,8 @@ class Orchestra(
                      "Create it at one of the searched locations above."
              )
  
@@ -30830,7 +30977,7 @@ index c388689..eff6baf 100644
              val elementResult = findElement(cropOn, optional = command.optional)
              val bounds = elementResult.element.bounds
              if (bounds.width <= 0 || bounds.height <= 0) {
-@@ -728,12 +896,14 @@ class Orchestra(
+@@ -733,12 +901,14 @@ class Orchestra(
                      debugMessage = "The assertScreenshot command with cropOn requires an element with positive dimensions. The found element has bounds: x=${bounds.x}, y=${bounds.y}, width=${bounds.width}, height=${bounds.height}."
                  )
              }
@@ -30850,7 +30997,7 @@ index c388689..eff6baf 100644
  
          val expectedImage: BufferedImage = ImageIO.read(expectedFile) ?: throw MaestroException.AssertionFailure(
              message = "Failed to read image file: ${expectedFile.absolutePath}. Unsupported image format or file could not be read.",
-@@ -741,18 +911,21 @@ class Orchestra(
+@@ -746,18 +916,21 @@ class Orchestra(
              debugMessage = "The assertScreenshot command requires a valid image file. Supported formats include PNG, JPEG, GIF, BMP, TIFF, and WBMP. The file at ${expectedFile.absolutePath} could not be read."
          )
  
@@ -30881,7 +31028,7 @@ index c388689..eff6baf 100644
              is ScreenshotMatch.Result.Match -> return false // Screenshots are non-interactive
              is ScreenshotMatch.Result.SizeMismatch -> throw MaestroException.AssertionFailure(
                  message = "Screenshot size mismatch: ${command.description()} - expected ${result.expectedWidth}x${result.expectedHeight}, actual ${result.actualWidth}x${result.actualHeight}. Screenshots must have the same dimensions to compare.",
-@@ -762,7 +935,11 @@ class Orchestra(
+@@ -767,7 +940,11 @@ class Orchestra(
              is ScreenshotMatch.Result.Mismatch -> throw MaestroException.AssertionFailure(
                  message = "Comparison error: ${command.description()} - threshold not met, current: ${result.matchPercent}%",
                  hierarchyRoot = maestro.viewHierarchy().root,
@@ -30894,7 +31041,7 @@ index c388689..eff6baf 100644
              )
          }
      }
-@@ -824,9 +1001,10 @@ class Orchestra(
+@@ -829,9 +1006,10 @@ class Orchestra(
  
      private suspend fun clearAppStateCommand(command: ClearStateCommand): Boolean {
          maestro.clearAppState(command.appId)
@@ -30908,7 +31055,7 @@ index c388689..eff6baf 100644
  
          return true
      }
-@@ -859,7 +1037,7 @@ class Orchestra(
+@@ -864,7 +1042,7 @@ class Orchestra(
          do {
              yield()
              try {
@@ -30917,7 +31064,7 @@ index c388689..eff6baf 100644
                  val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
  
                  logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
-@@ -948,7 +1126,7 @@ class Orchestra(
+@@ -953,7 +1131,7 @@ class Orchestra(
      }
  
      private suspend fun repeatCommand(command: RepeatCommand, maestroCommand: MaestroCommand, config: MaestroConfig?): Boolean {
@@ -30926,7 +31073,7 @@ index c388689..eff6baf 100644
  
          var counter = 0
          var metadata = getMetadata(maestroCommand)
-@@ -988,30 +1166,62 @@ class Orchestra(
+@@ -993,30 +1171,62 @@ class Orchestra(
      }
  
      private suspend fun retryCommand(command: RetryCommand, config: MaestroConfig?): Boolean {
@@ -31006,7 +31153,7 @@ index c388689..eff6baf 100644
      }
  
      private fun updateMetadata(rawCommand: MaestroCommand, metadata: CommandMetadata) {
-@@ -1042,8 +1252,50 @@ class Orchestra(
+@@ -1047,8 +1257,50 @@ class Orchestra(
      ) {
          val finishedAt = System.currentTimeMillis()
          val startedAt = commandStartTimes.remove(sequenceNumber) ?: finishedAt
@@ -31059,7 +31206,7 @@ index c388689..eff6baf 100644
          }
      }
  
-@@ -1073,6 +1325,8 @@ class Orchestra(
+@@ -1078,6 +1330,8 @@ class Orchestra(
          condition: Condition?,
          commandOptional: Boolean,
          timeoutMs: Long? = null,
@@ -31068,7 +31215,7 @@ index c388689..eff6baf 100644
      ): Boolean {
          if (condition == null) {
              return true
-@@ -1085,43 +1339,28 @@ class Orchestra(
+@@ -1090,43 +1344,28 @@ class Orchestra(
          }
  
          condition.scriptCondition?.let { value ->
@@ -31126,7 +31273,7 @@ index c388689..eff6baf 100644
                  try {
                      findElement(
                          selector = it,
-@@ -1135,6 +1374,8 @@ class Orchestra(
+@@ -1140,6 +1379,8 @@ class Orchestra(
                      true
                  }
              }
@@ -31135,7 +31282,7 @@ index c388689..eff6baf 100644
  
              if (disappeared != true) {
                  return false
-@@ -1144,7 +1385,10 @@ class Orchestra(
+@@ -1149,7 +1390,10 @@ class Orchestra(
          return true
      }
  
@@ -31147,7 +31294,7 @@ index c388689..eff6baf 100644
          jsEngine.enterScope()
          subflowDepth++
  
-@@ -1152,20 +1396,15 @@ class Orchestra(
+@@ -1157,20 +1401,15 @@ class Orchestra(
              commands
                  .mapIndexed { index, command ->
                      yield()
@@ -31171,7 +31318,7 @@ index c388689..eff6baf 100644
                                  .also {
                                      dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                                      onCommandComplete(index, command)
-@@ -1196,6 +1435,7 @@ class Orchestra(
+@@ -1201,6 +1440,7 @@ class Orchestra(
                      } catch (e: DeviceConnectionException) {
                          throw e
                      } catch (e: Throwable) {
@@ -31179,7 +31326,7 @@ index c388689..eff6baf 100644
                          dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                          when (onCommandFailed(index, command, e)) {
                              ErrorResolution.FAIL -> throw e
-@@ -1205,6 +1445,7 @@ class Orchestra(
+@@ -1210,6 +1450,7 @@ class Orchestra(
                              }
                          }
                      }
@@ -31187,7 +31334,7 @@ index c388689..eff6baf 100644
                  }
                  .any { it }
          } finally {
-@@ -1229,7 +1470,7 @@ class Orchestra(
+@@ -1234,7 +1475,7 @@ class Orchestra(
              val onCompleteSuccess: Boolean
              try {
                  val onStartSuccess = subflowConfig?.onFlowStart?.commands?.let {
@@ -31196,7 +31343,7 @@ index c388689..eff6baf 100644
                  } ?: true
  
                  if (onStartSuccess) {
-@@ -1242,7 +1483,7 @@ class Orchestra(
+@@ -1247,7 +1488,7 @@ class Orchestra(
              } finally {
                  onCompleteSuccess = if (currentCoroutineContext().isActive) {
                      subflowConfig?.onFlowComplete?.commands?.let {
@@ -31205,7 +31352,7 @@ index c388689..eff6baf 100644
                      } ?: true
                  } else {
                      true
-@@ -1337,9 +1578,12 @@ class Orchestra(
+@@ -1342,9 +1583,12 @@ class Orchestra(
              maestro.clearAppState(command.appId)
          }
  
@@ -31221,7 +31368,7 @@ index c388689..eff6baf 100644
  
          maestro.launchApp(
              appId = command.appId,
-@@ -1388,38 +1632,23 @@ class Orchestra(
+@@ -1393,38 +1637,23 @@ class Orchestra(
          retryIfNoChange: Boolean,
          waitUntilVisible: Boolean,
          config: MaestroConfig?,
@@ -31235,7 +31382,7 @@ index c388689..eff6baf 100644
 +            retryIfNoChange = retryIfNoChange,
 +            waitUntilVisible = waitUntilVisible,
 +            longPress = command.longPress ?: false,
-+            appId = config?.appId,
++            appId = evaluatedAppId(config),
 +            tapRepeat = command.repeat,
 +            waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
 +            cssSelector = command.selector.css,
@@ -31263,7 +31410,7 @@ index c388689..eff6baf 100644
 -                retryIfNoChange = retryIfNoChange,
 -                waitUntilVisible = waitUntilVisible,
 -                longPress = command.longPress ?: false,
--                appId = config?.appId,
+-                appId = evaluatedAppId(config),
 -                tapRepeat = command.repeat,
 -                waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
 -            )
@@ -31274,7 +31421,7 @@ index c388689..eff6baf 100644
      }
  
      private suspend fun tapOnPoint(
-@@ -1482,6 +1711,8 @@ class Orchestra(
+@@ -1487,6 +1716,8 @@ class Orchestra(
          selector: ElementSelector,
          optional: Boolean,
          timeoutMs: Long? = null,
@@ -31283,7 +31430,7 @@ index c388689..eff6baf 100644
      ): FindElementResult {
          val timeout =
              timeoutMs ?: adjustedToLatestInteraction(
-@@ -1496,8 +1727,7 @@ class Orchestra(
+@@ -1501,8 +1732,7 @@ class Orchestra(
              var fullHierarchy = ViewHierarchy(TreeNode())
              val found = MaestroTimer.withTimeoutSuspend(timeout) {
                  fullHierarchy = maestro.viewHierarchy()
@@ -31293,7 +31440,7 @@ index c388689..eff6baf 100644
              }
              if (found == null) {
                  // Both "parent never matched" and "parent matched but child isn't in it" leave `found`
-@@ -1535,7 +1765,7 @@ class Orchestra(
+@@ -1540,7 +1770,7 @@ class Orchestra(
                      debugMessage = childOfDebugMessage
                  )
              }
@@ -31302,7 +31449,7 @@ index c388689..eff6baf 100644
          }
  
  
-@@ -1552,7 +1782,7 @@ class Orchestra(
+@@ -1557,7 +1787,7 @@ class Orchestra(
              filter = filterFunc
          ) ?: throw MaestroException.ElementNotFound(
              "Element not found: $description",
@@ -31311,7 +31458,7 @@ index c388689..eff6baf 100644
              debugMessage = exceptionDebugMessage
          )
      }
-@@ -1605,6 +1835,19 @@ class Orchestra(
+@@ -1610,6 +1840,19 @@ class Orchestra(
          return listOfNotNull(whatFailed, elsewhere).joinToString(" ") + "\n\nPossible causes:\n" + causes
      }
  
@@ -31331,40 +31478,16 @@ index c388689..eff6baf 100644
      private fun resolveParentHierarchy(
          selector: ElementSelector?,
          hierarchy: ViewHierarchy,
-@@ -1740,17 +1983,23 @@ class Orchestra(
-                 basicFilters += Filters.focused(it)
-             }
+@@ -1628,7 +1871,7 @@ class Orchestra(
+         val onDeviceQueries = Filters.OnDeviceQueries(maestro)
+         val built = buildFilter(selector, onDeviceQueries)
+         return built.copy(
+-            filterFunc = { nodes -> onDeviceQueries.evaluating { built.filterFunc(nodes) } },
++            filterFunc = { nodes -> onDeviceQueries.evaluating(nodes) { built.filterFunc(nodes) } },
+         )
+     }
  
--        selector.css
--            ?.let {
--                descriptions += "CSS: $it"
--                basicFilters += Filters.css(maestro, it)
--            }
-+        val cssFilter = selector.css?.let {
-+            descriptions += "CSS: $it"
-+            Filters.css(maestro, it)
-+        }
- 
-         // Apply deepestMatchingElement only to basic filters, then intersect with relative filters
--        val basicFilter = if (basicFilters.isNotEmpty()) {
--            Filters.deepestMatchingElement(Filters.intersect(basicFilters))
--        } else {
--            { nodes -> nodes } // Identity filter if no basic filters
-+        val basicFilter: ElementFilter = when {
-+            cssFilter != null && maestro.driver is HarmonyOSDriver -> { nodes ->
-+                // Read the verified WebView once. The deepest-element walk tests
-+                // individual nodes, so it must use in-memory membership checks.
-+                val cssMatches = cssFilter(nodes).toSet()
-+                val matchesCss: ElementFilter = { candidates -> candidates.filter { it in cssMatches } }
-+                Filters.deepestMatchingElement(Filters.intersect(basicFilters + matchesCss))(nodes)
-+            }
-+            cssFilter != null -> Filters.deepestMatchingElement(Filters.intersect(basicFilters + cssFilter))
-+            basicFilters.isNotEmpty() -> Filters.deepestMatchingElement(Filters.intersect(basicFilters))
-+            else -> { nodes -> nodes }
-         }
-         
-         val allFilters = listOf(basicFilter) + relativeFilters
-@@ -1822,10 +2071,17 @@ class Orchestra(
+@@ -1839,10 +2082,17 @@ class Orchestra(
          return true
      }
  
@@ -31386,7 +31509,7 @@ index c388689..eff6baf 100644
  
      private suspend fun copyTextFromCommand(command: CopyTextFromCommand): Boolean {
          val result = findElement(command.selector, optional = command.optional)
-@@ -1871,7 +2127,8 @@ class Orchestra(
+@@ -1888,7 +2138,8 @@ class Orchestra(
              executeCommands(
                  commands = it,
                  config = config,
@@ -31713,7 +31836,7 @@ index 1c2ce1e..435d602 100644
              .takeIf { it.exists() }
              ?: input.resolve("config.yml")
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
-index d09d541..7df23eb 100644
+index baf041e..4d5b7e7 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/MaestroFlowParser.kt
 @@ -20,6 +20,7 @@
@@ -31724,15 +31847,15 @@ index d09d541..7df23eb 100644
  import com.fasterxml.jackson.core.JsonParser
  import com.fasterxml.jackson.core.JsonProcessingException
  import com.fasterxml.jackson.core.JsonToken
-@@ -37,6 +38,7 @@ import com.fasterxml.jackson.module.kotlin.MissingKotlinParameterException
+@@ -38,6 +39,7 @@ import com.fasterxml.jackson.module.kotlin.MissingKotlinParameterException
  import maestro.orchestra.MaestroCommand
  import maestro.orchestra.SourceInfo
  import maestro.orchestra.WorkspaceConfig
 +import maestro.orchestra.executionCount
  import maestro.orchestra.error.InvalidFlowFile
  import maestro.orchestra.error.MediaFileNotFound
- import maestro.orchestra.util.Env.EnvVariableMissingValueError
-@@ -67,7 +69,7 @@ private const val PARSE_CONTEXT_ATTR = "maestroParseContext"
+ import maestro.orchestra.error.SyntaxError
+@@ -80,7 +82,7 @@ private const val PARSE_CONTEXT_ATTR = "maestroParseContext"
  // Per-parse cache so per-command provenance is O(1) instead of re-tokenizing
  // the full YAML for every command. Offsets reference [source] verbatim — no
  // normalization — so SourceInfo offsets stay aligned with whatever was on disk.
@@ -31741,7 +31864,7 @@ index d09d541..7df23eb 100644
      val lines: List<String> = source.lines()
      private val lineStarts: IntArray = computeLineStarts(source)
  
-@@ -203,7 +205,17 @@ private fun SourceInfo.asJsonLocation(): JsonLocation =
+@@ -216,7 +218,17 @@ private fun SourceInfo.asJsonLocation(): JsonLocation =
      JsonLocation(path, startOffset.toLong(), startLine, startColumn)
  
  private fun wrapException(error: Throwable, parser: JsonParser, contentPath: Path, content: String): Exception {
@@ -31759,22 +31882,7 @@ index d09d541..7df23eb 100644
      // A path that resolves outside the workspace is its own well-typed error; hand it
      // back as-is instead of folding it into a generic parse-failure message.
      findException<PathOutsideScope>(error)?.let { return it }
-@@ -319,12 +331,12 @@ private fun wrapException(error: Throwable, parser: JsonParser, contentPath: Pat
-         )
-     }
-     findException<MismatchedInputException>(error)?.let { e ->
--        val path = e.path.joinToString(".") { it.fieldName }
-+        val path = e.path.mapNotNull { it.fieldName }.joinToString(".").ifEmpty { "YAML value" }
-         return FlowParseException(
-             location = e.location ?: parser.currentLocation(),
-             contentPath = contentPath,
-             content = content,
--            title = "Incorrect Format: ${e.path.last().fieldName}",
-+            title = "Incorrect Format: ${path.substringAfterLast('.')}",
-             errorMessage = """
-                 |The format for $path is incorrect
-             """.trimMargin("|"),
-@@ -353,7 +365,10 @@ private fun String.levenshtein(other: String): Int {
+@@ -374,7 +386,10 @@ private fun String.levenshtein(other: String): Int {
  }
  
  private fun String.findSimilar(others: Iterable<String>, threshold: Int) =
@@ -31786,7 +31894,7 @@ index d09d541..7df23eb 100644
  
  private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
  
-@@ -361,6 +376,7 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
+@@ -382,6 +397,7 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
          val parseCtx = requireNotNull(ctxt.getAttribute(PARSE_CONTEXT_ATTR) as? ParseContext) {
              "YamlFluentCommand must be read via an ObjectReader with $PARSE_CONTEXT_ATTR set"
          }
@@ -31794,7 +31902,7 @@ index d09d541..7df23eb 100644
          return when (p.currentToken) {
              JsonToken.VALUE_STRING -> parseStringCommand(p, parseCtx)
              JsonToken.START_OBJECT -> parseObjectCommand(p, ctxt, parseCtx)
-@@ -438,6 +454,12 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
+@@ -459,6 +475,12 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
          // propagate into nested YamlFluentCommand deserializations (e.g.
          // YamlRunFlow.commands lists).
          val command = ctxt.readValue<Any>(parser, commandType)
@@ -31807,7 +31915,7 @@ index d09d541..7df23eb 100644
  
          val nextToken = parser.nextToken()
          if (nextToken == JsonToken.END_OBJECT) {
-@@ -483,6 +505,15 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
+@@ -504,6 +526,15 @@ private object YamlCommandDeserializer : JsonDeserializer<YamlFluentCommand>() {
          )
      }
  
@@ -31823,7 +31931,7 @@ index d09d541..7df23eb 100644
      private fun suggestCommandMessage(invalidCommand: String): String {
          val prefixCommands = if (invalidCommand.length < 3) emptyList() else allCommands.filter { it.startsWith(invalidCommand) || invalidCommand.startsWith(it) }
          val substringCommands = if (invalidCommand.length < 3) emptyList() else allCommands.filter { it.contains(invalidCommand) || invalidCommand.contains(it) }
-@@ -514,10 +545,13 @@ class FlowParseException(
+@@ -535,10 +566,13 @@ class FlowParseException(
      )
  }
  
@@ -31837,7 +31945,7 @@ index d09d541..7df23eb 100644
      }).apply {
          registerModule(KotlinModule.Builder().build())
          registerModule(SimpleModule().apply {
-@@ -525,17 +559,29 @@ object MaestroFlowParser {
+@@ -546,17 +580,29 @@ object MaestroFlowParser {
          })
      }
  
@@ -31870,7 +31978,7 @@ index d09d541..7df23eb 100644
              } catch (e: Throwable) {
                  throw wrapException(e, parser, flowPath, flow)
              }
-@@ -549,7 +595,9 @@ object MaestroFlowParser {
+@@ -570,7 +616,9 @@ object MaestroFlowParser {
                  val reader = MAPPER.readerFor(YamlFluentCommand::class.java)
                      .withAttribute(PARSE_CONTEXT_ATTR, ctx)
                  val resolution = ResolutionContext(flowPath = flowPath, appId = appId, scope = scope)
@@ -31881,7 +31989,7 @@ index d09d541..7df23eb 100644
              } catch (e: Throwable) {
                  throw wrapException(e, parser, flowPath, command)
              }
-@@ -573,7 +621,7 @@ object MaestroFlowParser {
+@@ -594,7 +642,7 @@ object MaestroFlowParser {
      fun parseWorkspaceConfig(configPath: Path, workspaceConfig: String): WorkspaceConfig {
          MAPPER.createParser(workspaceConfig).use { parser ->
              try {
@@ -31890,7 +31998,7 @@ index d09d541..7df23eb 100644
              } catch (e: Throwable) {
                  throw wrapException(e, parser, configPath, workspaceConfig)
              }
-@@ -602,13 +650,17 @@ object MaestroFlowParser {
+@@ -623,13 +671,17 @@ object MaestroFlowParser {
  
      fun checkSyntax(maestroCode: String, flowPath: Path?) {
          MAPPER.createParser(maestroCode).use { parser ->
@@ -31915,7 +32023,7 @@ index d09d541..7df23eb 100644
              }
          }
      }
-@@ -619,7 +671,7 @@ object MaestroFlowParser {
+@@ -989,7 +1041,7 @@ object MaestroFlowParser {
              try {
                  parseCommands(parser, ctx)
              } catch (e: Throwable) {
@@ -31924,7 +32032,7 @@ index d09d541..7df23eb 100644
              }
          }
      }
-@@ -631,28 +683,30 @@ object MaestroFlowParser {
+@@ -1001,28 +1053,30 @@ object MaestroFlowParser {
                  MAPPER.readerFor(YamlFluentCommand::class.java)
                      .withAttribute(PARSE_CONTEXT_ATTR, ctx)
                      .readValue<YamlFluentCommand>(parser)
@@ -31960,7 +32068,7 @@ index d09d541..7df23eb 100644
                  title = "Commands Section Required",
                  errorMessage = """
                      |Flow files must have a list of commands after the config section. Eg:
-@@ -674,13 +728,33 @@ object MaestroFlowParser {
+@@ -1044,13 +1098,33 @@ object MaestroFlowParser {
              val command = reader.readValue<YamlFluentCommand>(parser)
              commands.add(command)
          }
@@ -32014,10 +32122,10 @@ index 6734e1d..7fa33af 100644
 +    val resolveFiles: Boolean = true,
  )
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
-index 1c3fd61..540d308 100644
+index af7419c..4389ad1 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlCommandReader.kt
-@@ -111,6 +111,11 @@ object YamlCommandReader {
+@@ -115,6 +115,11 @@ object YamlCommandReader {
          MaestroFlowParser.checkSyntax(maestroCode, flowPath)
      }
  
@@ -32026,9 +32134,9 @@ index 1c3fd61..540d308 100644
 +        MaestroFlowParser.checkFlowSyntax(source, path)
 +    }
 +
-     private fun <T> mapParsingErrors(path: Path, block: () -> T): T {
-         try {
-             return block()
+     /** Every problem in [text], where [checkSyntax] throws the first: see [MaestroFlowParser.checkSyntaxReportingAllProblems]. */
+     fun checkSyntaxReportingAllProblems(
+         text: String,
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlConfig.kt b/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlConfig.kt
 index ab3c8c4..e149097 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/yaml/YamlConfig.kt
@@ -32928,10 +33036,10 @@ index 74e32ba..6714dc3 100644
          }
          userCommands[1].sourceInfo!!.assertMatches("""
 diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/yaml/YamlCommandReaderTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/yaml/YamlCommandReaderTest.kt
-index 47a2e4c..3c82a90 100644
+index 76fc7f4..7a8da35 100644
 --- a/maestro-orchestra/src/test/java/maestro/orchestra/yaml/YamlCommandReaderTest.kt
 +++ b/maestro-orchestra/src/test/java/maestro/orchestra/yaml/YamlCommandReaderTest.kt
-@@ -237,7 +237,7 @@ internal class YamlCommandReaderTest {
+@@ -241,7 +241,7 @@ internal class YamlCommandReaderTest {
              ---
              - addMedia:
                  files:
