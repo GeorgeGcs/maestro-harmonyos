@@ -7,7 +7,37 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runLayoutCommand } from '../with-harmonyos-layout-rpc.mjs';
+import { emulatorListening, rpcTargets, runLayoutCommand } from '../with-harmonyos-layout-rpc.mjs';
+
+test('only a single loopback listener on a known emulator is accepted', () => {
+  const header = 'Active Internet connections (only servers)\r\nProto Recv-Q Send-Q Local Address Foreign Address State\r\n';
+  const listener = 'tcp 0 0 127.0.0.1:8012 0.0.0.0:* LISTEN\r\n';
+  const other = 'tcp6 0 0 :::8012 :::* LISTEN\r\n';
+  assert.equal(emulatorListening(header), false);
+  assert.equal(emulatorListening(header + listener.replace('8012', '18012')), false);
+  assert.equal(emulatorListening(header + listener), true);
+  // Toybox on API 22 may include established connections even with netstat -ltn.
+  assert.equal(emulatorListening(header + listener.replace('LISTEN', 'ESTABLISHED')), false);
+  assert.equal(emulatorListening(header + listener + listener.replace('LISTEN', 'TIME_WAIT')), true);
+  for (const invalid of ['', listener, header + 'denied', header + listener + other, header + other,
+    header + listener.replace('127.0.0.1', '0.0.0.0'), header + listener.replace('LISTEN', 'CLOSED')]) {
+    assert.throws(() => emulatorListening(invalid), /emulator/);
+  }
+});
+
+test('multiple targets require a bounded, distinct list and an unambiguous hash per target', () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  assert.deepEqual(rpcTargets('A, 127.0.0.1:15555', a), [
+    { deviceId: 'A', sha: a }, { deviceId: '127.0.0.1:15555', sha: a },
+  ]);
+  assert.deepEqual(rpcTargets('B,A', b + ',' + a), [{ deviceId: 'B', sha: b }, { deviceId: 'A', sha: a }]);
+  for (const ids of ['-t', 'a,a', 'a, a', 'a,,b', 'A,', ',A', '', 'a;bad', new Array(17).fill('').map((_, i) => i).join(',')]) {
+    assert.throws(() => rpcTargets(ids));
+  }
+  assert.throws(() => rpcTargets('a,b', a + ',' + b + ',' + b));
+  assert.throws(() => rpcTargets('a,b', a + ','));
+  assert.throws(() => rpcTargets('a,b', a, true));
+});
 
 for (const [signal, exit] of [['SIGTERM', 143], ['SIGINT', 130]]) {
   test('RPC wrapper bounds a running command after ' + signal, { timeout: 5000 }, async () => {
@@ -30,13 +60,13 @@ test('retains leases only during RPC dispatch and recovers an abandoned marker a
   const client = new URL('../../examples/agent-client/client.mjs', import.meta.url).href;
   await writeFile(fixture, 'import { AgentClient } from ' + JSON.stringify(client) + `
 AgentClient.spawn = () => ({
-  async request() {
+  async request(method, params) {
     if (process.env.RPC_FIXTURE_HANG === 'yes') {
       console.log('preflight ready');
       await new Promise(resolve => setTimeout(resolve, 15000));
     }
     return { data: { checks: [
-      { name: 'deviceLock', code: process.env.RPC_FIXTURE_LOCK || 'DEVICE_LOCK_AVAILABLE' },
+      { name: 'deviceLock', code: params.deviceId === process.env.RPC_BUSY_TARGET ? 'DEVICE_LOCK_BUSY' : (process.env.RPC_FIXTURE_LOCK || 'DEVICE_LOCK_AVAILABLE') },
       { name: 'layoutRpcListener', code: 'UITEST_RPC_LISTENER_PRESENT' },
     ] } };
   },
@@ -55,6 +85,18 @@ AgentClient.spawn = () => ({
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     return { child, result: once(child, 'close').then(([code]) => ({ code, stdout, stderr })) };
   };
+  const sibling = randomUUID();
+  const pair = device + ',' + sibling;
+  const inventory = await start([], {}, pair).result;
+  assert.deepEqual(JSON.parse(inventory.stdout).map(s => s.deviceId), [device, sibling]);
+  const denied = await start(command, { RPC_BUSY_TARGET: sibling }, pair).result;
+  assert.equal(denied.code, 1);
+  assert.match(denied.stderr, /unavailable/);
+  assert.equal((await readdir(temp)).filter(n => n.endsWith('.lock')).length, 0);
+  const onceOnly = await start(['--', process.execPath, '-e', "console.log('invoked');process.exit(13)"], {}, pair).result;
+  assert.equal(onceOnly.code, 13, onceOnly.stderr);
+  assert.equal(onceOnly.stdout.trim(), 'invoked');
+  assert.equal((await readdir(temp)).filter(n => n.endsWith('.lock')).length, 0);
   const watching = start(command, { RPC_FIXTURE_HANG: 'yes' });
   t.after(() => { if (watching.child.exitCode === null && !watching.child.signalCode) watching.child.kill('SIGKILL'); });
   const [ready] = await Promise.race([

@@ -31,6 +31,9 @@ $savedGradleUserHome = $env:GRADLE_USER_HOME
 try {
     $env:GRADLE_USER_HOME = Join-Path $projectRoot '.gradle-user-home'
     $gradleArguments = @('-p', $buildRoot, $testTask, '--tests', 'maestro.harmonyos.*', '--no-daemon', '--console=plain')
+    if ($FullUpstream) {
+        $gradleArguments += @('--tests', 'maestro.debuglog.ScopedLogCaptureTest')
+    }
     if ($Orchestration) {
         $gradleArguments += @(':maestro-orchestra:test', '--tests', 'maestro.orchestra.debug.OrchestraListenerDispatchTest',
             '--tests', 'maestro.orchestra.debug.ScreenRecordingOutputTest', '--tests', 'maestro.orchestra.debug.ArtifactsGeneratorTest',

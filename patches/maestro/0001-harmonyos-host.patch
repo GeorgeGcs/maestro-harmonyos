@@ -24,10 +24,10 @@ index 9819f03..22ea29b 100644
  
  tasks.register<Exec>("buildMcpViewer") {
 diff --git a/maestro-cli/src/main/java/maestro/cli/App.kt b/maestro-cli/src/main/java/maestro/cli/App.kt
-index e489a51..dc4cc97 100644
+index e489a51..2019108 100644
 --- a/maestro-cli/src/main/java/maestro/cli/App.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/App.kt
-@@ -29,6 +29,15 @@ import maestro.cli.command.CheckSyntaxCommand
+@@ -29,6 +29,16 @@ import maestro.cli.command.CheckSyntaxCommand
  import maestro.cli.command.CloudCommand
  import maestro.cli.command.DownloadSamplesCommand
  import maestro.cli.command.DriverCommand
@@ -37,13 +37,14 @@ index e489a51..dc4cc97 100644
 +import maestro.cli.command.HarmonyOsFlowInputsCommand
 +import maestro.cli.command.HarmonyOsCalibrateCommand
 +import maestro.cli.command.HarmonyOsImpactCommand
++import maestro.cli.command.HarmonyOsPlanCommand
 +import maestro.cli.command.HarmonyOsPrepareAppCommand
 +import maestro.cli.command.HarmonyOsRecoveryCommand
 +import maestro.cli.command.HarmonyOsCleanupRecoveryCommand
  import maestro.cli.command.ListCloudDevicesCommand
  import maestro.cli.command.ListDevicesCommand
  import maestro.cli.command.LoginCommand
-@@ -41,6 +50,8 @@ import maestro.cli.command.StartDeviceCommand
+@@ -41,6 +51,8 @@ import maestro.cli.command.StartDeviceCommand
  import maestro.cli.command.StudioCommand
  import maestro.cli.command.TestCommand
  import maestro.cli.insights.TestAnalysisManager
@@ -52,7 +53,7 @@ index e489a51..dc4cc97 100644
  import maestro.cli.mcp.claimMcpStdout
  import maestro.cli.update.Updates
  import maestro.cli.util.ChangeLogUtils
-@@ -51,6 +62,7 @@ import picocli.AutoComplete.GenerateCompletion
+@@ -51,6 +63,7 @@ import picocli.AutoComplete.GenerateCompletion
  import picocli.CommandLine
  import picocli.CommandLine.Command
  import picocli.CommandLine.Option
@@ -60,7 +61,7 @@ index e489a51..dc4cc97 100644
  import java.util.*
  import kotlin.system.exitProcess
  
-@@ -75,6 +87,15 @@ import kotlin.system.exitProcess
+@@ -75,6 +88,16 @@ import kotlin.system.exitProcess
          CheckSyntaxCommand::class,
          DriverCommand::class,
          McpCommand::class,
@@ -69,6 +70,7 @@ index e489a51..dc4cc97 100644
 +        HarmonyOsDevicePoolCommand::class,
 +        HarmonyOsFlowInputsCommand::class,
 +        HarmonyOsImpactCommand::class,
++        HarmonyOsPlanCommand::class,
 +        HarmonyOsCalibrateCommand::class,
 +        HarmonyOsPrepareAppCommand::class,
 +        HarmonyOsRecoveryCommand::class,
@@ -76,7 +78,7 @@ index e489a51..dc4cc97 100644
      ]
  )
  class App {
-@@ -87,7 +108,7 @@ class App {
+@@ -87,7 +110,7 @@ class App {
      @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
      var requestedVersion: Boolean? = false
  
@@ -85,7 +87,7 @@ index e489a51..dc4cc97 100644
      var platform: String? = null
  
      @Option(names = ["--host"], hidden = true)
-@@ -135,11 +156,39 @@ private fun printVersion() {
+@@ -135,11 +158,39 @@ private fun printVersion() {
      println(props["version"])
  }
  
@@ -93,7 +95,7 @@ index e489a51..dc4cc97 100644
 +// A device name, env value or path can itself be "harmonyos-check". Let the CLI parser decide
 +// which subcommand owns the invocation, including malformed options on the offline command.
 +internal fun isOfflineFlowCheck(args: Array<String>): Boolean {
-+    val offline = setOf("harmonyos-check", "harmonyos-impact", "harmonyos-calibrate", "harmonyos-flow-inputs")
++    val offline = setOf("harmonyos-check", "harmonyos-impact", "harmonyos-plan", "harmonyos-calibrate", "harmonyos-flow-inputs")
 +    if (args.none { it in offline }) return false
 +    val cli = CommandLine(App()).setExpandAtFiles(false).setCaseInsensitiveEnumValuesAllowed(true)
 +    return try {
@@ -531,14 +533,16 @@ index 0000000..b6c749e
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt
 new file mode 100644
-index 0000000..413ef88
+index 0000000..927ca5a
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,68 @@
 +package maestro.cli.command
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 +import maestro.cli.harmonyos.HarmonyOsBridgeStdout
++import maestro.cli.harmonyos.GitInputError
++import maestro.cli.harmonyos.HarmonyOsGitChanges
 +import maestro.cli.harmonyos.HarmonyOsFlowImpact
 +import picocli.CommandLine
 +import java.nio.file.Path
@@ -558,6 +562,9 @@ index 0000000..413ef88
 +    @CommandLine.Option(names = ["--changed"], arity = "1", description = ["Changed input (repeatable). Omit to list all entries."])
 +    private var changed: List<Path> = emptyList()
 +
++    @CommandLine.Option(names = ["--changed-since"], description = ["Include working tree changes since a local Git merge base. Cannot be combined with --changed."])
++    private var since: String? = null
++
 +    @CommandLine.Option(names = ["--config"], description = ["Override workspace configuration for a single suite."])
 +    private var config: Path? = null
 +
@@ -569,7 +576,12 @@ index 0000000..413ef88
 +
 +    override fun call(): Int {
 +        val result = try {
-+            HarmonyOsFlowImpact(root).plan(suites, changed, include, exclude, config)
++            if (since != null && changed.isNotEmpty()) throw GitInputError("Choose --changed or --changed-since.")
++            val git = since?.let { HarmonyOsGitChanges.read(root, it) }
++            HarmonyOsFlowImpact(root).plan(suites, git?.files ?: changed, include, exclude, config, git)
++        } catch (e: GitInputError) {
++            System.err.println(e.message)
++            return 2
 +        } catch (e: Exception) {
 +            System.err.println("Cannot inspect these inputs. Check the workspace boundary, paths and limits (${e.javaClass.simpleName}).")
 +            return 2
@@ -584,12 +596,87 @@ index 0000000..413ef88
 +            write('\n'.code)
 +            flush()
 +        }
-+        val states = (result.getValue("suites") as List<*>).map { (it as Map<*, *>)["status"] }
++        val states = result.suites.map { it.status }
 +        return when {
 +            "error" in states -> 2
 +            "blocked" in states -> 1
 +            "full" in states -> 3
 +            else -> 0
++        }
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPlanCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPlanCommand.kt
+new file mode 100644
+index 0000000..3e4e1cd
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPlanCommand.kt
+@@ -0,0 +1,69 @@
++package maestro.cli.command
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.cli.harmonyos.GitInputError
++import maestro.cli.harmonyos.HarmonyOsBridgeStdout
++import maestro.cli.harmonyos.HarmonyOsFlowCheck
++import maestro.cli.harmonyos.HarmonyOsShardPlanner
++import maestro.cli.harmonyos.ShardSources
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
++import picocli.CommandLine.Command
++import picocli.CommandLine.Option
++import picocli.CommandLine.Parameters
++import java.nio.file.Path
++import java.util.concurrent.Callable
++
++@Command(
++    name = "harmonyos-plan", mixinStandardHelpOptions = true,
++    description = ["Preview HarmonyOS test selection and device assignments offline. Does not run Flows or contact HDC."],
++)
++class HarmonyOsPlanCommand : Callable<Int> {
++    @Parameters(arity = "1..*", description = ["Flow files or suite directories."])
++    private lateinit var files: List<Path>
++
++    @Option(names = ["--include-tags"], split = ",") private var include: List<String> = emptyList()
++    @Option(names = ["--exclude-tags"], split = ",") private var exclude: List<String> = emptyList()
++    @Option(names = ["--config"]) private var config: Path? = null
++    @Option(names = ["--shard-split"], description = ["Distribute independent Flows over N devices."])
++    private var split: Int? = null
++
++    @Option(names = ["--shard-all"], description = ["Repeat every Flow on each of N devices."])
++    private var all: Int? = null
++
++    @Option(names = ["--shard-history"], description = ["Use a prior successful summary.json as timing hints."])
++    private var history: Path? = null
++
++    @Option(names = ["--shard-affinity"], description = ["Specify a JSON map of Flow paths to 1-based device positions."])
++    private var affinity: Path? = null
++
++    @Option(names = ["--changed-since"], description = ["Select entries affected since a Git revision in the current workspace."])
++    private var since: String? = null
++
++    override fun call(): Int {
++        try {
++            val inputs = files.map { it.toAbsolutePath().normalize() }.toSet()
++            val configFile = config?.toAbsolutePath()?.normalize()
++            HarmonyOsShardPlanner.validateCounts(split, all)
++            val sources = ShardSources()
++            val check = HarmonyOsFlowCheck.checkInputs(inputs, include, exclude, configFile, sources)
++            var execution: WorkspaceExecutionPlanner.ExecutionPlan? = null
++            if (check.exitCode == 0) check.guard(inputs.first()) {
++                execution = WorkspaceExecutionPlanner.plan(inputs, include, exclude, configFile)
++            }
++            if (check.exitCode != 0) {
++                System.err.println(check.text())
++                return check.exitCode
++            }
++            val report = HarmonyOsShardPlanner.plan(checkNotNull(execution), inputs, split, all, history,
++                since, include, exclude, configFile, affinity = affinity, sources = sources).report
++            val bytes = jacksonObjectMapper().writeValueAsBytes(report)
++            if (bytes.size >= HarmonyOsShardPlanner.MAX_REPORT_BYTES / 2) throw CliError("Plan exceeds 4 MiB. Select fewer Flows.")
++            HarmonyOsBridgeStdout.output.apply { write(bytes); write('\n'.code); flush() }
++            return 0
++        } catch (e: Exception) {
++            System.err.println(if (e is GitInputError || e is CliError) e.message else "Cannot plan these Flows. Check inputs and limits.")
++            return 2
 +        }
 +    }
 +}
@@ -891,7 +978,7 @@ index e28b868..246bfd9 100644
  
      override fun call(): Int {
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
-index 885ea92..37ea92c 100644
+index 885ea92..c15131c 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 @@ -19,6 +19,7 @@
@@ -910,7 +997,7 @@ index 885ea92..37ea92c 100644
  import maestro.device.DeviceService
  import maestro.cli.model.TestExecutionSummary
  import maestro.cli.report.ReportFormat
-@@ -47,6 +49,10 @@ import maestro.cli.runner.TestSuiteInteractor
+@@ -47,6 +49,15 @@ import maestro.cli.runner.TestSuiteInteractor
  import maestro.cli.runner.resultview.AnsiResultView
  import maestro.cli.runner.resultview.PlainTextResultView
  import maestro.cli.session.MaestroSessionManager
@@ -918,10 +1005,15 @@ index 885ea92..37ea92c 100644
 +import maestro.cli.harmonyos.HarmonyOsCliAgentReport
 +import maestro.cli.harmonyos.HarmonyOsFlowCheck
 +import maestro.cli.harmonyos.HarmonyOsInteractiveRun
++import maestro.cli.harmonyos.GitInputError
++import maestro.cli.harmonyos.HarmonyOsShardPlanner
++import maestro.cli.harmonyos.HarmonyOsShardRunner
++import maestro.cli.harmonyos.ShardSources
++import maestro.cli.harmonyos.ShardDevices
  import maestro.cli.util.CiUtils
  import maestro.cli.util.isPortAvailable
  import maestro.cli.util.EnvUtils
-@@ -62,6 +68,7 @@ import maestro.cli.model.FlowStatus
+@@ -62,6 +73,7 @@ import maestro.cli.model.FlowStatus
  import maestro.cli.view.cyan
  import maestro.cli.promotion.PromotionStateManager
  import maestro.orchestra.error.ValidationError
@@ -929,7 +1021,18 @@ index 885ea92..37ea92c 100644
  import maestro.orchestra.workspace.WorkspaceExecutionPlanner
  import maestro.orchestra.workspace.WorkspaceExecutionPlanner.ExecutionPlan
  import maestro.utils.isSingleFile
-@@ -80,7 +87,7 @@ import maestro.device.Platform
+@@ -70,7 +82,10 @@ import org.slf4j.LoggerFactory
+ import picocli.CommandLine
+ import picocli.CommandLine.Option
+ import java.io.File
++import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
+ import java.nio.file.Path
++import java.util.UUID
+ import java.time.LocalDate
+ import java.net.ServerSocket
+ import java.util.concurrent.Callable
+@@ -80,7 +95,7 @@ import maestro.device.Platform
  
  @CommandLine.Command(
      name = "test",
@@ -938,7 +1041,26 @@ index 885ea92..37ea92c 100644
  )
  class TestCommand : Callable<Int> {
  
-@@ -156,6 +163,20 @@ class TestCommand : Callable<Int> {
+@@ -122,6 +137,18 @@ class TestCommand : Callable<Int> {
+     )
+     private var shardAll: Int? = null
+ 
++    @Option(names = ["--changed-since"], description = ["HarmonyOS: test the entries affected since a local Git revision."])
++    private var changedSince: String? = null
++
++    @Option(names = ["--shard-history"], description = ["HarmonyOS: distribute work using a prior successful summary.json."])
++    private var shardHistory: File? = null
++
++    @Option(names = ["--shard-affinity"], description = ["HarmonyOS: pin Flow paths to 1-based device positions with a JSON object."])
++    private var shardAffinity: File? = null
++
++    @Option(names = ["--shard-output"], description = ["HarmonyOS: write batch results and per-device evidence in a new directory."])
++    private var shardOutput: File? = null
++
+     @Option(names = ["-c", "--continuous"])
+     private var continuous: Boolean = false
+ 
+@@ -156,6 +183,20 @@ class TestCommand : Callable<Int> {
      )
      private var testOutputDir: String? = null
  
@@ -959,7 +1081,7 @@ index 885ea92..37ea92c 100644
      @Option(
          names = ["--flatten-debug-output"],
          description = ["All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with --debug-output. Useful for CI."]
-@@ -220,7 +241,7 @@ class TestCommand : Callable<Int> {
+@@ -220,7 +261,7 @@ class TestCommand : Callable<Int> {
      )
      private var appleTeamId: String? = null
  
@@ -968,15 +1090,19 @@ index 885ea92..37ea92c 100644
      var platform: String? = null
  
      @Option(
-@@ -248,6 +269,79 @@ class TestCommand : Callable<Int> {
+@@ -248,6 +289,138 @@ class TestCommand : Callable<Int> {
      }
    
      override fun call(): Int {
 +        // Even read-only HDC discovery must follow the complete offline check. Keep the real
 +        // execution planner's eager input validation for references deferred by inspection.
++        val hasBatchOption = changedSince != null || shardHistory != null || shardAffinity != null || shardOutput != null
++        @Suppress("DEPRECATION")
++        val collectSources = hasBatchOption || shardSplit != null || shardAll != null || legacyShardCount != null
++        val sources = if (isHarmonyOs() && collectSources) ShardSources() else null
 +        val checkedPlan = if (isHarmonyOs()) {
 +            val input = flowFiles.map { it.toPath().toAbsolutePath() }.toSet()
-+            val check = HarmonyOsFlowCheck.checkInputs(input, includeTags, excludeTags, configFile?.toPath())
++            val check = HarmonyOsFlowCheck.checkInputs(input, includeTags, excludeTags, configFile?.toPath(), sources)
 +            var plan: ExecutionPlan? = null
 +            if (check.exitCode == 0) check.guard(input.first()) { plan = executionPlan() }
 +            if (check.exitCode != 0) {
@@ -992,6 +1118,20 @@ index 885ea92..37ea92c 100644
 +            if (check.deferred) System.err.println(check.text())
 +            checkNotNull(plan)
 +        } else null
++        if (checkedPlan != null) {
++            @Suppress("DEPRECATION")
++            val count = HarmonyOsShardPlanner.validateCounts(shardSplit, shardAll, legacyShardCount)
++            if (count > 1 || hasBatchOption) {
++                return try {
++                    runHarmonyBatch(checkedPlan, count, checkNotNull(sources))
++                } catch (e: GitInputError) {
++                    System.err.println(e.message)
++                    2
++                }
++            }
++        } else if (hasBatchOption) {
++            throw CliError("--changed-since, --shard-affinity, --shard-history and --shard-output require --platform harmonyos.")
++        }
 +        val agentRoot = harmonyOsAgentOutput ?: return executeTests(checkedPlan)
 +        if (!isHarmonyOs()) throw CliError("--harmonyos-agent-output requires --platform harmonyos.")
 +        // Resolve an automatic target through read-only discovery before registration.
@@ -1037,6 +1177,47 @@ index 885ea92..37ea92c 100644
 +        }
 +    }
 +
++    @Suppress("DEPRECATION")
++    private fun runHarmonyBatch(checkedPlan: ExecutionPlan, count: Int, sources: ShardSources): Int {
++        validateHarmonyOptions()
++        if (continuous || analyze || flattenDebugOutput || harmonyOsAgentOutput != null ||
++            harmonyOsRunId != null || harmonyOsAttemptId != null || harmonyOsAttemptNo != 1 ||
++            System.getenv("MAESTRO_HARMONYOS_INTERACTIVE") == "1") {
++            throw CliError("HarmonyOS batches need a finite test with separate output per device. Remove interactive, " +
++                "agent, --continuous, --analyze and --flatten-debug-output options.")
++        }
++        if (count > 1 && listOf("LAYOUT_RPC_PORT", "LAYOUT_RPC_DEVICE", "ARKWEB_PORT")
++                .any { !System.getenv("MAESTRO_HARMONYOS_$it").isNullOrBlank() }) {
++            throw CliError("Use automatic device-specific RPC and ArkWeb forwards for parallel runs.")
++        }
++        if (deviceId != null && parent?.deviceId != null && deviceId != parent?.deviceId) {
++            throw CliError("Conflicting --device lists. Specify the ordered targets once.")
++        }
++        val inputs = flowFiles.map { it.toPath().toAbsolutePath().normalize() }.toSet()
++        val schedule = HarmonyOsShardPlanner.plan(
++            checkedPlan, inputs, shardSplit ?: legacyShardCount, shardAll, shardHistory?.toPath(), changedSince,
++            includeTags, excludeTags, configFile?.toPath()?.toAbsolutePath()?.normalize(), affinity = shardAffinity?.toPath(), sources = sources,
++        )
++        if (schedule.report.selected == 0) {
++            System.err.println("No affected Flows. No device was contacted. Use harmonyos-plan to handle empty selections in CI.")
++            return 2
++        }
++        val destination = output?.toPath()?.toAbsolutePath()?.normalize()
++        val requested = shardOutput?.toPath()?.toAbsolutePath()?.normalize()
++        if (requested != null && Files.exists(requested, NOFOLLOW_LINKS)) throw CliError("Choose a new --shard-output directory.")
++        if (destination != null && (Files.exists(destination, NOFOLLOW_LINKS) ||
++                requested != null && (destination.startsWith(requested) || requested.startsWith(destination)))) {
++            throw CliError("Choose a new --output file outside --shard-output. Each batch already includes junit.xml.")
++        }
++        if (requested != null && testOutputDir != null) throw CliError("Choose --shard-output or --test-output-dir, not both.")
++        val targets = ShardDevices.selected(deviceId ?: parent?.deviceId, count)
++        TestDebugReporter.install(debugOutput, false, parent?.verbose == true)
++        TestDebugReporter.updateTestOutputDir(resolveTestOutputDir(checkedPlan))
++        val root = requested ?: TestDebugReporter.getDebugOutputPath().toAbsolutePath().normalize().resolve("batch-" + UUID.randomUUID())
++        val reportFormat = if (destination != null && format == ReportFormat.NOOP) ReportFormat.JUNIT else format
++        return HarmonyOsShardRunner(schedule, targets, root, env, reportFormat, testSuiteName, destination).run()
++    }
++
 +    private fun executionPlan(): ExecutionPlan = WorkspaceExecutionPlanner.plan(
 +        input = flowFiles.map { it.toPath().toAbsolutePath() }.toSet(),
 +        includeTags = includeTags,
@@ -1048,7 +1229,7 @@ index 885ea92..37ea92c 100644
          TestDebugReporter.install(
              debugOutputPathAsString = debugOutput,
              flattenDebugOutput = flattenDebugOutput,
-@@ -273,14 +367,9 @@ class TestCommand : Callable<Int> {
+@@ -273,14 +446,9 @@ class TestCommand : Callable<Int> {
          }
  
          val executionPlan = try {
@@ -1065,7 +1246,7 @@ index 885ea92..37ea92c 100644
          }
  
          val resolvedTestOutputDir = resolveTestOutputDir(executionPlan)
-@@ -290,7 +379,7 @@ class TestCommand : Callable<Int> {
+@@ -290,7 +458,7 @@ class TestCommand : Callable<Int> {
          val debugOutputPath = TestDebugReporter.getDebugOutputPath()
  
          // Track test execution start
@@ -1074,7 +1255,7 @@ index 885ea92..37ea92c 100644
          val platform = parent?.platform ?: "unknown"
          val deviceCount = getDeviceCount(executionPlan)
  
-@@ -332,6 +421,7 @@ class TestCommand : Callable<Int> {
+@@ -332,6 +500,7 @@ class TestCommand : Callable<Int> {
       * Get the list of device IDs that will be used for test execution
       */
      private fun getDeviceIds(plan: ExecutionPlan): List<String> {
@@ -1082,14 +1263,14 @@ index 885ea92..37ea92c 100644
          val includeWeb = executionPlanIncludesWebFlow(plan)
          val connectedDevices = DeviceService.listConnectedDevices(
              includeWeb = includeWeb,
-@@ -345,6 +435,25 @@ class TestCommand : Callable<Int> {
+@@ -345,6 +514,29 @@ class TestCommand : Callable<Int> {
              .toList()
      }
  
 +    private fun isHarmonyOs(): Boolean =
 +        (platform ?: parent?.platform)?.let { Platform.fromString(it) } == Platform.HARMONYOS
 +
-+    private fun getHarmonyOsDeviceIds(plan: ExecutionPlan): List<String> {
++    private fun validateHarmonyOptions() {
 +        HarmonyOsSessionSupport.validateOptions(
 +            host = parent?.host,
 +            port = parent?.port,
@@ -1098,6 +1279,10 @@ index 885ea92..37ea92c 100644
 +            isHeadless = headless,
 +            screenSize = screenSize,
 +        )
++    }
++
++    private fun getHarmonyOsDeviceIds(plan: ExecutionPlan): List<String> {
++        validateHarmonyOptions()
 +        return HarmonyOsSessionSupport.selectTestDeviceIds(
 +            requestedIds = getPassedOptionsDeviceIds(plan),
 +            shards = shardSplit ?: shardAll ?: 1,
@@ -1108,7 +1293,7 @@ index 885ea92..37ea92c 100644
      private fun resolveTestOutputDir(plan: ExecutionPlan): Path? {
          // Command line flag takes precedence
          testOutputDir?.let { return File(it).toPath() }
-@@ -369,27 +478,31 @@ class TestCommand : Callable<Int> {
+@@ -369,27 +561,31 @@ class TestCommand : Callable<Int> {
            PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
          }
  
@@ -1160,7 +1345,7 @@ index 885ea92..37ea92c 100644
  
          val missingDevices = requestedShards - deviceIds.size
          if (missingDevices > 0) {
-@@ -408,10 +521,11 @@ class TestCommand : Callable<Int> {
+@@ -408,10 +604,11 @@ class TestCommand : Callable<Int> {
              else -> 1
          }
  
@@ -1176,7 +1361,7 @@ index 885ea92..37ea92c 100644
  
          val chunkPlans = makeChunkPlans(plan, effectiveShards, onlySequenceFlows)
  
-@@ -469,12 +583,14 @@ class TestCommand : Callable<Int> {
+@@ -469,12 +666,14 @@ class TestCommand : Callable<Int> {
          chunkPlans: List<ExecutionPlan>,
          debugOutputPath: Path,
      ): Triple<Int?, Int?, TestExecutionSummary?> {
@@ -1192,7 +1377,7 @@ index 885ea92..37ea92c 100644
          return MaestroSessionManager.newSession(
              host = parent?.host,
              port = parent?.port,
-@@ -485,49 +601,84 @@ class TestCommand : Callable<Int> {
+@@ -485,49 +684,84 @@ class TestCommand : Callable<Int> {
              isHeadless = headless,
              screenSize = screenSize,
              reinstallDriver = reinstallDriver,
@@ -1313,7 +1498,7 @@ index 885ea92..37ea92c 100644
              }
          }
      }
-@@ -574,6 +725,7 @@ class TestCommand : Callable<Int> {
+@@ -574,6 +808,7 @@ class TestCommand : Callable<Int> {
              analyze = analyze,
              apiKey = authToken,
              deviceId = deviceId,
@@ -1321,7 +1506,7 @@ index 885ea92..37ea92c 100644
          )
          val duration = System.currentTimeMillis() - startTime
  
-@@ -621,6 +773,7 @@ class TestCommand : Callable<Int> {
+@@ -621,6 +856,7 @@ class TestCommand : Callable<Int> {
              reporter = ReporterFactory.buildReporter(format, testSuiteName),
              captureSteps = format == ReportFormat.HTML_DETAILED,
              captureFullArtifacts = analyze,
@@ -1365,10 +1550,10 @@ index f2f7bae..a13e0e6 100644
  
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
 new file mode 100644
-index 0000000..bad3bea
+index 0000000..8a9184f
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,331 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.MaestroException
@@ -1418,6 +1603,7 @@ index 0000000..bad3bea
 +internal interface FlowObserver {
 +    fun reference(chain: List<FlowReference>)
 +    fun recording()
++    fun unresolvedInput() = Unit
 +}
 +
 +/** Inspect command models in execution order, including hooks. Never evaluate an expression
@@ -1481,6 +1667,7 @@ index 0000000..bad3bea
 +            var childChain = chain
 +            fun reference(value: String, kind: String, anchor: Path = origin.parent): Path? {
 +                if (value.hasExpression()) {
++                    observer?.unresolvedInput()
 +                    issue("DYNAMIC_REFERENCE", "The $kind path depends on an expression. Check it at runtime.", true)
 +                    return null
 +                }
@@ -1498,6 +1685,7 @@ index 0000000..bad3bea
 +                    ((dynamicCapture && value.endsWith(".png", ignoreCase = true)) || Path.of(value).normalize() in generated)) {
 +                    issue("RUNTIME_SCREENSHOT", "An earlier takeScreenshot may provide $value. Check it at runtime.", true)
 +                } else {
++                    observer?.unresolvedInput()
 +                    issue("MISSING_${kind.uppercase()}", "Missing $kind file: $path.")
 +                }
 +                return null
@@ -3597,10 +3785,10 @@ index 0000000..6a6a7c2
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
 new file mode 100644
-index 0000000..3a68b5a
+index 0000000..fdbb07b
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,494 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -3732,6 +3920,10 @@ index 0000000..3a68b5a
 +            current.suppressed.take(64).forEach(::enqueue)
 +        }
 +        return null
++    }
++
++    internal fun recordShardManifest() {
++        attempt.recordManifest(directory.resolve("shard-manifest.json"))
 +    }
 +
 +    fun junit(path: Path) {
@@ -4093,10 +4285,10 @@ index 0000000..3a68b5a
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt
 new file mode 100644
-index 0000000..95626d2
+index 0000000..2e85cc6
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,161 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.orchestra.MaestroCommand
@@ -4140,6 +4332,7 @@ index 0000000..95626d2
 +        include: List<String> = emptyList(),
 +        exclude: List<String> = emptyList(),
 +        config: Path? = null,
++        track: ShardSources? = null,
 +    ): FlowCheckReport {
 +        val roots = input.map { it.toAbsolutePath().normalize() }.toSet()
 +        val report = FlowCheckReport()
@@ -4150,7 +4343,8 @@ index 0000000..95626d2
 +                if (report.exhausted) return
 +                // Each top-level Flow has its own generated screenshot namespace.
 +                report.guard(file) {
-+                    FlowInspector(report, scope, inputsOnly, reader.workspaceNames).visit(reader.read(file), file)
++                    val observer = if (inputsOnly) null else track?.observer(file)
++                    FlowInspector(report, scope, inputsOnly, reader.workspaceNames, observer).visit(reader.read(file), file)
 +                }
 +            }
 +            val selected = reader.select(roots, include, exclude, config?.toAbsolutePath()?.normalize()) {
@@ -4258,10 +4452,10 @@ index 0000000..95626d2
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt
 new file mode 100644
-index 0000000..f45f87c
+index 0000000..d6dde24
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,170 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.orchestra.workspace.WorkspaceExecutionPlanner
@@ -4271,6 +4465,26 @@ index 0000000..f45f87c
 +
 +/** A projection of the real planner, not an execution request. Never load code from a report. */
 +internal class HarmonyOsFlowImpact(root: Path) {
++    data class StepEntry(
++        val file: String, val ordered: Boolean, val recording: Boolean,
++        val affected: Boolean, val direct: Boolean, val truncated: Boolean,
++        val paths: Set<List<Map<String, Any?>>>,
++    )
++
++    data class Suite(
++        val suite: String, val config: String?, val status: String,
++        val reasons: Set<Map<String, Any>>, val entries: List<StepEntry>, val inputs: List<String>,
++    )
++
++    data class Report(
++        val changed: List<String>, val includeTags: List<String>, val excludeTags: List<String>, val suites: List<Suite>,
++        @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
++        val git: Map<String, String>? = null,
++    ) {
++        val protocol = "maestro.harmonyos.impact"
++        val schemaVersion = 1
++    }
++
 +    private val base = root.toAbsolutePath().normalize()
 +    private val scope = FileAccessScope.under(base)
 +
@@ -4293,7 +4507,9 @@ index 0000000..f45f87c
 +    fun plan(
 +        suites: List<Path>, changes: List<Path>, include: List<String> = emptyList(),
 +        exclude: List<String> = emptyList(), config: Path? = null,
-+    ): Map<String, Any> {
++        git: GitChanges? = null,
++    ): Report {
++        require(git == null || git.files == changes)
 +        require(suites.size in 1..32 && changes.size <= 200 && (config == null || suites.size == 1))
 +        val roots = suites.map(::input).distinct()
 +        val changed = changes.map(::input).toSet()
@@ -4306,7 +4522,7 @@ index 0000000..f45f87c
 +        val groups = roots.map { directory ->
 +            val reader = HarmonyOsFlowSources(scope)
 +            val check = FlowCheckReport()
-+            val entries = mutableListOf<Map<String, Any>>()
++            val entries = mutableListOf<StepEntry>()
 +            val notes = linkedSetOf<Map<String, Any>>()
 +            var selectedConfig: Path? = explicit
 +            fun note(code: String, file: Path, line: Int? = null) {
@@ -4370,17 +4586,9 @@ index 0000000..f45f87c
 +                1 -> "blocked"
 +                else -> if (notes.isEmpty()) "exact" else "full"
 +            }
-+            mapOf(
-+                "suite" to relative(directory), "config" to selectedConfig?.let(::relative),
-+                "status" to status, "reasons" to notes, "entries" to entries,
-+                "inputs" to inputs.map(::relative),
-+            )
++            Suite(relative(directory), selectedConfig?.let(::relative), status, notes, entries, inputs.map(::relative))
 +        }
-+        return linkedMapOf(
-+            "protocol" to "maestro.harmonyos.impact", "schemaVersion" to 1,
-+            "changed" to changed.map(::relative), "includeTags" to include, "excludeTags" to exclude,
-+            "suites" to groups,
-+        )
++        return Report(changed.map(::relative), include, exclude, groups, git?.revisions)
 +    }
 +
 +    private inner class Entry(
@@ -4409,9 +4617,8 @@ index 0000000..f45f87c
 +            }
 +        }
 +
-+        fun document(ordered: Boolean): Map<String, Any> = mapOf(
-+            "file" to relative(file), "ordered" to ordered, "recording" to recording,
-+            "affected" to (direct || paths.isNotEmpty()), "direct" to direct, "paths" to paths, "truncated" to truncated,
++        fun document(ordered: Boolean) = StepEntry(
++            relative(file), ordered, recording, direct || paths.isNotEmpty(), direct, truncated, paths,
 +        )
 +    }
 +
@@ -4638,6 +4845,113 @@ index 0000000..0ae46bd
 +        private const val MAX_SOURCE_SIZE = 4 * 1024 * 1024
 +        private const val MAX_TOTAL_SIZE = 32 * 1024 * 1024
 +        fun limit(file: Path, message: String): Nothing = throw FlowInputProblem("LIMIT_EXCEEDED", file, message)
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsGitChanges.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsGitChanges.kt
+new file mode 100644
+index 0000000..ba524ad
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsGitChanges.kt
+@@ -0,0 +1,101 @@
++package maestro.cli.harmonyos
++
++import java.nio.file.Path
++import java.util.concurrent.FutureTask
++import java.util.concurrent.TimeUnit
++import kotlin.concurrent.thread
++
++/** A local comparison only. A missing or ambiguous base must never mean "nothing changed". */
++internal data class GitChanges(
++    val base: String,
++    val head: String,
++    val files: List<Path>,
++) {
++    val revisions get() = mapOf("base" to base, "head" to head)
++}
++
++internal class GitInputError(message: String) : IllegalArgumentException(message)
++
++internal object HarmonyOsGitChanges {
++    private val revision = Regex("[A-Za-z0-9_][A-Za-z0-9_./-]*(?:[~^][0-9]*)*")
++    private val objectId = Regex("[0-9a-f]{40}(?:[0-9a-f]{24})?")
++    private const val LIMIT = 1024 * 1024
++
++    fun read(root: Path, since: String): GitChanges {
++        if (since.length > 255 || !revision.matches(since) || ".." in since) {
++            throw GitInputError("Use a local revision such as HEAD, HEAD~1, origin/main or a commit ID.")
++        }
++        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
++        fun git(vararg args: String) = run(root, args.toList(), deadline)
++        fun sha(value: String) = value.trimEnd('\r', '\n').takeIf(objectId::matches)
++            ?: throw GitInputError("Expected exactly one Git commit. Check the local history and shared base.")
++        fun resolve(ref: String) = sha(git("rev-parse", "--verify", "--end-of-options", "$ref^{commit}"))
++        val head = resolve("HEAD")
++        val target = if (since == "HEAD") head else resolve(since)
++        val base = if (head == target) head else sha(git("merge-base", "--all", head, target))
++        if (git("ls-files", "--unmerged", "-z", "--", ".").isNotEmpty()) {
++            throw GitInputError("Resolve conflicts before selecting tests.")
++        }
++        val files = linkedSetOf<Path>()
++        fun collect(names: String) {
++            if (names.isEmpty()) return
++            if (!names.endsWith('\u0000')) throw GitInputError("Incomplete Git path list.")
++            for (name in names.dropLast(1).splitToSequence('\u0000')) {
++                if (name.length > 32768 || name.any { it.code < 32 || it == '\\' || it == ':' } ||
++                    name.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
++                    throw GitInputError("Unsupported Git path. Inspect the changes and run the full suite.")
++                }
++                val file = Path.of(name)
++                if (!files.add(file) && files.none { it.toString() == file.toString() }) {
++                    throw GitInputError("Ambiguous path case. Run the full suite.")
++                }
++                if (files.size > 200) throw GitInputError("More than 200 changed files. Narrow the root or run the full suite.")
++            }
++        }
++        // Do not collapse a rename to just the destination. Missing inputs trigger full coverage.
++        collect(git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only",
++            "--ignore-submodules=none", "--relative", "-z", base, "--", "."))
++        collect(git("ls-files", "--others", "--exclude-standard", "-z", "--", "."))
++        if (resolve("HEAD") != head || (since != "HEAD" && resolve(since) != target)) {
++            throw GitInputError("Git references changed. Refresh the selection.")
++        }
++        return GitChanges(base, head, files.sortedBy { it.toString().replace('\\', '/') })
++    }
++
++    private fun run(root: Path, args: List<String>, deadline: Long): String {
++        if (System.nanoTime() >= deadline) throw GitInputError("Git comparison timed out.")
++        val builder = ProcessBuilder(listOf("git", "--no-pager", "-c", "core.fsmonitor=false") + args)
++            .directory(root.toAbsolutePath().normalize().toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
++        builder.environment().apply {
++            listOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_EXTERNAL_DIFF",
++                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES").forEach { remove(it) }
++            put("GIT_TERMINAL_PROMPT", "0")
++            put("GIT_OPTIONAL_LOCKS", "0")
++            put("GIT_NO_LAZY_FETCH", "1")
++            put("GIT_ALLOW_PROTOCOL", "")
++        }
++        val process = try { builder.start() } catch (_: Exception) {
++            throw GitInputError("Cannot start Git in this workspace.")
++        }
++        try {
++            process.outputStream.close()
++            val read = FutureTask { process.inputStream.use { it.readNBytes(LIMIT + 1) } }
++            thread(name = "maestro-local-diff", isDaemon = true) { read.run() }
++            val bytes = read.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
++            if (bytes.size > LIMIT) throw GitInputError("Git output exceeds 1 MiB. Run the full suite.")
++            if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) || process.exitValue() != 0) {
++                throw GitInputError("Git comparison failed. Check the local revision, common history and workspace.")
++            }
++            return bytes.decodeToString(throwOnInvalidSequence = true)
++        } catch (error: GitInputError) {
++            throw error
++        } catch (error: InterruptedException) {
++            Thread.currentThread().interrupt()
++            throw GitInputError("Git comparison interrupted.")
++        } catch (_: Exception) {
++            throw GitInputError("Git comparison timed out or returned invalid output.")
++        } finally {
++            if (process.isAlive) process.destroyForcibly()
++        }
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsInteractiveRun.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsInteractiveRun.kt
@@ -5597,6 +5911,768 @@ index 0000000..1ebd714
 +        return digest.digest().joinToString("") { "%02x".format(it) }
 +    }
 +}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardPlan.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardPlan.kt
+new file mode 100644
+index 0000000..53a0279
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardPlan.kt
+@@ -0,0 +1,296 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.core.JsonParser
++import com.fasterxml.jackson.databind.DeserializationFeature
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.cli.util.FileUtils.isWebFlow
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner.ExecutionPlan
++import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
++import java.nio.file.Path
++import java.security.MessageDigest
++
++internal data class ShardEntry(
++    val file: String,
++    val sha256: String,
++    val estimatedMs: Long? = null,
++    val timed: Boolean = false,
++    val pinned: Boolean = false,
++    val dependenciesSha256: String? = null,
++    val unresolved: Boolean = false,
++) {
++    fun timingKey() = if (unresolved) null else file to (sha256 + dependenciesSha256.orEmpty())
++}
++
++internal data class ShardAssignment(val index: Int, val entries: List<ShardEntry>) {
++    val estimatedMs = entries.takeIf { it.isNotEmpty() && it.all { e -> e.estimatedMs != null } }
++        ?.sumOf { it.estimatedMs!! }
++}
++
++/** Relative paths, without device IDs or command arguments. This is output only, never an executable manifest. */
++internal data class ShardPlan(
++    val mode: String,
++    val selection: String,
++    val reasons: List<String>,
++    val git: Map<String, String>?,
++    val total: Int,
++    val selected: Int,
++    val shards: List<ShardAssignment>,
++) {
++    val protocol = "maestro.harmonyos.shard-plan"
++    val schemaVersion = 1
++}
++
++internal data class ShardSchedule(
++    val report: ShardPlan, val chunks: List<ExecutionPlan>, val root: Path, private val watched: Map<String, String>,
++) {
++    fun verifySources() {
++        for ((file, hash) in watched) {
++            val source = root.resolve(file)
++            if (!Files.isRegularFile(source) || !source.toRealPath().startsWith(root.toRealPath()) ||
++                hash != HarmonyOsShardPlanner.digest(source)) {
++                throw CliError("A Flow input changed after planning. Refresh the selection before running.")
++            }
++        }
++    }
++}
++
++/** Split only at top-level Flow boundaries, after the regular workspace planner has applied tags and order. */
++internal object HarmonyOsShardPlanner {
++    const val MAX_SHARDS = 16
++    const val MAX_ENTRIES = 4096
++    const val MAX_REPORT_BYTES = 8 * 1024 * 1024
++
++    fun validateCounts(split: Int?, all: Int?, legacy: Int? = null): Int {
++        val supplied = listOfNotNull(split, all, legacy)
++        if (supplied.size > 1) throw CliError("Choose exactly one of --shard-split, --shard-all or --shards.")
++        val count = supplied.firstOrNull() ?: 1
++        if (count !in 1..MAX_SHARDS) throw CliError("HarmonyOS shard count must be in 1..$MAX_SHARDS.")
++        return count
++    }
++
++    fun plan(
++        plan: ExecutionPlan,
++        inputs: Set<Path>,
++        split: Int?,
++        all: Int?,
++        history: Path?,
++        since: String?,
++        include: List<String> = emptyList(),
++        exclude: List<String> = emptyList(),
++        config: Path? = null,
++        workingDirectory: Path = Path.of("").toAbsolutePath().normalize(),
++        affinity: Path? = null,
++        sources: ShardSources = ShardSources(),
++    ): ShardSchedule {
++        val count = validateCounts(split, all)
++        val replicate = all != null
++        if (affinity != null && (replicate || count < 2)) {
++            throw CliError("--shard-affinity requires --shard-split with at least two devices.")
++        }
++        if (replicate && history != null) throw CliError("Use --shard-history with split assignments only.")
++        val ordered = plan.sequence.flows
++        if (!replicate && count > 1 && ordered.isNotEmpty()) throw CliError("Ordered Flows must run together on one device.")
++        val root = when {
++            inputs.all { it.startsWith(workingDirectory) } -> workingDirectory
++            since != null || inputs.size != 1 -> throw CliError("Run from the common workspace directory.")
++            else -> inputs.single().let { if (Files.isDirectory(it)) it else it.parent }
++        }
++        val original = (ordered + plan.flowsToRun).map { it.toAbsolutePath().normalize() }
++        if (original.size !in 1..MAX_ENTRIES || original.distinct().size != original.size) {
++            throw CliError("Expected 1..$MAX_ENTRIES distinct top-level Flows.")
++        }
++        if (original.any { it.toFile().isWebFlow() }) throw CliError("HarmonyOS batches require native app Flows.")
++        val byName = original.associateBy { file ->
++            if (!file.startsWith(root) || !file.toRealPath().startsWith(root.toRealPath())) {
++                throw CliError("Each selected Flow must be inside the workspace.")
++            }
++            root.relativize(file).joinToString("/").also { name ->
++                if (name.any { it.code < 32 || it == ':' || it == '\\' }) throw CliError("Unsupported Flow path.")
++            }
++        }
++        if (original.map { it.toRealPath() }.distinct().size != original.size) throw CliError("Duplicate Flow paths.")
++        var selection = "all"
++        val reasons = linkedSetOf<String>()
++        var selected = byName.keys.toList()
++        val references = mutableSetOf<String>()
++        val constraints = affinity?.let { ShardAffinity.read(it, byName.keys, count) }.orEmpty()
++        val changes = since?.let {
++            val suite = inputs.singleOrNull()?.takeIf { path -> Files.isDirectory(path) }
++                ?: throw CliError("--changed-since needs one suite directory.")
++            val git = HarmonyOsGitChanges.read(root, it)
++            val result = HarmonyOsFlowImpact(root).plan(listOf(suite), git.files, include, exclude, config, git).suites.single()
++            if (result.status !in setOf("exact", "full") || result.entries.map { e -> e.file }.toSet() != byName.keys) {
++                throw CliError("Cannot reconcile the changed files with the execution plan. Check the suite and references.")
++            }
++            references.addAll(result.inputs)
++            val hits = result.entries.filter { e -> e.affected }.mapTo(mutableSetOf()) { e -> e.file }
++            reasons.addAll(result.reasons.map { r -> r.getValue("code").toString() })
++            if (git.files.isEmpty()) {
++                selection = "none"
++                selected = emptyList()
++            } else if (result.status == "full" || (hits.isNotEmpty() && (ordered.isNotEmpty() || result.config != null))) {
++                selection = "full"
++                if (ordered.isNotEmpty()) reasons.add("ORDERED_SUITE")
++                if (result.config != null) reasons.add("CONFIGURED_SUITE")
++            } else {
++                selected = selected.filter { name -> name in hits }
++                selection = if (selected.isEmpty()) "none" else "exact"
++            }
++            git
++        }
++        val (entries, watched) = sources.snapshot(root, selected, byName, references, inputs, config)
++        if (entries.isNotEmpty() && !replicate && entries.size < count) {
++            throw CliError("Cannot use $count devices to split ${entries.size} selected Flow(s). Reduce --shard-split.")
++        }
++        if (replicate && entries.size * count > MAX_ENTRIES) throw CliError("Too many replicated entries.")
++        val timings = history?.let { ShardTimings.read(it) }.orEmpty()
++        val allocations = if (entries.isEmpty()) emptyList() else distribute(entries, count, replicate, timings, constraints)
++        val chunks = allocations.map { shard ->
++            if (ordered.isNotEmpty()) plan
++            else plan.copy(flowsToRun = shard.entries.map { byName.getValue(it.file) })
++        }
++        val report = ShardPlan(if (replicate) "all" else "split", selection, reasons.toList(),
++            changes?.revisions, original.size, entries.size, allocations)
++        return ShardSchedule(report, chunks, root, watched)
++    }
++
++    internal fun distribute(
++        entries: List<ShardEntry>, count: Int, replicate: Boolean,
++        timings: Map<Pair<String, String>, Long>,
++        constraints: Map<String, Int> = emptyMap(),
++    ): List<ShardAssignment> {
++        require(entries.isNotEmpty() && count in 1..MAX_SHARDS && (replicate || count <= entries.size))
++        if (replicate) return List(count) { ShardAssignment(it + 1, entries) }
++        val known = entries.mapNotNull { it.timingKey()?.let(timings::get) }.sorted()
++        val estimate = ShardTimings.median(known)
++        val weighted = entries.map { entry ->
++            val time = entry.timingKey()?.let(timings::get)
++            entry.copy(estimatedMs = time ?: estimate, timed = time != null, pinned = entry.file in constraints)
++        }
++        val cost = LongArray(count)
++        val assigned = IntArray(entries.size) { -1 }
++        fun place(i: Int, target: Int) {
++            assigned[i] = target
++            cost[target] += (weighted[i].estimatedMs ?: 1).coerceAtLeast(1)
++        }
++        // Reserve device-specific work first. Balance the remainder by measured time, or count in its absence.
++        for (i in entries.indices) {
++            constraints[entries[i].file]?.let { place(i, it - 1) }
++        }
++        val free = entries.indices.filter { assigned[it] == -1 }
++        val order = if (estimate == null) free else free.sortedByDescending { weighted[it].estimatedMs }
++        for (i in order) place(i, cost.indices.minBy { cost[it] })
++        if (cost.any { it == 0L }) {
++            throw CliError("Device assignments leave an empty shard. Check --shard-affinity and the selected Flows.")
++        }
++        return List(count) { id -> ShardAssignment(id + 1, weighted.filterIndexed { i, _ -> assigned[i] == id }) }
++    }
++
++    internal fun digest(path: Path): String {
++        val digest = MessageDigest.getInstance("SHA-256")
++        Files.newInputStream(path).use { stream ->
++            val buffer = ByteArray(64 * 1024)
++            var bytes = 0L
++            while (true) {
++                val count = stream.read(buffer)
++                if (count < 0) break
++                bytes += count
++                if (bytes > 512L * 1024 * 1024) throw CliError("A batch input exceeds 512 MiB.")
++                digest.update(buffer, 0, count)
++            }
++        }
++        return java.util.HexFormat.of().formatHex(digest.digest())
++    }
++}
++
++/** Bind existing Flow paths to the caller's 1-based target order. No devices or commands in this file. */
++internal object ShardAffinity {
++    private val mapper = jacksonObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
++        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
++    private const val LIMIT = 512 * 1024
++
++    fun read(file: Path, names: Set<String>, count: Int): Map<String, Int> = try {
++        require(Files.isRegularFile(file, NOFOLLOW_LINKS))
++        val bytes = Files.newInputStream(file).use { it.readNBytes(LIMIT + 1) }
++        require(bytes.size <= LIMIT)
++        val data = mapper.readTree(bytes)
++        require(data.isObject && data.size() in 1..names.size)
++        data.fields().asSequence().associate { (path, slot) ->
++            require(path in names && slot.isInt && slot.intValue() in 1..count)
++            path to slot.intValue()
++        }
++    } catch (_: Exception) {
++        throw CliError("Invalid --shard-affinity. Map exact Flow paths from harmonyos-plan to device positions 1..$count.")
++    }
++}
++
++/** Never interpret paths in a prior run as filesystem inputs. Only match current (path, digest) pairs. */
++internal object ShardTimings {
++    private val mapper = jacksonObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
++        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
++    private val hash = Regex("[0-9a-f]{64}")
++
++    fun median(sorted: List<Long>): Long? {
++        if (sorted.isEmpty()) return null
++        val middle = sorted.size / 2
++        return if (sorted.size % 2 == 1) sorted[middle]
++        else sorted[middle - 1] + (sorted[middle] - sorted[middle - 1]) / 2
++    }
++
++    fun read(file: Path): Map<Pair<String, String>, Long> = try {
++        require(Files.isRegularFile(file, NOFOLLOW_LINKS))
++        val bytes = Files.newInputStream(file).use { it.readNBytes(HarmonyOsShardPlanner.MAX_REPORT_BYTES + 1) }
++        require(bytes.size <= HarmonyOsShardPlanner.MAX_REPORT_BYTES)
++        val data = mapper.readTree(bytes)
++        require(data["protocol"]?.textValue() == "maestro.harmonyos.shard-result" &&
++            data["schemaVersion"]?.isInt == true && data["schemaVersion"].intValue() == 1 &&
++            data["status"]?.textValue() == "passed")
++        val shards = data["shards"]
++        val plan = data["plan"]
++        require(plan["protocol"]?.textValue() == "maestro.harmonyos.shard-plan" && plan["schemaVersion"]?.isInt == true &&
++            plan["schemaVersion"].intValue() == 1 && plan["mode"].textValue() in setOf("all", "split"))
++        require(shards.isArray && shards.size() in 1..HarmonyOsShardPlanner.MAX_SHARDS &&
++            plan["shards"].isArray && plan["shards"].size() == shards.size())
++        require(plan["total"].isInt && plan["total"].intValue() in 1..HarmonyOsShardPlanner.MAX_ENTRIES &&
++            plan["selected"].isInt && plan["selected"].intValue() in 1..plan["total"].intValue() &&
++            plan["selection"].textValue() in setOf("all", "exact", "full") &&
++            (plan["selection"].textValue() == "exact" || plan["selected"] == plan["total"]))
++        val samples = mutableMapOf<Pair<String, String>, MutableList<Long>>()
++        val identities = mutableMapOf<String, String>()
++        val unresolved = mutableSetOf<Pair<String, String>>()
++        var visited = 0
++        shards.forEachIndexed { index, shard ->
++            val allocation = plan["shards"][index]
++            require(shard["index"].isInt && allocation["index"].isInt &&
++                shard["index"].intValue() == index + 1 && allocation["index"].intValue() == index + 1 &&
++                shard["released"].isBoolean && !shard.hasNonNull("reason") &&
++                shard["status"].textValue() == "passed" && shard["released"].booleanValue() &&
++                shard["flows"].isArray && shard["flows"].size() > 0 && allocation["entries"].isArray &&
++                shard["flows"].size() == allocation["entries"].size())
++            val names = mutableSetOf<String>()
++            shard["flows"].forEachIndexed { i, flow ->
++                val expected = allocation["entries"][i]
++                val first = expected["sha256"].textValue()
++                val child = expected["dependenciesSha256"]?.takeUnless { it.isNull }
++                require(hash.matches(first) && (child == null || child.isTextual && hash.matches(child.textValue())))
++                require(expected["unresolved"]?.isBoolean == true)
++                val key = expected["file"].textValue() to (first + child?.textValue().orEmpty())
++                if (expected["unresolved"].booleanValue()) unresolved.add(key)
++                val elapsed = flow["elapsedMs"]
++                require(++visited <= HarmonyOsShardPlanner.MAX_ENTRIES && names.add(key.first) &&
++                    flow["file"].textValue() == key.first &&
++                    flow["status"].textValue() == "passed" && elapsed.isIntegralNumber && elapsed.canConvertToLong() &&
++                    elapsed.longValue() in 0L..86_400_000L)
++                require(identities.getOrPut(key.first) { key.second } == key.second)
++                samples.getOrPut(key) { mutableListOf() }.add(elapsed.longValue())
++            }
++        }
++        val repeat = if (plan["mode"].textValue() == "all") shards.size() else 1
++        require(samples.size == plan["selected"].numberValue() && samples.values.all { it.size == repeat })
++        samples.filterKeys { it !in unresolved }.mapValues { (_, times) -> checkNotNull(median(times.sorted())) }
++    } catch (_: Exception) {
++        throw CliError("Invalid --shard-history. Use the complete summary.json of a successful, released batch.")
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardResults.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardResults.kt
+new file mode 100644
+index 0000000..49539fc
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardResults.kt
+@@ -0,0 +1,168 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.cli.model.FlowStatus
++import maestro.cli.model.TestExecutionSummary
++import maestro.cli.model.TestExecutionSummary.Failure
++import maestro.cli.model.TestExecutionSummary.FlowResult
++import maestro.cli.model.TestExecutionSummary.SuiteResult
++import maestro.cli.report.ReportFormat
++import maestro.cli.report.ReporterFactory
++import maestro.cli.util.FileUtils.toCwdRelativeOrAbsoluteString
++import okio.sink
++import java.nio.file.Files
++import java.nio.file.Path
++import java.nio.file.StandardCopyOption
++import java.nio.file.StandardOpenOption
++
++internal data class AssignedFlow(val file: String, val status: String, val elapsedMs: Long?)
++
++internal data class ShardReceipt(
++    val index: Int,
++    val status: String,
++    val reason: String?,
++    val released: Boolean,
++    val attempt: String?,
++    val readyMs: Long?,
++    val startMs: Long?,
++    val runMs: Long?,
++    val finishedMs: Long,
++    val flows: List<AssignedFlow>,
++)
++
++internal data class ShardOutcome(val receipt: ShardReceipt, val suite: SuiteResult)
++
++internal data class ShardBatch(
++    val plan: ShardPlan,
++    val status: String,
++    val elapsedMs: Long,
++    val shards: List<ShardReceipt>,
++    val junitSha256: String? = null,
++) {
++    val protocol = "maestro.harmonyos.shard-result"
++    val schemaVersion = 1
++}
++
++internal object HarmonyOsShardResults {
++    private val json = jacksonObjectMapper()
++
++    /** Keep a plan even on interruption. Only an atomically published final summary can establish a result. */
++    fun write(path: Path, value: Any, limit: Int = HarmonyOsShardPlanner.MAX_REPORT_BYTES) {
++        val bytes = json.writerWithDefaultPrettyPrinter().writeValueAsBytes(value)
++        if (bytes.size >= limit) throw CliError("Shard report too large. Select fewer Flows.")
++        val partial = path.resolveSibling(path.fileName.toString() + ".partial")
++        Files.write(partial, bytes, StandardOpenOption.CREATE_NEW)
++        Files.move(partial, path, StandardCopyOption.ATOMIC_MOVE)
++    }
++
++    fun report(summary: TestExecutionSummary, format: ReportFormat, suiteName: String?, output: Path) {
++        Files.newOutputStream(output, StandardOpenOption.CREATE_NEW).sink().use {
++            ReporterFactory.buildReporter(format, suiteName).report(summary, it)
++        }
++    }
++
++    fun fileHash(path: Path): String {
++        val digest = java.security.MessageDigest.getInstance("SHA-256")
++        Files.newInputStream(path).use { input ->
++            java.security.DigestInputStream(input, digest).transferTo(java.io.OutputStream.nullOutputStream())
++        }
++        return java.util.HexFormat.of().formatHex(digest.digest())
++    }
++
++    // Keep the observed tests with the native JUnit bytes. A later edit of the outer summary
++    // cannot move an assertion failure to another Flow or change its time without detection.
++    fun recordTests(report: HarmonyOsCliAgentReport, shard: Int, root: Path, suite: SuiteResult, junit: Path) {
++        val cases = suite.flows.map { flow ->
++            val source = flow.filePath?.let { Path.of(it).toAbsolutePath().normalize() }
++            val file = source?.takeIf { it.startsWith(root) }?.let { root.relativize(it).joinToString("/") }
++            mapOf("file" to file, "status" to flow.status.name, "elapsedMs" to flow.duration?.inWholeMilliseconds)
++        }
++        write(report.directory.resolve("shard-manifest.json"), mapOf(
++            "schemaVersion" to 1, "shard" to shard,
++            "entries" to listOf(mapOf("relativePath" to "junit.xml", "sizeBytes" to Files.size(junit), "sha256" to fileHash(junit))),
++            "tests" to cases,
++        ))
++        report.recordShardManifest()
++    }
++
++    // Never fabricate passing Flow results for missing workers or unconfirmed cleanup.
++    fun outcome(
++        assignment: ShardAssignment, root: Path, raw: SuiteResult?, reason: String?, released: Boolean,
++        attempt: String?, readyMs: Long?, startMs: Long?, runMs: Long?, finishedMs: Long, failureCode: String? = null,
++    ): ShardOutcome {
++        val name = "shard-${assignment.index}"
++        val byIdentity = assignment.entries.associateBy { root.resolve(it.file).toCwdRelativeOrAbsoluteString() }
++        val observed = raw?.flows.orEmpty().associateBy { it.filePath }
++        val bound = raw != null && observed.keys.all { it != null && it in byIdentity } && observed.size == raw.flows.size &&
++            observed.isNotEmpty() &&
++            raw.flows.all { it.status in setOf(FlowStatus.SUCCESS, FlowStatus.ERROR) } &&
++            raw.passed == raw.flows.all { it.status == FlowStatus.SUCCESS }
++        val valid = bound && observed.size == assignment.entries.size
++        val issue = when {
++            reason != null -> reason
++            !released -> "RELEASE_UNCONFIRMED"
++            !valid -> "RESULT_INCOMPLETE"
++            else -> null
++        }
++        val status = when {
++            issue != null -> "incomplete"
++            raw?.passed == true -> "passed"
++            else -> "failed"
++        }
++        val entries = assignment.entries.map { input ->
++            val result = observed[root.resolve(input.file).toCwdRelativeOrAbsoluteString()]?.takeIf { bound }
++            val state = when {
++                result == null && (startMs == null || bound) -> "not-run"
++                result == null -> "unknown"
++                result.status == FlowStatus.SUCCESS -> "passed"
++                else -> "failed"
++            }
++            AssignedFlow(input.file, state, result?.duration?.inWholeMilliseconds)
++        }
++        val reasonCode = issue ?: failureCode.takeIf { status == "failed" }
++        val receipt = ShardReceipt(assignment.index, status, reasonCode, released, attempt, readyMs, startMs, runMs, finishedMs, entries)
++        val flows = if (bound) raw!!.flows.map { flow ->
++            val path = byIdentity.getValue(checkNotNull(flow.filePath)).file
++            // Same display names and all-device copies must remain distinct to JUnit consumers.
++            flow.copy(filePath = path, properties = flow.properties.orEmpty() +
++                mapOf("junitClassname" to "$name/$path", "junitId" to "$name/$path"))
++        } else emptyList()
++        val diagnostic = if (issue == null) emptyList() else listOf(
++            FlowResult("$name execution", null, FlowStatus.ERROR, Failure(issue)),
++        )
++        val suite = SuiteResult(status == "passed", flows + diagnostic, raw?.duration, raw?.startTime, name)
++        return ShardOutcome(receipt, suite)
++    }
++
++    fun combine(
++        plan: ShardPlan, workers: List<ShardOutcome>, elapsedMs: Long, inputsMatch: Boolean = true,
++    ): Pair<ShardBatch, TestExecutionSummary> {
++        require(workers.isNotEmpty() && workers.size == plan.shards.size)
++        // Keep the observed outcomes and handoff state. A changed input invalidates the batch
++        // comparison even if all assertions on the versions actually executed happened to pass.
++        val final = if (inputsMatch) workers else workers.map { worker ->
++            if (worker.receipt.status == "incomplete") return@map worker
++            val code = "INPUTS_CHANGED_DURING_RUN"
++            val diagnostic = FlowResult("shard-${worker.receipt.index} inputs", null, FlowStatus.ERROR, Failure(code))
++            worker.copy(
++                receipt = worker.receipt.copy(status = "incomplete", reason = code),
++                suite = worker.suite.copy(passed = false, flows = worker.suite.flows + diagnostic),
++            )
++        }
++        val receipts = final.map { it.receipt }
++        receipts.forEachIndexed { i, result ->
++            require(result.index == i + 1 && result.flows.map { it.file } == plan.shards[i].entries.map { it.file })
++        }
++        val status = when {
++            receipts.any { !it.released || it.status !in setOf("passed", "failed") } -> "incomplete"
++            receipts.all { it.status == "passed" && it.flows.all { f -> f.status == "passed" } } -> "passed"
++            else -> "failed"
++        }
++        val results = final.map { it.suite }
++        val cases = results.flatMap { it.flows }
++        return ShardBatch(plan, status, elapsedMs, receipts) to TestExecutionSummary(
++            status == "passed", results, cases.count { it.status == FlowStatus.SUCCESS }, cases.size,
++        )
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
+new file mode 100644
+index 0000000..81669a3
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
+@@ -0,0 +1,280 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import kotlinx.coroutines.ThreadContextElement
++import kotlinx.coroutines.runBlocking
++import maestro.debuglog.ScopedLogCapture
++import org.apache.logging.log4j.ThreadContext
++import kotlin.coroutines.AbstractCoroutineContextElement
++import kotlin.coroutines.CoroutineContext
++import maestro.cli.CliError
++import maestro.cli.model.TestExecutionSummary
++import maestro.cli.report.ReportFormat
++import maestro.cli.report.ReporterFactory
++import maestro.cli.runner.TestSuiteInteractor
++import maestro.cli.session.HarmonyOsDevicePool
++import maestro.cli.session.HarmonyOsSessionSupport
++import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.driver.HarmonyOSLayoutRpcUnavailable
++import maestro.orchestra.util.Env.withInjectedShellEnvVars
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.UUID
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicInteger
++
++/** A single CLI owns all appenders. Carry the capture identity across dispatcher hops and
++ * restore the previous one when a pooled thread is returned to other work. */
++internal class ShardLogContext(private val attempt: String) :
++    ThreadContextElement<String?>, AbstractCoroutineContextElement(Key) {
++    companion object Key : CoroutineContext.Key<ShardLogContext>
++
++    override fun updateThreadContext(context: CoroutineContext): String? =
++        ThreadContext.get(ScopedLogCapture.CAPTURE_GROUP).also { ThreadContext.put(ScopedLogCapture.CAPTURE_GROUP, attempt) }
++
++    override fun restoreThreadContext(context: CoroutineContext, oldState: String?) {
++        if (oldState == null) ThreadContext.remove(ScopedLogCapture.CAPTURE_GROUP)
++        else ThreadContext.put(ScopedLogCapture.CAPTURE_GROUP, oldState)
++    }
++}
++
++/** A worker holds its own normal session lock until after execution. No lock probes substitute for ownership. */
++internal class ShardStartGate(count: Int, private val timeoutMs: Long = 120_000, private val verify: () -> Unit = {}) {
++    private val remaining = AtomicInteger(count)
++    private enum class Decision { START, BATCH_NOT_STARTED, INPUT_RECHECK_FAILED, BATCH_PREPARE_TIMEOUT }
++    private val decision = CompletableFuture<Decision>()
++
++    val reason: String get() = decision.getNow(Decision.BATCH_NOT_STARTED).name
++
++    fun abort() { decision.complete(Decision.BATCH_NOT_STARTED) }
++
++    fun awaitReady(): Boolean {
++        if (remaining.decrementAndGet() == 0 && !decision.isDone) {
++            try {
++                verify()
++                decision.complete(Decision.START)
++            } catch (e: Exception) {
++                // Release the last session normally too. A rejected snapshot is not a device cleanup failure.
++                decision.complete(Decision.INPUT_RECHECK_FAILED)
++                if (e is InterruptedException) Thread.currentThread().interrupt()
++            } catch (e: Throwable) {
++                abort()
++                throw e
++            }
++        }
++        return try {
++            decision.get(timeoutMs, TimeUnit.MILLISECONDS) == Decision.START
++        } catch (_: java.util.concurrent.TimeoutException) {
++            decision.complete(Decision.BATCH_PREPARE_TIMEOUT)
++            decision.join() == Decision.START
++        } catch (e: InterruptedException) {
++            abort()
++            Thread.currentThread().interrupt()
++            throw e
++        }
++    }
++}
++
++internal object ShardDevices {
++    fun selected(raw: String?, count: Int, hdc: HdcClient = HdcClient()): List<String> {
++        if (raw == null && count == 1) return listOf(HarmonyOsSessionSupport.selectDevice(null, hdc))
++        val requested = raw.orEmpty().split(',').map(String::trim)
++        if (requested.size != count || requested.distinct().size != count ||
++            requested.any { !HarmonyOsDevicePool.validDeviceId(it) }) {
++            throw CliError("Specify exactly $count distinct HDC targets with --device, in shard order.")
++        }
++        val available = hdc.listDevices()
++        val missing = requested.indices.filter { requested[it] !in available }
++        if (missing.isNotEmpty()) throw CliError("Offline HDC target(s) for shard(s) ${missing.map { it + 1 }}.")
++        return requested
++    }
++}
++
++internal class HarmonyOsShardRunner(
++    private val schedule: ShardSchedule,
++    private val devices: List<String>,
++    private val root: Path,
++    private val env: Map<String, String>,
++    private val format: ReportFormat,
++    private val suiteName: String?,
++    private val output: Path?,
++) {
++    private val json = jacksonObjectMapper()
++    private val clock = System.nanoTime()
++    private fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - clock)
++
++    fun run(): Int {
++        require(devices.size == schedule.chunks.size && devices.distinct().size == devices.size && devices.isNotEmpty())
++        val plan = schedule.report
++        require(plan.shards.size == devices.size)
++        if (Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw CliError("Choose a new --shard-output directory.")
++        if (output != null && Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw CliError("Choose a new --output file.")
++        if (output != null) {
++            try {
++                Files.createDirectories(output.parent)
++            } catch (_: java.io.IOException) {
++                throw CliError("Cannot prepare the parent directory for --output. No Flow was started.")
++            }
++        }
++        Files.createDirectories(root.parent)
++        Files.createDirectory(root)
++        println("HarmonyOS batch: $root")
++        HarmonyOsShardResults.write(root.resolve("plan.json"), plan, HarmonyOsShardPlanner.MAX_REPORT_BYTES / 2)
++        val gate = ShardStartGate(devices.size) { schedule.verifySources() }
++        val executor = Executors.newFixedThreadPool(devices.size)
++        val workers = try {
++            val pending = devices.indices.map { index ->
++                CompletableFuture.supplyAsync({
++                    try { execute(index, gate) } finally { gate.abort() }
++                }, executor)
++            }
++            // A failed worker does not cancel a sibling during a device action or skip its teardown.
++            CompletableFuture.allOf(*pending.toTypedArray()).join()
++            pending.map { it.join() }
++        } finally {
++            gate.abort()
++            executor.shutdown()
++        }
++        val elapsedMs = elapsed()
++        val inputsMatch = workers.none { it.receipt.startMs != null } || try {
++            schedule.verifySources()
++            true
++        } catch (_: Exception) {
++            false
++        }
++        val (result, combined) = HarmonyOsShardResults.combine(plan, workers, elapsedMs, inputsMatch)
++        val junit = root.resolve("junit.xml")
++        HarmonyOsShardResults.report(combined, ReportFormat.JUNIT, suiteName, junit)
++        HarmonyOsShardResults.write(root.resolve("summary.json"), result.copy(junitSha256 = HarmonyOsShardResults.fileHash(junit)))
++        // A failed secondary export must not lose the canonical record of the completed sessions.
++        if (format != ReportFormat.NOOP) {
++            val destination = output ?: if (format == ReportFormat.JUNIT) junit else root.resolve("report.html")
++            if (destination != junit) {
++                try {
++                    HarmonyOsShardResults.report(combined, format, suiteName, destination)
++                } catch (_: Exception) {
++                    System.err.println("Additional report could not be written. Inspect the original summary.json and junit.xml in $root.")
++                    return 2
++                }
++            }
++        }
++        for (shard in result.shards) {
++            val passed = shard.flows.count { it.status == "passed" }
++            val problem = shard.reason?.let { " ($it)" }.orEmpty()
++            println("[shard ${shard.index}] $passed/${shard.flows.size} passed, released=${shard.released}$problem")
++            if (shard.reason == "INPUT_RECHECK_FAILED" || shard.reason == "INPUTS_CHANGED_DURING_RUN") {
++                println("Recheck the Flow inputs and refresh the plan before running.")
++            } else if (shard.reason == "LAYOUT_RPC_LISTENER_MISSING") {
++                println("Prepare UITest RPC on each target or allow automatic HDC fallback.")
++            }
++            if (shard.status != "passed" && shard.attempt != null) {
++                println("See ${shard.attempt}/result.json")
++            }
++        }
++        println("HarmonyOS batch ${result.status} in ${result.elapsedMs} ms: ${root.resolve("summary.json")}")
++        return when (result.status) { "passed" -> 0; "failed" -> 1; else -> 2 }
++    }
++
++    private fun execute(slot: Int, gate: ShardStartGate): ShardOutcome {
++        val assignment = schedule.report.shards[slot]
++        val device = devices[slot]
++        val chunk = schedule.chunks[slot]
++        val directory = root.resolve("shard-${slot + 1}")
++        val runId = UUID.randomUUID().toString()
++        val attemptId = UUID.randomUUID().toString()
++        var attempt: String? = null
++        var agent: HarmonyOsCliAgentReport? = null
++        var ready: Long? = null
++        var start: Long? = null
++        var duration: Long? = null
++        var result: TestExecutionSummary? = null
++        var problem: String? = null
++        var closed = false
++        var failure: Exception? = null
++        var failureCode: String? = null
++        try {
++            Files.createDirectory(directory)
++            val flows = (chunk.sequence.flows + chunk.flowsToRun).mapTo(linkedSetOf()) { it.toFile() }
++            val report = HarmonyOsCliAgentReport.create(
++                directory.resolve("agent"), runId, attemptId, 1, device, flows,
++                mapOf("environment" to (env.withInjectedShellEnvVars() - "MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS"),
++                    "shard" to slot + 1, "mode" to schedule.report.mode, "workspace" to schedule.root.toString(),
++                    "assignment" to assignment),
++            )
++            agent = report
++            attempt = root.relativize(report.directory).joinToString("/")
++            val session = report.sessionStarted(device)
++            HarmonyOsSessionSupport.withSession(device) { opened ->
++                ready = elapsed()
++                if (!gate.awaitReady()) {
++                    problem = gate.reason
++                    report.failed(CliError(when (problem) {
++                        "INPUT_RECHECK_FAILED" -> "Could not revalidate Flow inputs. Refresh the plan. No Flow was started."
++                        "BATCH_PREPARE_TIMEOUT" -> "Timed out waiting for all devices. No Flow was started."
++                        else -> "At least one worker was not ready. No Flow was started."
++                    }))
++                    return@withSession
++                }
++                start = elapsed()
++                try {
++                    result = runBlocking(ShardLogContext(attemptId)) {
++                        TestSuiteInteractor(
++                            maestro = opened.maestro, device = opened.device,
++                            reporter = ReporterFactory.buildReporter(ReportFormat.JUNIT, suiteName),
++                            shardIndex = slot, captureSteps = format == ReportFormat.HTML_DETAILED, agentReport = report,
++                        ).runTestSuite(chunk, null, env, report.directory.resolve("flows"), device)
++                    }
++                } catch (error: Exception) {
++                    problem = "RUN_INTERRUPTED"
++                    report.failed(error)
++                } finally {
++                    duration = elapsed() - start!!
++                }
++            }
++            // The session callback has returned AND the durable lease is now closed.
++            report.sessionClosedNormally(session)
++            closed = true
++            result?.let { raw ->
++                val xml = report.directory.resolve("junit.xml")
++                HarmonyOsShardResults.report(raw, ReportFormat.JUNIT, suiteName, xml)
++                report.junit(xml)
++                raw.suites.singleOrNull()?.let { HarmonyOsShardResults.recordTests(report, slot + 1, schedule.root, it, xml) }
++            }
++        } catch (error: Exception) {
++            gate.abort()
++            failure = error
++            problem = when {
++                closed -> "REPORT_WRITE_FAILED"
++                ready != null -> "RELEASE_UNCONFIRMED"
++                error is HarmonyOSLayoutRpcUnavailable && error.reason == "listener_missing" -> "LAYOUT_RPC_LISTENER_MISSING"
++                error is HarmonyOSLayoutRpcUnavailable -> "LAYOUT_RPC_UNAVAILABLE"
++                else -> HarmonyOsAgentProtocol.error(error).code
++            }
++        }
++        var released = false
++        if (agent != null) {
++            try {
++                agent.finish(result?.passed == true, failure)
++                val receipt = json.readTree(agent.directory.resolve("result.json").toFile())["data"]
++                val bound = receipt["deviceId"].textValue() == device && receipt["attemptId"].textValue() == attemptId &&
++                    receipt["runId"].textValue() == runId
++                released = closed && bound && receipt["cleanup"]["state"].textValue() == "complete" &&
++                    receipt["cleanup"]["errors"].isArray && receipt["cleanup"]["errors"].isEmpty
++                if (bound && receipt["status"]?.textValue() == "failed") {
++                    failureCode = receipt["error"]?.get("code")?.textValue()?.takeIf { it.matches(Regex("[A-Z0-9_]{1,80}")) }
++                }
++                if (problem == null && receipt["status"].textValue() != if (result?.passed == true) "passed" else "failed") {
++                    problem = "RESULT_UNCONFIRMED"
++                }
++            } catch (_: Exception) {
++                problem = "REPORT_UNCONFIRMED"
++            }
++        }
++        return HarmonyOsShardResults.outcome(
++            assignment, schedule.root, result?.suites?.singleOrNull(), problem, released, attempt,
++            ready, start, duration, elapsed(), failureCode,
++        )
++    }
++}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsWindowsArguments.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsWindowsArguments.kt
 new file mode 100644
 index 0000000..a561f2f
@@ -5809,6 +6885,76 @@ index 0000000..9cb479a
 +        const val MAX_FILE_BYTES = 32L * 1024 * 1024
 +    }
 +}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/ShardSources.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/ShardSources.kt
+new file mode 100644
+index 0000000..bc8b7cf
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/ShardSources.kt
+@@ -0,0 +1,64 @@
++package maestro.cli.harmonyos
++
++import maestro.cli.CliError
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
++import java.nio.file.Files
++import java.nio.file.Path
++import java.security.MessageDigest
++import java.util.HexFormat
++
++/** Populated by the existing offline check, once per executable entry. A skipped optional or
++ * dynamic input may be fine at runtime, but cannot establish comparable timing samples. */
++internal class ShardSources {
++    private val references = mutableMapOf<Path, MutableSet<Path>>()
++    private val unresolved = mutableSetOf<Path>()
++
++    fun observer(entry: Path): FlowObserver = object : FlowObserver {
++        private val used = references.getOrPut(entry) { linkedSetOf() }
++        override fun reference(chain: List<FlowReference>) { used.add(chain.last().to) }
++        override fun recording() = Unit
++        override fun unresolvedInput() { unresolved.add(entry) }
++    }
++
++    fun snapshot(
++        root: Path, selected: List<String>, entries: Map<String, Path>, observed: Set<String>,
++        inputs: Set<Path>, config: Path?,
++    ): Pair<List<ShardEntry>, Map<String, String>> {
++        val watched = linkedMapOf<String, String>()
++        val realRoot = root.toRealPath()
++        val workspace = config ?: inputs.filter { Files.isDirectory(it) }
++            .firstNotNullOfOrNull(WorkspaceExecutionPlanner::findConfigFile)
++        var totalBytes = 0L
++        fun remember(path: Path): String {
++            val file = path.toAbsolutePath().normalize()
++            if (!file.startsWith(root) || !file.toRealPath().startsWith(realRoot) || !Files.isRegularFile(file)) {
++                throw CliError("Run from a common workspace containing all Flow inputs and configuration.")
++            }
++            val relative = root.relativize(file).joinToString("/")
++            watched.getOrPut(relative) {
++                totalBytes += Files.size(file)
++                if (totalBytes > 512L * 1024 * 1024) throw CliError("Static batch inputs exceed 512 MiB.")
++                HarmonyOsShardPlanner.digest(file)
++            }
++            return relative
++        }
++        observed.forEach { remember(root.resolve(it)) }
++        val result = selected.map { name ->
++            val file = entries.getValue(name)
++            val entryDigest = watched.getValue(remember(file))
++            val dependencies = references[file].orEmpty().mapTo(sortedSetOf(), ::remember)
++            workspace?.let { dependencies.add(remember(it)) }
++            val aggregate = if (dependencies.isEmpty()) null else {
++                val digest = MessageDigest.getInstance("SHA-256")
++                for (relative in dependencies) {
++                    digest.update(relative.toByteArray(Charsets.UTF_8))
++                    digest.update(0.toByte())
++                    digest.update(watched.getValue(relative).toByteArray(Charsets.US_ASCII))
++                }
++                HexFormat.of().formatHex(digest.digest())
++            }
++            ShardEntry(name, entryDigest, dependenciesSha256 = aggregate, unresolved = file in unresolved)
++        }
++        return result to watched
++    }
++}
 diff --git a/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt b/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt
 index 889a703..bc90232 100644
 --- a/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt
@@ -5821,6 +6967,20 @@ index 889a703..bc90232 100644
          }
      }
  
+diff --git a/maestro-cli/src/main/java/maestro/cli/report/TestDebugReporter.kt b/maestro-cli/src/main/java/maestro/cli/report/TestDebugReporter.kt
+index ba7a7fa..4a1391f 100644
+--- a/maestro-cli/src/main/java/maestro/cli/report/TestDebugReporter.kt
++++ b/maestro-cli/src/main/java/maestro/cli/report/TestDebugReporter.kt
+@@ -101,7 +101,8 @@ object TestDebugReporter {
+     }
+ 
+     private fun resolveFlowDir(destDir: Path, flowName: String, shardIndex: Int?): Path {
+-        val cleanFlow = flowName.replace("/", "_")
++        val cleanFlow = if (shardIndex == null) flowName.replace("/", "_") else
++            flowName.replace(Regex("""[/\\:*?"<>|\p{Cntrl}]"""), "_")
+         val shardSuffix = shardIndex?.let { "-shard-${it + 1}" }.orEmpty()
+         val base = flowDirBaseName(cleanFlow, shardSuffix)
+         var candidate = destDir.resolve(base)
 diff --git a/maestro-cli/src/main/java/maestro/cli/runner/MaestroCommandRunner.kt b/maestro-cli/src/main/java/maestro/cli/runner/MaestroCommandRunner.kt
 index 83bf0a4..fb58906 100644
 --- a/maestro-cli/src/main/java/maestro/cli/runner/MaestroCommandRunner.kt
@@ -12271,6 +13431,144 @@ index 0000000..fb06fd5
 +        Unit
 +    }
 +}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsGitChangesTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsGitChangesTest.kt
+new file mode 100644
+index 0000000..2b548b6
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsGitChangesTest.kt
+@@ -0,0 +1,132 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import com.google.common.truth.Truth.assertThat
++import org.junit.jupiter.api.BeforeEach
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsGitChangesTest {
++    @TempDir lateinit var repo: Path
++    private val scope get() = repo.resolve("移动 测试")
++
++    private fun git(vararg args: String): String {
++        val process = ProcessBuilder(listOf("git", "-c", "user.name=Tester", "-c", "user.email=test@example.org",
++            "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false", "-c", "core.hooksPath=disabled-hooks") + args)
++            .directory(repo.toFile()).redirectErrorStream(true).start()
++        val result = process.inputStream.bufferedReader().use { it.readText().trim() }
++        check(process.waitFor() == 0) { result }
++        return result
++    }
++
++    private fun write(name: String, content: String = "changed") {
++        val file = scope.resolve(name)
++        Files.createDirectories(file.parent)
++        Files.writeString(file, content)
++    }
++
++    @BeforeEach fun prepare() {
++        git("init", "-q", "-b", "base")
++        write(".gitignore", "*.ignored\n")
++        write("cases/one.yaml", "appId: sample\n---\n- runFlow: ../lib/公共 file.yaml\n")
++        write("cases/two.yaml", "appId: sample\n---\n- tapOn: Title\n")
++        write("lib/公共 file.yaml", "appId: sample\n---\n- tapOn: Button\n")
++        git("add", ".")
++        git("commit", "-qm", "base")
++    }
++
++    private fun changes(ref: String = "HEAD") = HarmonyOsGitChanges.read(scope, ref)
++
++    @Test fun cleanTreeAndUnreferencedYamlRemainDistinctFromNoQuery() {
++        val clean = changes()
++        assertThat(clean.base).isEqualTo(git("rev-parse", "HEAD"))
++        assertThat(clean.files).isEmpty()
++        write("extra.yaml")
++        val git = changes()
++        val impact = HarmonyOsFlowImpact(scope)
++        val dirs = listOf(Path.of("cases"))
++        val result = impact.plan(dirs, git.files, git = git)
++        assertThat(result.git?.get("head")).isEqualTo(clean.head)
++        assertThat(result.suites.single().status).isEqualTo("exact")
++        assertThat(result.suites.single().entries.none { it.affected }).isTrue()
++        assertThat(jacksonObjectMapper().valueToTree<com.fasterxml.jackson.databind.JsonNode>(impact.plan(dirs, emptyList())).has("git")).isFalse()
++    }
++
++    @Test fun bothCopiesExecuteOnlyAffectedEntriesAndChangedChildrenInvalidateThePlan() {
++        val inputs = setOf(scope.resolve("cases"))
++        val native = maestro.orchestra.workspace.WorkspaceExecutionPlanner.plan(inputs, emptyList(), emptyList(), null)
++        fun schedule() = HarmonyOsShardPlanner.plan(native, inputs, null, 2, null, "HEAD", workingDirectory = scope)
++        val clean = schedule()
++        assertThat(clean.report.selection).isEqualTo("none")
++        assertThat(clean.chunks).isEmpty()
++        write("lib/公共 file.yaml", "appId: sample\n---\n- tapOn: New\n")
++        val selected = schedule()
++        assertThat(selected.report.selection).isEqualTo("exact")
++        assertThat(selected.report.selected).isEqualTo(1)
++        assertThat(selected.chunks.map { it.flowsToRun.single() })
++            .containsExactly(scope.resolve("cases/one.yaml"), scope.resolve("cases/one.yaml"))
++        selected.verifySources()
++        write("lib/公共 file.yaml", "appId: sample\n---\n- tapOn: Another\n")
++        assertThrows<maestro.cli.CliError> { selected.verifySources() }
++        write("data.csv")
++        val all = schedule()
++        assertThat(all.report.selection).isEqualTo("full")
++        assertThat(all.chunks.map { it.flowsToRun.size }).containsExactly(2, 2)
++    }
++
++    @Test fun branchDiffUsesMergeBaseAndCurrentFilesInThisScopeOnly() {
++        val initial = git("rev-parse", "HEAD")
++        git("checkout", "-qb", "topic")
++        write("new.yaml")
++        git("add", ".")
++        git("commit", "-qm", "branch")
++        git("checkout", "-q", "base")
++        write("base-only.yaml")
++        git("add", ".")
++        git("commit", "-qm", "new base")
++        git("checkout", "-q", "topic")
++        write("cases/two.yaml")
++        git("add", ".")
++        write("lib/公共 file.yaml", "appId: sample\n---\n- assertVisible: OK\n")
++        write("nested/a b & [1].js")
++        write("nested/data.ignored")
++        write("../outside.yaml")
++        val diff = changes("base")
++        assertThat(diff.base).isEqualTo(initial)
++        assertThat(diff.head).isEqualTo(git("rev-parse", "HEAD"))
++        assertThat(diff.files).containsExactly(Path.of("cases/two.yaml"), Path.of("lib/公共 file.yaml"),
++            Path.of("nested/a b & [1].js"), Path.of("new.yaml"))
++        assertThat(changes().files).doesNotContain(Path.of("new.yaml"))
++    }
++
++    @Test fun bothSidesOfRenameAreRetained() {
++        git("mv", "移动 测试/cases/two.yaml", "移动 测试/cases/renamed.yaml")
++        val git = changes()
++        assertThat(git.files).containsExactly(Path.of("cases/two.yaml"), Path.of("cases/renamed.yaml"))
++        val suite = HarmonyOsFlowImpact(scope).plan(listOf(Path.of("cases")), git.files, git = git).suites.single()
++        assertThat(suite.status).isEqualTo("full")
++        assertThat(suite.reasons.map { it["code"] }).contains("CHANGED_PATH_UNAVAILABLE")
++    }
++
++    @Test fun badRefsUnmergedIndexAndOverflowCannotBecomeEmptyLists() {
++        listOf("", "--help", "HEAD..HEAD", "HEAD --", "HEAD:cases", "missing-ref", "origin/none").forEach {
++            assertThrows<GitInputError> { changes(it) }
++        }
++        repeat(201) { write("tmp/$it.yaml") }
++        assertThrows<GitInputError> { changes() }
++    }
++
++    @Test fun conflictIsReportedBeforeComputingSuggestions() {
++        git("checkout", "-qb", "other")
++        write("cases/two.yaml", "other")
++        git("commit", "-qam", "other")
++        git("checkout", "-q", "base")
++        write("cases/two.yaml", "base")
++        git("commit", "-qam", "base edit")
++        assertThrows<IllegalStateException> { git("merge", "other", "--no-edit") }
++        assertThat(assertThrows<GitInputError> { changes() }.message).contains("conflicts")
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsInteractiveRunTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsInteractiveRunTest.kt
 new file mode 100644
 index 0000000..ed5dc5f
@@ -14547,6 +15845,467 @@ index 0000000..e07ddb9
 +            HdcCommandResult(0, output, "")
 +        })
 +}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardLogTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardLogTest.kt
+new file mode 100644
+index 0000000..96aaae2
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardLogTest.kt
+@@ -0,0 +1,56 @@
++package maestro.cli.harmonyos
++
++import com.google.common.truth.Truth.assertThat
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withContext
++import maestro.debuglog.ScopedLogCapture
++import org.apache.logging.log4j.ThreadContext
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import org.slf4j.LoggerFactory
++import java.nio.file.Path
++import java.util.concurrent.CyclicBarrier
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++
++class HarmonyOsShardLogTest {
++    @TempDir lateinit var root: Path
++
++    @Test fun concurrentWorkersNeverShareDeviceEventsOrLeakTheirContextToThePool() {
++        val barrier = CyclicBarrier(2)
++        val pool = Executors.newFixedThreadPool(2)
++        try {
++            val jobs = listOf("cart", "search").map { name ->
++                pool.submit {
++                    ThreadContext.put(ScopedLogCapture.CAPTURE_GROUP, "outside")
++                    try {
++                        runBlocking(ShardLogContext(name)) {
++                            ScopedLogCapture.start(root.resolve("$name.log").toFile()).use {
++                                barrier.await(15, TimeUnit.SECONDS)
++                                LoggerFactory.getLogger("maestro.fixture").info("flow-$name")
++                                withContext(Dispatchers.IO) {
++                                    LoggerFactory.getLogger("MAESTRO").warn("transport-$name")
++                                }
++                                barrier.await(15, TimeUnit.SECONDS)
++                            }
++                        }
++                        assertThat(ThreadContext.get(ScopedLogCapture.CAPTURE_GROUP)).isEqualTo("outside")
++                    } finally {
++                        ThreadContext.remove(ScopedLogCapture.CAPTURE_GROUP)
++                    }
++                }
++            }
++            jobs.forEach { it.get(40, TimeUnit.SECONDS) }
++        } finally {
++            pool.shutdownNow()
++        }
++        for ((own, foreign) in listOf("cart" to "search", "search" to "cart")) {
++            val text = root.resolve("$own.log").toFile().readText()
++            assertThat(text).contains("flow-$own")
++            assertThat(text).contains("transport-$own")
++            assertThat(text).doesNotContain("flow-$foreign")
++            assertThat(text).doesNotContain("transport-$foreign")
++        }
++    }
++}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardPlanTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardPlanTest.kt
+new file mode 100644
+index 0000000..116e462
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardPlanTest.kt
+@@ -0,0 +1,217 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import com.google.common.truth.Truth.assertThat
++import maestro.cli.CliError
++import maestro.cli.isOfflineFlowCheck
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsShardPlanTest {
++    @TempDir lateinit var root: Path
++    private val planner = HarmonyOsShardPlanner
++    private val mapper = jacksonObjectMapper()
++
++    private fun entries(size: Int) = (0 until size).map { ShardEntry("suite/$it.yaml", "a".repeat(64)) }
++
++    @Test fun offlineRoutingIsIndependentOfWhereTheWordAppears() {
++        assertThat(isOfflineFlowCheck(arrayOf("--platform", "harmonyos", "harmonyos-plan", "suite"))).isTrue()
++        assertThat(isOfflineFlowCheck(arrayOf("test", "--", "harmonyos-plan"))).isFalse()
++    }
++
++    @Test fun countMustBeUnambiguousAndBounded() {
++        assertThat(planner.validateCounts(null, null)).isEqualTo(1)
++        assertThat(planner.validateCounts(null, null, 2)).isEqualTo(2)
++        for (n in listOf(-1, 0, 17, Int.MAX_VALUE)) {
++            assertThrows<CliError> { planner.validateCounts(n, null) }
++            assertThrows<CliError> { planner.validateCounts(null, n) }
++            assertThrows<CliError> { planner.validateCounts(null, null, n) }
++        }
++        assertThrows<CliError> { planner.validateCounts(1, 2) }
++        assertThrows<CliError> { planner.validateCounts(1, null, 1) }
++        assertThrows<CliError> { planner.validateCounts(null, 1, 1) }
++    }
++
++    @Test fun splitAndReplicationHaveDifferentDenominators() {
++        val input = entries(7)
++        val split = planner.distribute(input, 3, false, emptyMap())
++        assertThat(split.map { it.entries.size }).containsExactly(3, 2, 2).inOrder()
++        assertThat(split[0].entries).containsExactly(input[0], input[3], input[6]).inOrder()
++        assertThat(split.flatMap { it.entries }).containsExactlyElementsIn(input)
++        assertThat(split.all { it.estimatedMs == null }).isTrue()
++        assertThat(planner.distribute(input, 3, true, emptyMap()).map { it.entries })
++            .containsExactly(input, input, input)
++    }
++
++    @Test fun measuredDurationsOnlyAffectDistributionAndNeverOverrideInputOrderOnDevice() {
++        val input = entries(4)
++        val times = listOf(9L, 1L, 8L, 2L)
++        val measured = input.mapIndexed { i, entry -> (entry.file to entry.sha256) to times[i] }.toMap()
++        val result = planner.distribute(input, 2, false, measured)
++        assertThat(result.map { it.estimatedMs }).containsExactly(10L, 10L)
++        assertThat(result[0].entries.map { it.file }).containsExactly("suite/0.yaml", "suite/1.yaml").inOrder()
++        assertThat(result[1].entries.map { it.file }).containsExactly("suite/2.yaml", "suite/3.yaml").inOrder()
++        val updated = input + ShardEntry("new.yaml", "b".repeat(64))
++        val next = planner.distribute(updated, 2, false, measured)
++        val fresh = next.flatMap { it.entries }.single { !it.timed }
++        assertThat(fresh.file).isEqualTo("new.yaml")
++        assertThat(fresh.estimatedMs).isEqualTo(5L)
++    }
++
++    @Test fun deterministicAssignmentWithTiesAndDegenerateSamples() {
++        for (size in 1..55) {
++            val input = entries(size)
++            val timed = input.associate { (it.file to it.sha256) to if (size % 2 == 0) 0L else it.file.length.toLong() }
++            for (count in 1..minOf(size, 16)) {
++                val result = planner.distribute(input, count, false, timed)
++                assertThat(result).isEqualTo(planner.distribute(input, count, false, timed))
++                assertThat(result.flatMap { it.entries }.map { it.file }).containsExactlyElementsIn(input.map { it.file })
++                assertThat(result.none { it.entries.isEmpty() }).isTrue()
++                for (shard in result) {
++                    assertThat(shard.entries.map { input.indexOfFirst { e -> e.file == it.file } }).isInStrictOrder()
++                }
++            }
++        }
++    }
++
++    private fun setup() {
++        for (dir in listOf("alpha", "beta")) {
++            Files.createDirectories(root.resolve(dir))
++            Files.writeString(root.resolve("$dir/login.yaml"), "appId: demo.app\n---\n- tapOn: Button\n")
++        }
++        Files.writeString(root.resolve("config.yaml"), "flows:\n  - '**/*.yaml'\n")
++    }
++
++    @Test fun devicePrerequisitesOverrideTimingsButCannotAddUnknownInputsOrLeaveAnIdleDevice() {
++        val input = entries(5)
++        val selected = input.mapTo(linkedSetOf()) { it.file }
++        val file = root.resolve("fixtures.json")
++        fun read(value: String): Map<String, Int> {
++            Files.writeString(file, value)
++            return ShardAffinity.read(file, selected, 2)
++        }
++        val pinned = read("""{"suite/0.yaml":2,"suite/3.yaml":2,"suite/4.yaml":2}""")
++        val expected = listOf(input[0].file, input[3].file, input[4].file)
++        for (samples in listOf(emptyMap(), input.associate { (it.file to it.sha256) to 100L })) {
++            val slots = planner.distribute(input, 2, false, samples, pinned)
++            assertThat(slots[1].entries.map { it.file }).containsExactlyElementsIn(expected).inOrder()
++            assertThat(slots[1].entries.all { it.pinned }).isTrue()
++            assertThat(slots[0].entries.none { it.pinned }).isTrue()
++        }
++        assertThrows<CliError> { planner.distribute(input, 2, false, emptyMap(), selected.associateWith { 1 }) }
++        for (bad in listOf("{}", "[]", """{"suite/0.yaml":2,"suite/0.yaml":1}""",
++            """{"suite/0.yaml":3}""", """{"suite/0.yaml":0}""", """{"suite/0.yaml":"1"}""",
++            """{"suite/0.yaml":1.5}""", """{"suite/0.yaml":1} {}""", """{"../suite/0.yaml":1}""",
++            """{"suite/extra.yaml":1}""", """{"suite/0.yaml":true}""")) {
++            assertThrows<CliError> { read(bad) }
++        }
++        setup()
++        val native = WorkspaceExecutionPlanner.plan(setOf(root), emptyList(), emptyList(), null)
++        assertThrows<CliError> { planner.plan(native, setOf(root), null, 2, null, null, workingDirectory = root, affinity = file) }
++        assertThrows<CliError> { planner.plan(native, setOf(root), 1, null, null, null, workingDirectory = root, affinity = file) }
++    }
++
++    @Test fun namesAreScopedByPathAndInputsAreVerifiedAgain() {
++        setup()
++        val native = WorkspaceExecutionPlanner.plan(setOf(root), emptyList(), emptyList(), null)
++        fun plan(count: Int) = planner.plan(native, setOf(root), count, null, null, null, workingDirectory = root)
++        assertThrows<CliError> { plan(3) }
++        val schedule = plan(2)
++        val json = mapper.writeValueAsString(schedule.report)
++        assertThat(json).doesNotContain(root.fileName.toString())
++        assertThat(schedule.report.shards.flatMap { it.entries }.map { it.file })
++            .containsExactly("alpha/login.yaml", "beta/login.yaml")
++        assertThat(schedule.chunks.map { it.flowsToRun.single() }).containsExactlyElementsIn(native.flowsToRun)
++        val ordered = native.copy(flowsToRun = emptyList(), sequence = native.sequence.copy(flows = native.flowsToRun))
++        assertThrows<CliError> { planner.plan(ordered, setOf(root), 2, null, null, null, workingDirectory = root) }
++        val cloned = planner.plan(ordered, setOf(root), null, 2, null, null, workingDirectory = root)
++        assertThat(cloned.chunks.map { it.sequence }).containsExactly(ordered.sequence, ordered.sequence)
++        schedule.verifySources()
++        Files.writeString(root.resolve("beta/login.yaml"), "new")
++        assertThrows<CliError> { schedule.verifySources() }
++    }
++
++    @Test fun changedChildOrConfigInvalidatesTimingsAndIsRecheckedBeforeAnyDispatch() {
++        val folder = Files.createDirectories(root.resolve("tests"))
++        val child = root.resolve("common.yaml")
++        val script = root.resolve("setup.js")
++        val config = folder.resolve("config.yaml")
++        fun write(file: Path, body: String) = Files.writeString(file, "appId: org.example.app\n---\n$body\n")
++        Files.writeString(script, "output.text='first';")
++        Files.writeString(config, "flows:\n  - '*.yaml'\n")
++        write(child, "- runScript: setup.js")
++        write(folder.resolve("entry.yaml"), "- runFlow: ../common.yaml")
++        write(folder.resolve("other.yaml"), "- back")
++        fun schedule(): ShardSchedule {
++            val inputs = setOf(folder)
++            val track = ShardSources()
++            val check = HarmonyOsFlowCheck.checkInputs(inputs, track = track)
++            assertThat(check.exitCode).isEqualTo(0)
++            val native = WorkspaceExecutionPlanner.plan(inputs, emptyList(), emptyList(), null)
++            return planner.plan(native, inputs, 2, null, null, null, workingDirectory = root, sources = track)
++        }
++        fun keys(schedule: ShardSchedule) = schedule.report.shards.flatMap { it.entries }.associate { it.file to it.timingKey() }
++        val first = schedule()
++        first.verifySources()
++        Files.writeString(script, "output.text='second';")
++        assertThrows<CliError> { first.verifySources() }
++        val second = schedule()
++        assertThat(keys(first)["tests/entry.yaml"]).isNotEqualTo(keys(second)["tests/entry.yaml"])
++        assertThat(keys(first)["tests/other.yaml"]).isEqualTo(keys(second)["tests/other.yaml"])
++        write(child, "- back")
++        assertThrows<CliError> { second.verifySources() }
++        val changed = schedule()
++        Files.writeString(config, "flows:\n  - '*.yaml'\n# revised\n")
++        assertThrows<CliError> { changed.verifySources() }
++        assertThat(keys(schedule())["tests/other.yaml"]).isNotEqualTo(keys(changed)["tests/other.yaml"])
++    }
++
++    @Test fun anUnresolvedReferenceDoesNotReuseAnOldTiming() {
++        val entry = root.resolve("check.yaml")
++        Files.writeString(entry, "appId: org.example.app\n---\n- assertScreenshot: \${GOLDEN}.png\n")
++        val inputs = setOf(entry)
++        val track = ShardSources()
++        assertThat(HarmonyOsFlowCheck.checkInputs(inputs, track = track).exitCode).isEqualTo(0)
++        val original = WorkspaceExecutionPlanner.plan(inputs, emptyList(), emptyList(), null)
++        val schedule = planner.plan(original, inputs, 1, null, null, null, workingDirectory = root, sources = track)
++        val actual = schedule.report.shards.single().entries.single()
++        assertThat(actual.unresolved).isTrue()
++        assertThat(actual.timingKey()).isNull()
++    }
++
++    @Test fun timingsUseTheMiddleValueOrMidpointInWholeMilliseconds() {
++        assertThat(ShardTimings.median(emptyList())).isNull()
++        assertThat(ShardTimings.median(listOf(1L, 10L, 40L))).isEqualTo(10L)
++        assertThat(ShardTimings.median(listOf(1L, 10L, 40L, 50L))).isEqualTo(25L)
++        assertThat(ShardTimings.median(listOf(1L, 2L))).isEqualTo(1L)
++    }
++
++    @Test fun aHistoryFileCannotInjectFlowsOrHideFailures() {
++        val entry = entries(1).single()
++        val allocation = ShardAssignment(1, listOf(entry))
++        val plan = ShardPlan("split", "all", emptyList(), null, 1, 1, listOf(allocation))
++        val file = root.resolve("summary.json")
++        val data = mapper.writeValueAsString(mapOf(
++            "protocol" to "maestro.harmonyos.shard-result", "schemaVersion" to 1, "status" to "passed", "plan" to plan,
++            "shards" to listOf(mapOf("index" to 1, "status" to "passed", "released" to true,
++                "flows" to listOf(mapOf("file" to entry.file, "status" to "passed", "elapsedMs" to 72)))),
++        ))
++        Files.writeString(file, data)
++        assertThat(ShardTimings.read(file)).containsEntry(entry.file to entry.sha256, 72L)
++        val updated = planner.distribute(listOf(entry.copy(sha256 = "b".repeat(64))), 1, false, ShardTimings.read(file))
++        assertThat(updated.single().estimatedMs).isNull()
++        listOf(
++            data.replace("72", "-1"), data.replace("72", "2.5"), data.replace("true", "false"),
++            data.replace("unresolved", "missing"), data.replace("\"total\":1", "\"total\":2"),
++            data.replace("passed", "failed"), data.replaceFirst("0.yaml", "unseen.yaml"),
++            data.replaceFirst("\"index\":1", "\"index\":1,\"index\":2"), data + " {}", "{", "{}",
++        ).forEach { bad ->
++            Files.writeString(file, bad)
++            assertThrows<CliError> { ShardTimings.read(file) }
++        }
++    }
++}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt
+new file mode 100644
+index 0000000..8505443
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt
+@@ -0,0 +1,170 @@
++package maestro.cli.harmonyos
++
++import com.google.common.truth.Truth.assertThat
++import maestro.cli.CliError
++import maestro.cli.model.FlowStatus
++import maestro.cli.model.TestExecutionSummary.FlowResult
++import maestro.cli.model.TestExecutionSummary.SuiteResult
++import maestro.cli.report.ReportFormat
++import maestro.cli.report.TestDebugReporter
++import maestro.cli.util.FileUtils.toCwdRelativeOrAbsoluteString
++import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.hdc.HdcCommandResult
++import maestro.harmonyos.hdc.HdcCommandRunner
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.FileAlreadyExistsException
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit.SECONDS
++import java.util.concurrent.atomic.AtomicInteger
++import kotlin.time.Duration.Companion.milliseconds
++
++class HarmonyOsShardRunnerTest {
++    @TempDir lateinit var root: Path
++    private val aggregate = HarmonyOsShardResults
++    private val entries = listOf("first/login.yaml", "second/login.yaml").map { ShardEntry(it, "b".repeat(64)) }
++
++    @Test fun requestedOrderWinsAndInvalidDevicesDoNotStartDiscovery() {
++        val calls = AtomicInteger()
++        val hdc = HdcClient(runner = HdcCommandRunner { command, _ ->
++            calls.incrementAndGet()
++            assertThat(command.takeLast(2)).containsExactly("list", "targets").inOrder()
++            HdcCommandResult(0, "alpha\nbeta\nextra\n", "")
++        })
++        for (invalid in listOf(null, "", ",", "alpha", "alpha,alpha", "alpha, alpha ", "bad;,ok", "a,b,c")) {
++            assertThrows<CliError> { ShardDevices.selected(invalid, 2, hdc) }
++        }
++        assertThat(calls.get()).isEqualTo(0)
++        assertThat(ShardDevices.selected("beta, alpha", 2, hdc)).containsExactly("beta", "alpha").inOrder()
++        assertThat(calls.get()).isEqualTo(1)
++        val missing = assertThrows<CliError> { ShardDevices.selected("alpha,offline", 2, hdc) }
++        assertThat(missing.message).contains("[2]")
++        assertThat(missing.message).doesNotContain("offline")
++    }
++
++    @Test fun workersWaitForEverySessionAndOneFinalSourceCheck() {
++        val ready = CountDownLatch(2)
++        val verified = AtomicInteger()
++        val gate = ShardStartGate(3) { verified.incrementAndGet() }
++        val pool = Executors.newFixedThreadPool(2)
++        try {
++            val a = pool.submit<Boolean> { ready.countDown(); gate.awaitReady() }
++            val b = pool.submit<Boolean> { ready.countDown(); gate.awaitReady() }
++            assertThat(ready.await(5, SECONDS)).isTrue()
++            assertThat(a.isDone || b.isDone).isFalse()
++            assertThat(verified.get()).isEqualTo(0)
++            assertThat(gate.awaitReady()).isTrue()
++            gate.abort() // A completed worker must not invalidate a sibling which just passed the gate.
++            assertThat(a.get(5, SECONDS) && b.get(5, SECONDS)).isTrue()
++            assertThat(verified.get()).isEqualTo(1)
++        } finally {
++            gate.abort()
++            pool.shutdownNow()
++        }
++    }
++
++    @Test fun abortTimeoutAndRevalidationFailureNeverStartFlows() {
++        val early = ShardStartGate(2) { error("no verification on abort") }
++        early.abort()
++        assertThat(early.awaitReady()).isFalse()
++        assertThat(early.awaitReady()).isFalse()
++        val missing = ShardStartGate(2, 1) { error("late arrival") }
++        assertThat(missing.awaitReady()).isFalse()
++        assertThat(missing.awaitReady()).isFalse()
++        assertThat(missing.reason).isEqualTo("BATCH_PREPARE_TIMEOUT")
++        val modified = ShardStartGate(1) { throw CliError("input changed") }
++        assertThat(modified.awaitReady()).isFalse()
++        modified.abort()
++        assertThat(modified.reason).isEqualTo("INPUT_RECHECK_FAILED")
++        assertThat(early.reason).isEqualTo("BATCH_NOT_STARTED")
++    }
++
++    private fun execution(name: String, pass: Boolean = true, ms: Long = 44) = FlowResult(
++        "login", "login.yaml", if (pass) FlowStatus.SUCCESS else FlowStatus.ERROR,
++        if (pass) null else maestro.cli.model.TestExecutionSummary.Failure("failed"), ms.milliseconds,
++        filePath = root.resolve(name).toCwdRelativeOrAbsoluteString(),
++    )
++
++    private fun outcome(index: Int, raw: SuiteResult?, released: Boolean = true, reason: String? = null) =
++        aggregate.outcome(ShardAssignment(index, entries), root, raw, reason, released, "shard-$index/agent/example",
++            50L, if (raw != null) 55L else null, if (raw != null) 120L else null, 205L)
++
++    private val success get() = SuiteResult(true, entries.map { execution(it.file) })
++    private val plan = ShardPlan("all", "all", emptyList(), null, 2, 2, listOf(ShardAssignment(1, entries), ShardAssignment(2, entries)))
++
++    @Test fun lateSourceChangesInvalidateTheBatchWithoutDisowningRealOutcomesOrCleanup() {
++        val (batch, xml) = aggregate.combine(plan, listOf(outcome(1, success), outcome(2, success)), 212, inputsMatch = false)
++        assertThat(batch.status).isEqualTo("incomplete")
++        for (shard in batch.shards) {
++            assertThat(shard.reason).isEqualTo("INPUTS_CHANGED_DURING_RUN")
++            assertThat(shard.released).isTrue()
++            assertThat(shard.flows.map { it.status }).containsExactly("passed", "passed")
++        }
++        assertThat(xml.passed).isFalse()
++        assertThat(xml.passedCount).isEqualTo(4)
++        assertThat(xml.suites.all { it.failures().size == 1 }).isTrue()
++        val file = root.resolve("stale.json")
++        aggregate.write(file, batch)
++        assertThrows<CliError> { ShardTimings.read(file) }
++    }
++
++    @Test fun mixedAndMissingResultsCannotBeReportedAsPassing() {
++        for (broken in listOf(
++            outcome(2, success, false), outcome(2, null, reason = "BATCH_NOT_STARTED"),
++            outcome(2, success, reason = "REPORT_UNCONFIRMED"), outcome(2, success.copy(passed = false)),
++            outcome(2, SuiteResult(true, listOf(execution("other/login.yaml"), execution(entries[1].file)))),
++            outcome(2, SuiteResult(true, listOf(execution(entries[0].file), execution(entries[0].file)))) ,
++        )) {
++            val (batch, xml) = aggregate.combine(plan, listOf(outcome(1, success), broken), 211)
++            assertThat(batch.status).isEqualTo("incomplete")
++            assertThat(xml.passed).isFalse()
++            assertThat(xml.suites[1].failures()).isNotEmpty()
++        }
++        val waiting = outcome(1, null, reason = "BATCH_NOT_STARTED")
++        assertThat(waiting.receipt.flows.map { it.status }).containsExactly("not-run", "not-run")
++        val partial = outcome(2, SuiteResult(false, listOf(execution(entries[0].file, false))))
++        assertThat(partial.receipt.flows.map { it.status }).containsExactly("failed", "not-run").inOrder()
++        assertThat(partial.receipt.status).isEqualTo("incomplete")
++        assertThrows<IllegalArgumentException> { aggregate.combine(plan, listOf(waiting, waiting), 211) }
++    }
++
++    @Test fun identityComesFromPathsAndReplicasRemainSeparateInJUnitAndHistory() {
++        val differentOrder = SuiteResult(true, listOf(execution(entries[1].file, ms = 77), execution(entries[0].file)))
++        val all = listOf(outcome(1, differentOrder), outcome(2, success))
++        val (batch, xml) = aggregate.combine(plan, all, 211)
++        assertThat(batch.status).isEqualTo("passed")
++        assertThat(batch.shards.first().flows.map { it.elapsedMs }).containsExactly(44L, 77L).inOrder()
++        assertThat(xml.totalTests).isEqualTo(4)
++        val junit = root.resolve("junit.xml")
++        aggregate.report(xml, ReportFormat.JUNIT, "suite", junit)
++        assertThrows<FileAlreadyExistsException> { aggregate.report(xml, ReportFormat.JUNIT, "suite", junit) }
++        val text = Files.readString(junit)
++        for (i in 1..2) for (entry in entries) assertThat(text).contains("classname=\"shard-$i/${entry.file}\"")
++        val file = root.resolve("summary.json")
++        aggregate.write(file, batch)
++        val history = ShardTimings.read(file)
++        assertThat(history).hasSize(2)
++        // Both replicas contribute. The midpoint of 44 and 77 is truncated to whole milliseconds.
++        assertThat(history[entries[1].file to entries[1].sha256]).isEqualTo(60L)
++        assertThat(Files.readString(file)).doesNotContain(root.toString())
++        val failure = SuiteResult(false, listOf(execution(entries[0].file, false), execution(entries[1].file)))
++        val (failed, report) = aggregate.combine(plan, listOf(all[0], outcome(2, failure)), 214)
++        assertThat(failed.status).isEqualTo("failed")
++        assertThat(report.passedCount).isEqualTo(3)
++        assertThat(report.totalTests).isEqualTo(4)
++    }
++
++    @Test fun sameDisplayNamesAndWindowsSeparatorsStayUnderTheirAssignedFolder() {
++        val name = "a\\..\\other/name: same"
++        val first = TestDebugReporter.createFlowDir(root, name, 0)
++        val second = TestDebugReporter.createFlowDir(root, name, 0)
++        assertThat(first.parent).isEqualTo(root)
++        assertThat(second.parent).isEqualTo(root)
++        assertThat(first.fileName.toString()).doesNotContain("\\")
++        assertThat(first).isNotEqualTo(second)
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsWindowsArgumentsTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsWindowsArgumentsTest.kt
 new file mode 100644
 index 0000000..bece197
@@ -15931,6 +17690,79 @@ index 0000000..94193ae
 +    /** Implementations may emit a diagnostic binding; callers must tolerate failure. */
 +    fun recordingDiagnosticContext(): String?
 +}
+diff --git a/maestro-client/src/main/java/maestro/debuglog/ScopedLogCapture.kt b/maestro-client/src/main/java/maestro/debuglog/ScopedLogCapture.kt
+index 911e758..e825bc2 100644
+--- a/maestro-client/src/main/java/maestro/debuglog/ScopedLogCapture.kt
++++ b/maestro-client/src/main/java/maestro/debuglog/ScopedLogCapture.kt
+@@ -1,12 +1,14 @@
+ package maestro.debuglog
+ 
+ import org.apache.logging.log4j.Level
++import org.apache.logging.log4j.ThreadContext
+ import org.apache.logging.log4j.LogManager
+ import org.apache.logging.log4j.core.Appender
+ import org.apache.logging.log4j.core.Filter
+ import org.apache.logging.log4j.core.LogEvent
+ import org.apache.logging.log4j.core.LoggerContext
+ import org.apache.logging.log4j.core.appender.FileAppender
++import org.apache.logging.log4j.core.config.AbstractConfiguration
+ import org.apache.logging.log4j.core.config.Configuration
+ import org.apache.logging.log4j.core.config.LoggerConfig
+ import org.apache.logging.log4j.core.filter.AbstractFilter
+@@ -33,7 +35,7 @@ class ScopedLogCapture private constructor(
+     @Volatile
+     private var closed = false
+ 
+-    override fun close() {
++    override fun close(): Unit = synchronized(Companion) {
+         if (closed) return
+         closed = true
+         val name = appenderName ?: return
+@@ -44,7 +46,8 @@ class ScopedLogCapture private constructor(
+                 val loggerConfig = config.getLoggerConfig(loggerName)
+                 if (loggerConfig.name == loggerName) loggerConfig.removeAppender(name)
+             }
+-            config.getAppender<Appender>(name)?.stop()
++            if (config is AbstractConfiguration) config.removeAppender(name)
++            else config.getAppender<Appender>(name)?.stop()
+             ctx.updateLoggers()
+         } catch (e: Exception) {
+             logger.warn("Failed to detach scoped log appender '$name'", e)
+@@ -58,8 +61,10 @@ class ScopedLogCapture private constructor(
+         private val MAESTRO_LOGGERS = listOf("maestro", "MAESTRO")
+ 
+         private val nameCounter = AtomicInteger(0)
++        const val CAPTURE_GROUP = "maestro.capture.group"
+ 
+         /** Attaches a maestro-only appender writing to [logFile]; no-op instance on failure. */
++        @Synchronized
+         fun start(logFile: File): ScopedLogCapture {
+             return try {
+                 logFile.parentFile?.mkdirs()
+@@ -78,7 +83,7 @@ class ScopedLogCapture private constructor(
+                     .withFileName(logFile.absolutePath)
+                     .setLayout(layout)
+                     .setConfiguration(config)
+-                    .setFilter(MaestroOnlyFilter)
++                    .setFilter(ThreadContext.get(CAPTURE_GROUP)?.let(::GroupFilter) ?: MaestroOnlyFilter)
+                     .build()
+                 appender.start()
+                 config.addAppender(appender)
+@@ -106,6 +111,14 @@ class ScopedLogCapture private constructor(
+         }
+     }
+ 
++    // Sibling appenders receive the same LoggerConfig event. Match its captured context, not
++    // thread names, message prefixes or the thread that happens to flush the appender.
++    private class GroupFilter(private val group: String) : AbstractFilter() {
++        override fun filter(event: LogEvent): Filter.Result =
++            if (event.contextData.getValue<String>(CAPTURE_GROUP) == group) MaestroOnlyFilter.filter(event)
++            else Filter.Result.DENY
++    }
++
+     internal object MaestroOnlyFilter : AbstractFilter() {
+         override fun filter(event: LogEvent): Filter.Result {
+             val loggerName = event.loggerName ?: return Filter.Result.DENY
 diff --git a/maestro-client/src/main/java/maestro/device/DeviceService.kt b/maestro-client/src/main/java/maestro/device/DeviceService.kt
 index 0845ff4..5bccac4 100644
 --- a/maestro-client/src/main/java/maestro/device/DeviceService.kt
@@ -18307,10 +20139,10 @@ index 0000000..35a28d5
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..98287be
+index 0000000..9b2fa11
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,690 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.Point
@@ -18335,6 +20167,9 @@ index 0000000..98287be
 +import java.util.Collections
 +import java.util.IdentityHashMap
 +import java.util.UUID
++
++class HarmonyOSLayoutRpcUnavailable(val reason: String) :
++    HdcException("Required UITest layout RPC unavailable: $reason")
 +
 +class HarmonyOSCommandException(
 +    message: String,
@@ -18398,7 +20233,7 @@ index 0000000..98287be
 +        layoutChannel = forward.port?.let(::LoopbackLayoutChannel)
 +        logLayoutBackend()
 +        if (requireLayoutRpc && layoutChannel == null) {
-+            throw HdcException("Required UITest layout RPC unavailable: $layoutReason")
++            throw HarmonyOSLayoutRpcUnavailable(layoutReason)
 +        }
 +    }
 +
@@ -19284,6 +21119,54 @@ index 0000000..7e1050f
 +    @Synchronized fun snapshot(): List<String> = buildList {
 +        if (omitted > 0) add("step=$sequence omitted=$omitted")
 +        addAll(lines)
++    }
++}
+diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/EmulatorUitestLease.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/EmulatorUitestLease.kt
+new file mode 100644
+index 0000000..b0f1b5e
+--- /dev/null
++++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/EmulatorUitestLease.kt
+@@ -0,0 +1,42 @@
++package maestro.harmonyos.hdc
++
++/** Local x86_64 agents use a fixed TCP service. Only the wrapper that started one advertises its identity.
++ * There is no general TCP fallback and no caller-supplied shell fragment or service port.
++ */
++internal data class EmulatorUitestLease private constructor(val pid: String, val ticks: String) {
++    val observation: String get() =
++        "uname -m && cat /proc/$pid/stat && ps -A -o PID,ARGS | grep '^[[:space:]]*$pid[[:space:]]' && netstat -ltn"
++
++    fun matches(output: String): Boolean {
++        val lines = output.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
++        if (lines.size < 6 || lines.first() != "x86_64" || !lines[1].startsWith("$pid (")) return false
++        if (lines[1].substringAfterLast(") ", "").split(columns).getOrNull(19) != ticks) return false
++        if (!lines[2].matches(Regex("$pid\\s+(?:/system/bin/)?uitest\\s+start-daemon\\s+singleness"))) return false
++        if (lines[3] != "Active Internet connections (only servers)" ||
++            lines[4].split(columns) != listOf("Proto", "Recv-Q", "Send-Q", "Local", "Address", "Foreign", "Address", "State")) return false
++        val row = lines.drop(5).map { it.split(columns) }.filter { it.getOrNull(3)?.endsWith(":8012") == true && it.last() == "LISTEN" }.singleOrNull()
++        return row?.size == 6 && row[0] == "tcp" && row[3] == "127.0.0.1:8012" && row[4] == "0.0.0.0:*" && row[5] == "LISTEN"
++    }
++
++    companion object {
++        const val ENDPOINT = "tcp:8012"
++        const val VARIABLE = "MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS"
++        private val columns = Regex("\\s+")
++        private val target = Regex("127\\.0\\.0\\.1:[1-9][0-9]{0,4}")
++        private val number = Regex("[1-9][0-9]{0,18}")
++        fun localTarget(device: String) = target.matches(device) && device.substringAfter(':').toInt() in 1..65535
++
++        fun find(device: String, bindings: String?): EmulatorUitestLease? {
++            if (!localTarget(device) || bindings.isNullOrEmpty() || bindings.length > 1024) return null
++            val leases = mutableMapOf<String, EmulatorUitestLease>()
++            for (entry in bindings.split(',')) {
++                val values = entry.split('/')
++                if (values.size != 3) return null
++                val (id, pid, ticks) = values
++                if (!localTarget(id) || !number.matches(pid) || !number.matches(ticks) || id in leases) return null
++                leases[id] = EmulatorUitestLease(pid, ticks)
++            }
++            return leases[device]
++        }
 +    }
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSCleanupFenceTransport.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSCleanupFenceTransport.kt
@@ -20316,10 +22199,10 @@ index 0000000..c67676f
 +    RuntimeException("Recording resource $recordingId requires recovery; original execution error is retained.")
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt
 new file mode 100644
-index 0000000..0bd7c2b
+index 0000000..c9acf09
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt
-@@ -0,0 +1,644 @@
+@@ -0,0 +1,657 @@
 +package maestro.harmonyos.hdc
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -20403,7 +22286,12 @@ index 0000000..0bd7c2b
 +        var returned: Boolean = false,
 +        var stopped: Boolean = false,
 +    )
-+    data class LayoutForward(val port: Int, val confirmed: Boolean)
++    data class LayoutForward(
++        val port: Int,
++        val confirmed: Boolean,
++        @get:JsonInclude(JsonInclude.Include.NON_NULL)
++        val emulator: Boolean? = null, // Unix forwards keep their original two-field journal format.
++    )
 +
 +    data class State(
 +        val version: Int = 1,
@@ -20420,18 +22308,20 @@ index 0000000..0bd7c2b
 +        var layoutForward: LayoutForward? = null,
 +    )
 +
-+    @Synchronized internal fun registerLayoutForward(port: Int) {
++    @Synchronized internal fun registerLayoutForward(port: Int, emulator: Boolean = false) {
++        require(!emulator || EmulatorUitestLease.localTarget(deviceId))
 +        requireDispatch()
 +        require(port in 1024..65535)
 +        check(state.layoutForward == null) { "A UITest forward was already registered for this session." }
-+        state.layoutForward = LayoutForward(port, confirmed = false)
++        state.layoutForward = LayoutForward(port, confirmed = false, emulator = true.takeIf { emulator })
 +        persist()
 +    }
 +
 +    @Synchronized internal fun confirmLayoutForward(port: Int) {
 +        requireDispatch()
-+        check(state.layoutForward == LayoutForward(port, confirmed = false)) { "The UITest forward was not registered." }
-+        state.layoutForward = LayoutForward(port, confirmed = true)
++        val intent = state.layoutForward
++        check(intent != null && intent.port == port && !intent.confirmed) { "The UITest forward was not registered." }
++        state.layoutForward = intent.copy(confirmed = true)
 +        persist()
 +    }
 +
@@ -20696,7 +22586,7 @@ index 0000000..0bd7c2b
 +        if (state.hostCalls.any { !it.stopped }) return report()
 +        if (cleanupForward) state.layoutForward?.let { forward ->
 +            try {
-+                hdc.recoverUitestLayoutForward(this, forward.port, forward.confirmed, ::remaining)
++                hdc.recoverUitestLayoutForward(this, forward, ::remaining)
 +                state.layoutForward = null
 +                persist()
 +            } catch (error: Exception) {
@@ -20923,7 +22813,13 @@ index 0000000..0bd7c2b
 +            val required = setOf("version", "deviceId", "ownerId", "generation", "remoteRoot", "sealed", "rootRemoved", "operations", "temporaryFiles", "hostCalls")
 +            fields(tree, if (tree.has("layoutForward")) required + "layoutForward" else required)
 +            tree.get("layoutForward")?.let { forward ->
-+                fields(forward, setOf("port", "confirmed"))
++                val keys = setOf("port", "confirmed")
++                fields(forward, if (forward.has("emulator")) keys + "emulator" else keys)
++                forward.get("emulator")?.let {
++                    require(it.isBoolean && it.booleanValue() && EmulatorUitestLease.localTarget(tree["deviceId"].asText())) {
++                        "Unexpected UITest emulator endpoint."
++                    }
++                }
 +                require(forward["port"].isIntegralNumber && forward["port"].canConvertToInt() && forward["port"].intValue() in 1024..65535)
 +                booleans(forward, "confirmed")
 +            }
@@ -21188,10 +23084,10 @@ index 0000000..3f4e734
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
 new file mode 100644
-index 0000000..f854a3b
+index 0000000..80bcaad
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,425 @@
 +package maestro.harmonyos.hdc
 +
 +import java.nio.file.Path
@@ -21295,7 +23191,9 @@ index 0000000..f854a3b
 +    internal data class LayoutForward(val port: Int?, val reason: String)
 +
 +    /** Uses a running UITest service; creating a transport never starts or replaces a device daemon. */
-+    internal fun openAutomaticUitestLayoutForward(deviceId: String, timeout: Duration): LayoutForward {
++    internal fun openAutomaticUitestLayoutForward(
++        deviceId: String, timeout: Duration, leases: String? = System.getenv(EmulatorUitestLease.VARIABLE),
++    ): LayoutForward {
 +        validateDeviceId(deviceId)
 +        val journal = recoveryJournal ?: return LayoutForward(null, "session_ownership_unavailable")
 +        check(journal.deviceId == deviceId) { "UITest forward does not match the session target." }
@@ -21305,7 +23203,13 @@ index 0000000..f854a3b
 +            if (nanos <= 0) throw HdcTimeoutException(timeout)
 +            return Duration.ofNanos(nanos)
 +        }
-+        when (probeUitestLayoutListener(deviceId, remaining())) {
++        val lease = EmulatorUitestLease.find(deviceId, leases)
++        val endpoint = if (lease != null) EmulatorUitestLease.ENDPOINT else UITEST_ENDPOINT
++        if (lease != null) {
++            val proof = execute(listOf("-t", deviceId, "shell", lease.observation), remaining(),
++                category = HdcCommandCategory.SERVICE_QUERY)
++            if (proof.stderr.isNotBlank() || !lease.matches(proof.stdout)) return LayoutForward(null, "emulator_lease_unverified")
++        } else when (probeUitestLayoutListener(deviceId, remaining())) {
 +            false -> return LayoutForward(null, "listener_missing")
 +            null -> return LayoutForward(null, "listener_unknown")
 +            true -> Unit
@@ -21316,27 +23220,30 @@ index 0000000..f854a3b
 +            throw HdcException("No loopback port could be allocated for UITest.", error)
 +        }
 +        if (portRows(listForwards(remaining()), port).isNotEmpty()) return LayoutForward(null, "host_port_in_use")
-+        journal.registerLayoutForward(port)
-+        val created = execute(listOf("-t", deviceId, "fport", "tcp:$port", UITEST_ENDPOINT), remaining(), trackHost = true,
++        journal.registerLayoutForward(port, emulator = lease != null)
++        val created = execute(listOf("-t", deviceId, "fport", "tcp:$port", endpoint), remaining(), trackHost = true,
 +            category = HdcCommandCategory.LAYOUT_FORWARD_CREATE)
 +        if (created.stderr.isNotBlank() || created.stdout.trim().removeSuffix(".") != "Forwardport result:OK") {
 +            throw HdcException("HDC did not confirm creation of the UITest forward.")
 +        }
 +        journal.confirmLayoutForward(port)
-+        return if (hasUitestLayoutForward(deviceId, port, remaining())) LayoutForward(port, "automatic_forward")
-+        else LayoutForward(null, "forward_unverified")
++        if (!matchesForward(listForwards(remaining()), deviceId, port, endpoint)) return LayoutForward(null, "forward_unverified")
++        return LayoutForward(port, if (lease != null) "automatic_emulator_forward" else "automatic_forward")
 +    }
 +
 +    /** Reconcile only the registered local port. An exact but unconfirmed rule needs operator review. */
-+    internal fun recoverUitestLayoutForward(journal: HarmonyOSRecoveryJournal, port: Int, confirmed: Boolean,
-+                                             remaining: () -> Duration) {
++    internal fun recoverUitestLayoutForward(
++        journal: HarmonyOSRecoveryJournal, forward: HarmonyOSRecoveryJournal.LayoutForward, remaining: () -> Duration,
++    ) {
++        val endpoint = if (forward.emulator == true) EmulatorUitestLease.ENDPOINT else UITEST_ENDPOINT
++        val port = forward.port
 +        val deviceId = journal.deviceId
 +        val before = listForwards(remaining())
-+        val expected = listOf(deviceId, "tcp:$port", UITEST_ENDPOINT, "[Forward]")
++        val expected = listOf(deviceId, "tcp:$port", endpoint, "[Forward]")
 +        val rows = portRows(before, port)
 +        if (expected !in rows) return
-+        if (!confirmed || rows != listOf(expected)) throw HdcException("UITest forward ownership could not be confirmed.")
-+        execute(listOf("-t", deviceId, "fport", "rm", "tcp:$port", UITEST_ENDPOINT), remaining(),
++        if (!forward.confirmed || rows != listOf(expected)) throw HdcException("UITest forward ownership could not be confirmed.")
++        execute(listOf("-t", deviceId, "fport", "rm", "tcp:$port", endpoint), remaining(),
 +            journal = journal, trackHost = true, allowSealed = true, category = HdcCommandCategory.LAYOUT_FORWARD_REMOVE)
 +        if (expected in portRows(listForwards(remaining()), port)) throw HdcException("UITest forward removal could not be confirmed.")
 +    }
@@ -29809,10 +31716,10 @@ index 0000000..6322d73
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt
 new file mode 100644
-index 0000000..c7f5502
+index 0000000..385505e
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,179 @@
 +package maestro.harmonyos.hdc
 +
 +import com.google.common.truth.Truth.assertThat
@@ -29826,7 +31733,7 @@ index 0000000..c7f5502
 +
 +class UitestForwardRecoveryTest {
 +    @TempDir lateinit var directory: Path
-+    private val device = "fixture-device"
++    private var device = "fixture-device"
 +    private val timeout = Duration.ofSeconds(2)
 +    private val path get() = directory.resolve("recovery.json")
 +
@@ -29896,9 +31803,69 @@ index 0000000..c7f5502
 +        }
 +    }
 +
++    private val proof = """
++        x86_64
++        321 (uitest) S ${List(18) { "0" }.joinToString(" ")} 9876 500
++        321 /system/bin/uitest start-daemon singleness
++        Active Internet connections (only servers)
++        Proto Recv-Q Send-Q Local Address Foreign Address State
++        tcp 0 0 127.0.0.1:8012 0.0.0.0:* LISTEN
++    """.trimIndent()
++
++    @Test fun `emulator binding must name a single local device and an owned daemon generation`() {
++        device = "127.0.0.1:15555"
++        val own = "$device/321/9876"
++        val other = "127.0.0.1:15556/321/9876"
++        for (value in listOf(own + "," + own, other, "$device/3;ls/9876", "$device/0/9876", "host/321/9876", "$own/1")) {
++            assertThat(EmulatorUitestLease.find(device, value)).isNull()
++        }
++        assertThat(EmulatorUitestLease.find("127.0.0.1:65536", "127.0.0.1:65536/321/9876")).isNull()
++        assertThat(EmulatorUitestLease.find("test", "test/321/9876")).isNull()
++        val lease = requireNotNull(EmulatorUitestLease.find(device, "$other,$own"))
++        assertThat(lease.matches(proof)).isTrue()
++        for (changed in listOf(
++            proof.replace("9876", "9999"), proof.replace("start-daemon", "other"),
++            proof.replace("x86_64", "arm64"), proof.replace("127.0.0.1", "0.0.0.0"),
++            proof + "\ntcp6 0 0 :::8012 :::* LISTEN", proof.replace("LISTEN", "CLOSED"),
++        )) assertThat(lease.matches(changed)).isFalse()
++    }
++
++    @Test fun `unverified emulator never forwards and successful recovery removes only the owned TCP pair`() {
++        device = "127.0.0.1:15555"
++        val fixture = ForwardFixture(remote = "tcp:8012")
++        newJournal().use { journal ->
++            val client = fixture.client.withRecoveryJournal(journal)
++            assertThat(client.openAutomaticUitestLayoutForward(device, timeout, "$device/321/9875").reason)
++                .isEqualTo("emulator_lease_unverified")
++            assertThat(fixture.creates).isEqualTo(0)
++            val first = client.openAutomaticUitestLayoutForward(device, timeout, "$device/321/9876")
++            assertThat(first.reason).isEqualTo("automatic_emulator_forward")
++            assertThat(fixture.intentAtCreation).contains("\"emulator\":true")
++            assertThat(fixture.intentAtCreation).contains("\"confirmed\":false")
++        }
++        HarmonyOSRecoveryJournal.open(path).use { journal ->
++            assertThat(journal.recover(fixture.client).state).isEqualTo("complete")
++        }
++        assertThat(fixture.removes).isEqualTo(1)
++        assertThat(fixture.row).isNull()
++    }
++
++    @Test fun `an emulator rule replaced by a Unix rule on the same device is preserved`() {
++        device = "127.0.0.1:15555"
++        val fixture = ForwardFixture(remote = "tcp:8012")
++        newJournal().use { journal ->
++            fixture.client.withRecoveryJournal(journal).openAutomaticUitestLayoutForward(device, timeout, "$device/321/9876")
++            fixture.row = fixture.row!!.replace("tcp:8012", "localabstract:uitest_socket")
++            journal.seal()
++            assertThat(journal.recover(fixture.client).state).isEqualTo("complete")
++        }
++        assertThat(fixture.removes).isEqualTo(0)
++    }
++
 +    private fun newJournal() = HarmonyOSRecoveryJournal.create(path, device, UUID.randomUUID().toString())
 +
-+    private inner class ForwardFixture(private val listening: Boolean = true, private val confirmCreation: Boolean = true) {
++    private inner class ForwardFixture(private val listening: Boolean = true, private val confirmCreation: Boolean = true,
++                                       private val remote: String = "localabstract:uitest_socket") {
 +        var creates = 0
 +        var removes = 0
 +        var port = 0
@@ -29907,22 +31874,23 @@ index 0000000..c7f5502
 +        var malformedList = false
 +        val client = HdcClient("fixture", HdcCommandRunner { command, _ ->
 +            val output = when {
++                command.last().startsWith("uname -m && cat /proc/321/stat") -> proof
 +                command.drop(1) == listOf("-t", device, "shell", "cat /proc/net/unix") ->
 +                    "Num RefCount Protocol Flags Type St Inode Path" +
 +                        if (listening) "\n0: 00000002 0 10000 1 1 1234 @uitest_socket" else ""
 +                command.drop(1) == listOf("fport", "ls") -> if (malformedList) "unrecognized" else row ?: "[Empty]"
 +                command.take(5) == listOf("fixture", "-t", device, "fport", "rm") -> {
-+                    check(command.drop(5) == listOf("tcp:$port", "localabstract:uitest_socket"))
++                    check(command.drop(5) == listOf("tcp:$port", remote))
 +                    removes++
 +                    row = null
 +                    "Remove forward ruler success"
 +                }
 +                command.take(4) == listOf("fixture", "-t", device, "fport") -> {
-+                    check(command.last() == "localabstract:uitest_socket")
++                    check(command.last() == remote)
 +                    intentAtCreation = Files.readString(path)
 +                    creates++
 +                    port = command[4].removePrefix("tcp:").toInt()
-+                    row = "$device tcp:$port localabstract:uitest_socket [Forward]"
++                    row = "$device tcp:$port $remote [Forward]"
 +                    if (confirmCreation) "Forwardport result:OK" else "unconfirmed"
 +                }
 +                else -> error("Unexpected HDC arguments: $command")
