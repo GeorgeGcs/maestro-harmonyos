@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { impactQuery, impactSummary, parseImpact, recommended, workspacePath, type ImpactReport } from '../src/flow-impact';
+import { impactQuery, impactSummary, impactWatcher, parseImpact, recommended, workspacePath, type ImpactReport } from '../src/flow-impact';
+import { pathKey } from '../src/file-path';
 
 const root = path.resolve('example');
 const query = impactQuery(root, ['a', 'b', 'a'], ['child.yaml']);
@@ -12,6 +13,20 @@ function report(): ImpactReport {
         paths: [[{ from: suite + '/same.yaml', to: 'child.yaml', line: 3, kind: 'flow', conditional: true }]] }] })) };
 }
 const decode = (value: ImpactReport, code = 0) => parseImpact({ code, stdout: JSON.stringify(value), output: '' }, query);
+
+test('archive copies do not invalidate a default suite but real dependencies and configured globs do', () => {
+  const data = report();
+  const key = (file: string) => pathKey(path.join(root, file));
+  const tracked = new Set(['a/same.yaml', 'b/same.yaml', 'external/child.yaml', 'a/artifacts/explicit.yaml', 'b/shared/image.png'].map(key));
+  const watch = impactWatcher(root, data, tracked);
+  for (const name of ['a', 'a/new.yml', 'a/config.yaml', 'external/child.yaml', 'external',
+    'a/artifacts/explicit.yaml', 'b/shared/image.png', 'b/shared']) assert.ok(watch(key(name)), name);
+  for (const name of ['a/artifacts/copied.yaml', 'b/nested/new.yaml', 'c/other.yml', 'ab/test.yaml']) assert.ok(!watch(key(name)), name);
+  data.suites[1].config = 'b/config.yml';
+  const configured = impactWatcher(root, data, tracked);
+  assert.ok(configured(key('b/nested/new.yaml')));
+  assert.ok(!configured(key('a/artifacts/copied.yaml')));
+});
 
 test('selection is relative, normalized, deduplicated and bounded', () => {
   assert.deepEqual(query, { suites: ['a', 'b'], changed: ['child.yaml'] });

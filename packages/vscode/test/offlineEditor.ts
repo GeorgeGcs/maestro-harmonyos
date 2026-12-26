@@ -115,6 +115,15 @@ async function testImpactEditor(workspace: string, header: string) {
   assert.equal(listed?.suites.length, 2, 'The packaged extension must accept a multi-directory selection');
   const api = vscode.extensions.getExtension('HarmonyPandaWorkshop.maestro-harmonyos-recorder')!.exports;
   assert.deepEqual(api.getFlowCounts(), { suites: 2, entries: 2 });
+  // A run can write a YAML copy below artifacts/ while the suite is the workspace root.
+  // It is neither a default top-level entry nor one of the files read by the planner.
+  const copy = vscode.Uri.joinPath(suites[0], 'artifacts', 'recorder', 'replay-test', 'sources', 'copy.yaml');
+  await fs.mkdir(path.dirname(copy.fsPath), { recursive: true });
+  await fs.writeFile(copy.fsPath, header + '- back\n');
+  const nested = await vscode.window.showTextDocument(copy);
+  assert.ok(await nested.edit(edit => edit.insert(new vscode.Position(0, 0), '# archived copy\n')));
+  assert.ok(await nested.document.save());
+  assert.deepEqual(api.getFlowCounts(), { suites: 2, entries: 2 }, 'an unrelated archived YAML copy invalidated the suite');
   const get = () => vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>('harmonyosRecorder.impact', [child]);
   const report = await get();
   assert.deepEqual(report.suites.map(s => s.entries[0].affected), [true, true]);
@@ -131,6 +140,13 @@ async function testImpactEditor(workspace: string, header: string) {
   const fresh = await get();
   assert.equal(fresh.suites.length, 2);
   assert.deepEqual(api.getFlowCounts(), { suites: 2, entries: 2 });
+  const newEntry = vscode.Uri.joinPath(suites[0], 'additional.yaml');
+  await fs.writeFile(newEntry.fsPath, header + '- back\n');
+  const additional = await vscode.window.showTextDocument(newEntry);
+  assert.ok(await additional.edit(edit => edit.insert(new vscode.Position(0, 0), '# new top-level entry\n')));
+  assert.deepEqual(api.getFlowCounts(), { suites: 0, entries: 0 }, 'a new top-level Flow must invalidate both lists');
+  assert.ok(await additional.document.save());
+  console.log('PASS: archived YAML does not clear the testing view and a new top-level entry does.');
   console.log('PASS: native Testing entries update on reload and disappear on a dirty child.');
   console.log('PASS: packaged impact preview distinguishes same names, jumps to the reference and rejects unsaved input.');
 }

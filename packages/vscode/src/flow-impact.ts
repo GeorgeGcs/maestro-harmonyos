@@ -102,6 +102,25 @@ export function parseImpact(result: CheckProcess, query: ImpactQuery): ImpactRep
   return data;
 }
 
+// The default planner glob is "*". Nested YAML copies written by a run do not
+// introduce new entries. Always track known inputs and configured (possibly
+// recursive) suites, including renames of directories that contain those inputs.
+export function impactWatcher(root: string, report: ImpactReport, inputs: ReadonlySet<string>) {
+  const base = pathKey(root);
+  const tracked = new Set(inputs);
+  const suites = report.suites.map(s => ({ dir: pathKey(path.join(root, s.suite)), nested: !!s.config }));
+  for (const { dir } of suites) tracked.add(dir);
+  for (const file of [...tracked]) {
+    if (file === base) continue;
+    for (let parent = path.dirname(file); parent !== base && !tracked.has(parent); parent = path.dirname(parent)) {
+      if (parent === path.dirname(parent)) break;
+      tracked.add(parent);
+    }
+  }
+  return (file: string) => tracked.has(file) || /\.ya?ml$/i.test(file) &&
+    suites.some(({ dir, nested }) => path.dirname(file) === dir || nested && file.startsWith(path.join(dir, path.sep)));
+}
+
 // Every suite has its own completeness boundary. Never silently select a subset of a blocked run.
 export function recommended(suite: ImpactSuite, changed: boolean) {
   if (suite.status === 'error' || suite.status === 'blocked') return [];

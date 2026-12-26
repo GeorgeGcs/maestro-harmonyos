@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
-import { impactQuery, ImpactQuery, ImpactReport, impactSummary, recommended } from './flow-impact';
+import { impactQuery, ImpactQuery, ImpactReport, impactSummary, impactWatcher, recommended } from './flow-impact';
 import { inspectImpact, ToolSettings } from './launcher';
 import { documentFileKey, pathKey } from './file-path';
 
@@ -143,9 +143,7 @@ export class ImpactView implements vscode.TreeDataProvider<Item>, vscode.Disposa
       if (job.signal.aborted) return;
       const next = { folder, query, report, stale: false };
       const inputs = uniqueInputs(next);
-      const suiteRoots = query.suites.map(s => pathKey(path.join(root, s)));
-      relevant = file => inputs.has(file) || suiteRoots.some(s =>
-        file === s || s.startsWith(file + path.sep) || (/\.ya?ml$/i.test(file) && file.startsWith(s + path.sep)));
+      relevant = impactWatcher(root, report, inputs);
       const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === 'file');
       if (dirty.length) {
         const ids = new Set(await Promise.all(dirty.map(doc => documentFileKey(doc.uri.fsPath))));
