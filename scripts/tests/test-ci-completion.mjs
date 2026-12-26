@@ -11,7 +11,10 @@ import { hash, hashFile, readJson } from '../validation/io.mjs';
 const document = (kind, data) => ({ protocol: 'maestro.harmonyos.agent', schemaVersion: 1,
   kind, revision: 1, observedAt: new Date().toISOString(), data });
 
-async function fixture(t, parent = path.resolve('artifacts/ci-completion-tests')) {
+async function fixture(t, directory = 'artifacts/ci-completion-tests') {
+  // TEMP may use forward slashes on Windows. Compare native absolute paths
+  // before cleaning up the generated child directory.
+  const parent = path.resolve(directory);
   const root = path.join(parent, randomUUID());
   t.after(async () => {
     assert.equal(path.dirname(root), parent);
@@ -58,7 +61,7 @@ async function fixture(t, parent = path.resolve('artifacts/ci-completion-tests')
 }
 
 test('unknown execution with confirmed normal cleanup releases resources without changing the failure', async t => {
-  const f = await fixture(t, os.tmpdir()), before = await hashFile(f.resultPath);
+  const f = await fixture(t, os.tmpdir().split(path.sep).join('/') + '/'), before = await hashFile(f.resultPath);
   // A collector may reopen the attempt via its physical path after it was created under /tmp.
   const verified = await verifyState({ ...f.input, agentRoot: await fs.realpath(f.input.agentRoot) });
   assert.equal(verified.releaseConfirmed, true);

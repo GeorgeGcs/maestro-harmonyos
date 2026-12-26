@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { stepDurationMs, summarizeTransport, transportLimit, transportNotes } from '../step-diagnostics.mjs';
+
+const log = (...events) => events.map(line => `step=4 ${line}`).join('\r\n') + '\r\n';
+const request = 'input=1 kind=INPUT_TAP hdc=requested';
+const launch = 'kind=INPUT_TAP hdc=process_started callId=d3cfa0c9-8f29-4334-85c4-b90038755e97';
+const ack = 'input=1 kind=INPUT_TAP receipt=confirmed';
+const fallback = 'layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback';
+
+test('layout fallback confirms a read but never increments the tap counter', () => {
+  const counts = summarizeTransport(log(request, launch, ack, fallback,
+    'layout=1 hdc=ok route=fallback', 'layout=2 hdc=ok route=direct'), 4);
+  assert.deepEqual(counts, {
+    available: true, rpcOk: 0, rpcFailed: 1, hdcOk: 2, hdcFailed: 0, fallbackOk: 1, fallbackFailed: 0,
+    requested: 1, confirmed: 1, rejected: 0, unknown: 0, missing: 0, retryTaps: 0, omitted: 0, incomplete: false,
+  });
+  const notes = transportNotes(counts).join(' ');
+  assert.match(notes, /不会重发点击/);
+  assert.doesNotMatch(notes, /触发点击重试|效果成功/);
+});
+
+test('an unanswered command stays unconfirmed despite a successful layout or a process id', () => {
+  for (const event of ['layout=1 rpc=ok', 'layout=1 hdc=ok route=rpc_budget_too_small']) {
+    const counts = summarizeTransport(log(request, launch, event), 4);
+    assert.equal(counts.missing, 1);
+    assert.equal(counts.confirmed, 0);
+    assert.match(transportNotes(counts)[0], /重跑前请先核对/);
+  }
+});
+
+test('separates a remote failure from an unknown receipt and an explicit retry', () => {
+  const counts = summarizeTransport(log(request, 'input=1 kind=INPUT_TAP receipt=rejected', 'tap=retry reason=no_change',
+    'input=2 kind=INPUT_TAP hdc=requested', 'input=2 kind=INPUT_TAP receipt=unknown'));
+  assert.equal(counts.requested, 2);
+  assert.equal(counts.rejected, 1);
+  assert.equal(counts.missing, 0);
+  assert.equal(counts.unknown, 1);
+  assert.equal(counts.retryTaps, 1);
+  assert.match(transportNotes(counts).join(' '), /命令返回失败.*触发点击重试/);
+});
+
+test('truncated or unmatched records never promote a fallback or conceal unknowns', () => {
+  const cut = summarizeTransport(log('omitted=19', 'layout=1 hdc=ok route=fallback', 'input=1 kind=INPUT_TAP receipt=unknown'));
+  assert.equal(cut.incomplete, true);
+  assert.equal(cut.omitted, 19);
+  assert.equal(cut.unknown, 1);
+  assert.equal(cut.fallbackOk, 0);
+  assert.match(transportNotes(cut).join(' '), /省略了 19 条/);
+  const missing = summarizeTransport(log(fallback, 'layout=2 hdc=ok route=direct'));
+  assert.equal(missing.incomplete, true);
+  assert.equal(missing.fallbackOk, 0);
+  assert.equal(summarizeTransport(log(fallback, 'layout=1 hdc=failed route=fallback')).fallbackFailed, 1);
+  assert.equal(summarizeTransport(log(fallback.replace('policy=fallback', 'policy=required'))).incomplete, false);
+});
+
+test('foreign, duplicated or malformed evidence cannot be rendered as a confirmed command', () => {
+  for (const value of [log(request, ack).replace('step=4', 'step=6'), log(request, request),
+    log(request, ack, ack), log(request, ack.replace('_TAP', '_SWIPE')), log('layout=1 rpc=ok', 'layout=1 hdc=ok route=fallback'),
+    log('bogus receipt=confirmed'), log(request, ack).repeat(25), ' '.repeat(transportLimit + 1)]) {
+    const counts = summarizeTransport(value, 4);
+    assert.equal(counts.available, false);
+    assert.match(transportNotes(counts)[0], /无法确认/);
+  }
+  assert.equal(summarizeTransport(log(request, ack), 7).available, false);
+  assert.deepEqual(transportNotes(null), []);
+});
+
+test('timing requires a matching monotonic event pair, and distinguishes zero from missing data', () => {
+  const start = { event: 'stepStarted', stepId: 'id', flowExecutionId: 'flow', executionSequence: 0, elapsedNanos: 8 };
+  const end = { ...start, event: 'stepInterrupted', elapsedNanos: 123500008 };
+  assert.equal(stepDurationMs(start, end), 124);
+  assert.equal(stepDurationMs(start, { ...start, event: 'stepFinished' }), 0);
+  for (const invalid of [{ stepId: 'other' }, { flowExecutionId: 'other' }, { executionSequence: 2 },
+    { elapsedNanos: 1 }, { elapsedNanos: 1e19 }, { event: 'stepStarted' }]) {
+    assert.equal(stepDurationMs(start, { ...end, ...invalid }), null);
+  }
+  assert.equal(stepDurationMs(null, end), null);
+});

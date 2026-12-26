@@ -583,7 +583,7 @@ class Recorder implements vscode.Disposable {
     const legacy = this.session.state.replayFailure;
     const target = stepId ?? run?.failure;
     const selected = run?.progress.steps.find(step => step.id === target);
-    const { links, reason, elapsedMs, elementWaits, faultSummaries } = await replayEvidence(failure, target, stepId === undefined);
+    const { links, reason, elapsedMs, elementWaits, transportNotes, faultSummaries } = await replayEvidence(failure, target, stepId === undefined);
     const yaml = links.find(link => link.offset !== undefined);
     const log = links.find(link => link.label.startsWith('日志')) ?? links.find(link => link.label === '回放控制台日志');
     const [sourceBytes, previews, logPreview] = await Promise.all([
@@ -605,7 +605,7 @@ class Recorder implements vscode.Disposable {
     this.evidenceLinks = links;
     await this.panel?.webview.postMessage({ type: 'stepEvidence', request, source,
       stepLabel: selected ? `第 ${selected.sequence + 1} 步${selected.tryNo ? ` · 第 ${selected.tryNo} 次尝试` : ''}` : undefined,
-      reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined), elapsedMs, elementWaits, faultSummaries,
+      reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined), elapsedMs, elementWaits, transportNotes, faultSummaries,
       log: logPreview,
       ...previews,
       links: links.map(link => link.label) });
@@ -637,7 +637,7 @@ class Recorder implements vscode.Disposable {
   }
   private get exportableAttempt() {
     const run = this.run;
-    if (!run || run.active || run.status === '通过') return;
+    if (!run || run.active) return;
     return run.attempt;
   }
   private async exportEvidence(): Promise<void> {
@@ -650,9 +650,9 @@ class Recorder implements vscode.Disposable {
         throw new Error('本轮没有完整的证据清单，可从「打开本轮产物」查看原始日志。');
       }
       const destination = await vscode.window.showSaveDialog({
-        title: '导出本轮失败证据',
+        title: '导出本轮证据或运行摘要',
         defaultUri: vscode.Uri.file(path.join(attempt.artifactsDir, `maestro-evidence-${attempt.attemptId}.html`)),
-        filters: { HTML: ['html'], ZIP: ['zip'] },
+        filters: { HTML: ['html'], ZIP: ['zip'], 'CI 摘要': ['json'] },
       });
       if (!destination) return;
       if (destination.scheme !== 'file') throw new Error('请将证据包保存到本地文件。');
@@ -661,7 +661,7 @@ class Recorder implements vscode.Disposable {
       const { exportRunEvidence } = await import(pathToFileURL(file.fsPath).href);
       const report = await exportRunEvidence(attempt.attemptDir, destination.fsPath);
       this.output.appendLine(`已导出证据：${report}`);
-      void vscode.window.showInformationMessage('已导出本轮失败证据。');
+      void vscode.window.showInformationMessage(report.toLowerCase().endsWith('.json') ? '已导出本轮运行摘要。' : '已导出本轮证据。');
     } finally {
       this.exportingEvidence = false;
       this.render();
@@ -868,7 +868,8 @@ class Recorder implements vscode.Disposable {
 <p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
 <details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>
 <section id="stepEvidence" hidden aria-labelledby="evidenceHeading"><h3 id="evidenceHeading">步骤证据</h3><p id="evidenceReason"></p>
-<p id="evidenceTiming" hidden></p><ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul><pre id="evidenceSource" hidden></pre>
+<p id="evidenceTiming" hidden></p><ul id="evidenceTransport" aria-label="设备操作与取树" hidden></ul>
+<ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul><pre id="evidenceSource" hidden></pre>
 <div id="comparisonImages" class="gallery" role="group" aria-label="视觉断言对比" hidden></div><p id="comparisonNote" hidden></p>
 <div id="evidenceImages" class="gallery" hidden></div><pre id="evidenceLog" aria-label="日志末尾摘要" hidden></pre><div class="row" id="evidenceLinks"></div></section>
 <p id="runPreviewStatus" hidden>等待执行过程中的截图。</p><img id="runFrame" alt="最近一次运行截图" hidden></section>

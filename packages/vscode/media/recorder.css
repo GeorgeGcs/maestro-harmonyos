@@ -53,6 +53,7 @@ footer { margin-top: 16px; }
 #runSteps li { list-style: none; margin-bottom: 3px; }
 .runStep { text-align: left; }
 #stepEvidence { margin-top: 16px; overflow-wrap: anywhere; }
+#evidenceTransport { padding: 8px 10px 8px 26px; line-height: 1.55; border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-textBlockQuote-background); }
 #stepEvidence pre { white-space: pre-wrap; max-height: 14rem; overflow: auto; }
 #stepEvidence #evidenceSource { white-space: pre; overflow-x: auto; }
 .gallery:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-block: 12px; }

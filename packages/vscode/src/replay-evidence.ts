@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { object } from './protocol';
 
 export interface ReplayFailure {
@@ -23,6 +24,7 @@ export interface ReplayStepEvidence {
   reason?: string;
   elapsedMs?: number;
   elementWaits?: ElementWait[];
+  transportNotes?: string[];
   faultSummaries?: string[];
 }
 
@@ -165,7 +167,9 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
     }
     const traces = [...evidence, ...flowEvidence].filter(item => object(item) && item.kind === 'log' && item.state === 'available' &&
       typeof item.path === 'string' && path.posix.basename(item.path) === 'retry-trace.jsonl');
+    const diagnostics = await import(pathToFileURL(path.resolve(__dirname, '../evidence-report/scripts/step-diagnostics.mjs')).href);
     const checkedTraces = new Set<string>();
+    let sequence: number | undefined;
     for (const trace of traces) {
       if (!object(trace) || typeof trace.sha256 !== 'string') continue;
       const file = await localFile(root, trace.path);
@@ -194,11 +198,9 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       }
       const starts = events.filter(event => object(event) && event.event === 'stepStarted' &&
         event.flowExecutionId === header.flowExecutionId && event.stepId === target);
-      if (object(step) && starts.length === 1 && object(starts[0]) && starts[0].executionSequence === step.executionSequence &&
-          typeof starts[0].elapsedNanos === 'number' && typeof step.elapsedNanos === 'number' &&
-          Number.isSafeInteger(starts[0].elapsedNanos) && Number.isSafeInteger(step.elapsedNanos) &&
-          starts[0].elapsedNanos >= 0 && step.elapsedNanos >= starts[0].elapsedNanos) {
-        details.elapsedMs = Math.round((step.elapsedNanos - starts[0].elapsedNanos) / 1000000);
+      if (object(step) && typeof step.executionSequence === 'number') {
+        sequence = step.executionSequence;
+        if (starts.length === 1) details.elapsedMs = diagnostics.stepDurationMs(starts[0], step) ?? undefined;
       }
       if (!object(step) || typeof step.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(step.sourceSha256) ||
           typeof step.sourceOffset !== 'number' || !Number.isSafeInteger(step.sourceOffset) || step.sourceOffset < 0 ||
@@ -212,6 +214,16 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       const label = step.outcome === 'Failed' ? '跳到失败 YAML' : '跳到执行 YAML';
       links.unshift({ label: `${label}（第 ${line} 行）`, file: source, offset: step.sourceOffset, sha256: step.sourceSha256 });
       break;
+    }
+    const channels = links.filter(link => path.basename(link.file) === `transport-${target}.log`);
+    if (channels.length) {
+      const [channel] = channels;
+      const bytes = await boundedRead(channel.file, diagnostics.transportLimit).catch(() => undefined);
+      const verified = channels.every(link => link.file === channel.file && link.sha256 === channel.sha256) &&
+        bytes && replayFileHash(bytes) === channel.sha256;
+      details.transportNotes = verified
+        ? diagnostics.transportNotes(diagnostics.summarizeTransport(bytes.toString('utf8'), sequence))
+        : ['通道日志无法核验。请检查文件和索引，重跑前先核对设备状态。'];
     }
   } catch { /* Keep the console and any independently resolved evidence on partial output. */ }
   return details;

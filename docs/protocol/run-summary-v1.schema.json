@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:maestro:harmonyos:run-summary:1",
+  "title": "Maestro HarmonyOS run summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "schemaVersion", "runId", "attemptId", "status", "cleanup", "failedStepId", "firstFailedStepId", "firstUnconfirmedStepId", "slowestStepId", "totals", "steps"],
+  "properties": {
+    "kind": { "const": "maestro.harmonyos.run-summary" },
+    "schemaVersion": { "const": 1 },
+    "runId": { "$ref": "#/$defs/id" },
+    "attemptId": { "$ref": "#/$defs/id" },
+    "status": { "enum": ["passed", "failed", "blocked", "cancelled", "unknown"] },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "errorCount"],
+      "properties": {
+        "state": { "enum": ["not_started", "in_progress", "complete", "failed", "unknown"] },
+        "errorCount": { "$ref": "#/$defs/count" }
+      }
+    },
+    "failedStepId": { "$ref": "#/$defs/link" },
+    "firstFailedStepId": { "$ref": "#/$defs/link" },
+    "firstUnconfirmedStepId": { "$ref": "#/$defs/link" },
+    "slowestStepId": { "$ref": "#/$defs/link" },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps", "timed", "failed", "unconfirmed", "visual", "transport", "incomplete", "rpcOk", "rpcFailed", "hdcOk", "hdcFailed", "fallbackOk", "fallbackFailed", "requested", "confirmed", "rejected", "unknown", "missing", "retryTaps"],
+      "patternProperties": {
+        "^(steps|timed|failed|unconfirmed|visual|transport|incomplete)$": { "$ref": "#/$defs/count" },
+        "^(rpcOk|rpcFailed|hdcOk|hdcFailed|fallbackOk|fallbackFailed|requested|confirmed|rejected|unknown|missing|retryTaps)$": { "$ref": "#/$defs/nullableCount" }
+      }
+    },
+    "steps": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "nullableCount": { "type": ["integer", "null"], "minimum": 0 },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+    "link": { "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stepId", "sequence", "command", "line", "status", "retry", "elapsedMs", "waitUnsatisfied", "comparisons", "transport"],
+      "properties": {
+        "stepId": { "$ref": "#/$defs/id" },
+        "sequence": { "$ref": "#/$defs/nullableCount" },
+        "command": { "type": ["string", "null"], "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "status": { "enum": ["passed", "failed", "skipped", "blocked", "cancelled", "unknown"] },
+        "retry": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "elapsedMs": { "$ref": "#/$defs/nullableCount" },
+        "waitUnsatisfied": { "type": "boolean" },
+        "comparisons": { "$ref": "#/$defs/count" },
+        "transport": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "required": ["available", "incomplete"], "properties": { "available": { "const": false }, "incomplete": { "const": true } }, "additionalProperties": false },
+            { "$ref": "#/$defs/transport" }
+          ]
+        }
+      }
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "rpcOk", "rpcFailed", "hdcOk", "hdcFailed", "fallbackOk", "fallbackFailed", "requested", "confirmed", "rejected", "unknown", "missing", "retryTaps", "omitted", "incomplete"],
+      "properties": {
+        "available": { "const": true },
+        "incomplete": { "type": "boolean" }
+      },
+      "patternProperties": {
+        "^(rpcOk|rpcFailed|hdcOk|hdcFailed|fallbackOk|fallbackFailed|requested|confirmed|rejected|unknown|missing|retryTaps|omitted)$": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

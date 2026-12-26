@@ -7,11 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { buildEvidenceReport, exportRunEvidence, verifyZipTooling } from '../export-run-evidence.mjs';
+import { buildEvidenceReport, buildEvidenceSummary, exportRunEvidence, verifyZipTooling } from '../export-run-evidence.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false, screenshots = [],
+  timed = false, reversed = false, recovered = false, channel = 'step=4 input=1 kind=INPUT_TAP receipt=unknown',
   resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
   const directory = await fs.mkdtemp(path.join(temp, 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -32,20 +33,23 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
   const trace = await write('retry-trace.jsonl', [
     { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: traceVersion, event: 'traceStarted', runId,
       attemptId: foreignTrace ? randomUUID() : attemptId, flowExecutionId },
-    ...ids.map((stepId, index) => ({ event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + 3,
+    ...ids.flatMap((stepId, index) => [
+      ...(timed ? [{ event: 'stepStarted', stepId, flowExecutionId, executionSequence: index + 3, elapsedNanos: index * 1e9 }] : []),
+      { event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + 3,
+      elapsedNanos: index * 1e9 + (index ? 160 : 420) * 1e6,
       commandName: syntheticFirstStep && index === 0 ? 'DefineVariablesCommand' : 'AssertConditionCommand',
       retryContext: [{ tryNo: index + 1 }], sourcePath: source.path, sourceSha256: source.sha256,
-      sourceOffset: yaml.indexOf('- assertVisible') })),
+      sourceOffset: yaml.indexOf('- assertVisible') }]),
   ].map(value => JSON.stringify(value)).join('\n') + '\n');
   const entries = [];
   for (const [i, stepId] of ids.entries()) {
     const log = await write(`step-${i + 1}.log`, `log for ${stepId}`);
-    entries.push({ stepId, status: cleanupErrors.length ? 'passed' : 'failed',
+    entries.push({ stepId, status: cleanupErrors.length || (recovered && i) ? 'passed' : 'failed',
       source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand' },
       error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
       evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
-    if (i && !recorder) entries[i].evidence.push({
-      ...await write(`transport-${stepId}.log`, 'step=4 input=1 kind=INPUT_TAP receipt=unknown'),
+    if (i && !recorder && channel) entries[i].evidence.push({
+      ...await write(`transport-${stepId}.log`, channel),
       kind: 'log', state: 'available', phase: 'after',
     });
     for (const { name, ...overrides } of screenshots[i] ?? []) {
@@ -53,14 +57,103 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
       entries[i].evidence.push({ ...link, kind: 'screenshot', state: 'available', phase: 'failure', ...overrides });
     }
   }
+  if (reversed) entries.reverse();
   const index = await write('evidence-index.json', json('evidenceIndex', { entries }));
-  const result = await write('result.json', json('runResult', { status: cleanupErrors.length ? 'passed' : 'failed',
+  const result = await write('result.json', json('runResult', { status: cleanupErrors.length || recovered ? 'passed' : 'failed',
     cleanup: { state: 'unknown', errors: cleanupErrors }, flow: recorder ? { path: source.path, sha256: resultFlowHash ?? source.sha256 } : null,
-    failedStepId: cleanupErrors.length ? null : ids[1], artifacts: { baseDir: 'unavailable-on-this-host', evidenceIndexPath: index.path } }));
+    failedStepId: cleanupErrors.length || recovered ? null : ids[1], artifacts: { baseDir: 'unavailable-on-this-host', evidenceIndexPath: index.path } }));
   const files = recorder && manifestFlow ? [index, result, source] : [index, result];
   await write('agent-manifest.json', JSON.stringify({ schemaVersion: 1, ...identity, files }));
   return { attempt, ids };
 }
+
+test('summary distinguishes the first failed try, the final outcome and cleanup', async t => {
+  const { attempt, ids } = await fixture(t, { timed: true, reversed: true, recovered: true,
+    channel: 'step=4 layout=1 rpc=failed reason=rpc_timeout policy=fallback\nstep=4 layout=1 hdc=ok route=fallback' });
+  const summary = await buildEvidenceSummary(attempt);
+  assert.equal(summary.status, 'passed');
+  assert.equal(summary.cleanup.state, 'unknown');
+  assert.equal(summary.firstFailedStepId, ids[0]);
+  assert.equal(summary.failedStepId, null);
+  assert.equal(summary.slowestStepId, ids[0]);
+  assert.equal(summary.firstUnconfirmedStepId, null);
+  assert.equal(summary.totals.fallbackOk, 1);
+  assert.equal(summary.totals.requested, 0);
+  assert.equal(summary.steps[0].command, 'assertVisible');
+  assert.equal(summary.steps[0].line, 3);
+  assert.deepEqual(summary.steps.map(step => [step.stepId, step.elapsedMs, step.retry]), [[ids[0], 420, [1]], [ids[1], 160, [2]]]);
+  const html = await buildEvidenceReport(attempt);
+  assert.ok(html.includes(`href="#${ids[0]}">首次失败`));
+  assert.ok(html.includes(`href="#${ids[0]}">最慢步骤 · 420 ms`));
+  assert.ok(html.includes(`href="#${ids[1]}">取树回退`));
+});
+
+test('the CI file contains counts and step IDs without log, source or device content', async t => {
+  const { attempt, ids } = await fixture(t, { cleanupErrors: [{ code: 'CLOSE', message: 'private-serial' }] });
+  const output = path.join(attempt, 'summary.json');
+  await exportRunEvidence(attempt, output, () => assert.fail('JSON must work without zip tooling'));
+  const text = await fs.readFile(output, 'utf8');
+  assert.doesNotMatch(text, /unavailable-on-this-host|private-serial|console|script|INPUT_TAP|\.yaml|demo\.test|log for/);
+  const summary = JSON.parse(text);
+  assert.equal(summary.cleanup.errorCount, 1);
+  assert.equal(summary.firstUnconfirmedStepId, ids[1]);
+  assert.equal(summary.totals.unknown, 1);
+  assert.equal(summary.slowestStepId, null);
+  assert.deepEqual(summary.steps.map(step => step.elapsedMs), [null, null]);
+  await assert.rejects(exportRunEvidence(attempt, output), { code: 'EEXIST' });
+  assert.equal(await fs.readFile(output, 'utf8'), text);
+});
+
+test('a stale channel or missing transport data is not counted as zero successful commands', async t => {
+  for (const channel of [null, 'step=5 input=1 kind=INPUT_TAP receipt=confirmed']) {
+    const { attempt, ids } = await fixture(t, { channel, traceVersion: 1 });
+    const summary = await buildEvidenceSummary(attempt);
+    assert.equal(summary.totals.confirmed, null);
+    assert.equal(summary.firstUnconfirmedStepId, channel ? ids[1] : null);
+    assert.equal(summary.totals.incomplete, channel ? 1 : 0);
+  }
+});
+
+test('the compact format verifies its attachments before publishing any output', async t => {
+  const name = 'assert-screenshot/step-005-assertScreenshot-diff.png';
+  const { attempt, ids } = await fixture(t, { screenshots: [[{ name }]] });
+  const output = path.join(attempt, 'report.json');
+  const summary = await buildEvidenceSummary(attempt);
+  assert.equal(summary.totals.visual, 1);
+  assert.ok((await buildEvidenceReport(attempt)).includes(`href="#${ids[0]}">查看截图比对`));
+  await fs.appendFile(path.join(attempt, name), 'tamper');
+  await assert.rejects(exportRunEvidence(attempt, output), /Evidence hash differs/);
+  await assert.rejects(fs.access(output), { code: 'ENOENT' });
+});
+
+test('the summary schema accepts complete, absent and unusable logs and rejects added free text', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-summary-schema-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  for (const [i, channel] of [null, 'step=4 layout=1 rpc=ok', 'step=5 layout=2 rpc=ok'].entries()) {
+    const { attempt } = await fixture(t, { channel, timed: true });
+    await exportRunEvidence(attempt, path.join(directory, i + '.json'));
+  }
+  const schema = fileURLToPath(new URL('../../docs/protocol/run-summary-v1.schema.json', import.meta.url));
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    'foreach ($file in Get-ChildItem -LiteralPath $env:SUMMARY_FIXTURES -Filter *.json) {',
+    '$text = Get-Content -Raw -LiteralPath $file.FullName',
+    'if (!(Test-Json -Json $text -SchemaFile $env:SUMMARY_SCHEMA)) { exit 1 }',
+    '$record = $text | ConvertFrom-Json -AsHashtable',
+    '$record.steps[0].deviceId = "private"',
+    'if (Test-Json -Json ($record | ConvertTo-Json -Depth 12) -SchemaFile $env:SUMMARY_SCHEMA -ErrorAction SilentlyContinue) { exit 2 }',
+    '}',
+  ].join('\n');
+  const shell = process.env.TEST_POWERSHELL_PATH || 'pwsh';
+  try {
+    await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+      windowsHide: true, env: { ...process.env, SUMMARY_SCHEMA: schema, SUMMARY_FIXTURES: directory },
+    });
+  } catch (error) {
+    if (error.code === 'ENOENT' && !process.env.TEST_POWERSHELL_PATH) return t.skip('Schema tests require PowerShell 7');
+    throw error;
+  }
+});
 
 test('renders each retry with its own evidence and keeps unknown cleanup visible', async t => {
   const { attempt, ids } = await fixture(t);
@@ -298,12 +391,19 @@ test('a single step budgets each image before base64 conversion and counts the c
   const manifest = JSON.parse(await fs.readFile(manifestFile));
   manifest.files.find(file => file.path === 'evidence-index.json').sha256 = hash(raw);
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
+  // Leave exactly one byte too little for the second image. Changes to the
+  // navigation or the size of UTF-8 labels must not move the test boundary.
+  const complete = await buildEvidenceReport(attempt);
+  const encoded = image.toString('base64');
+  const second = complete.lastIndexOf(encoded);
+  assert.ok(complete.indexOf(encoded) >= 0 && second > complete.indexOf(encoded));
+  const maxOutputBytes = Buffer.byteLength(complete.slice(0, second)) + encoded.length - 1;
   let encodings = 0;
   const toString = Buffer.prototype.toString;
   t.mock.method(Buffer.prototype,'toString',function (...args) {
     if (args[0] === 'base64') encodings++;
     return toString.apply(this,args);
   });
-  await assert.rejects(buildEvidenceReport(attempt, {maxOutputBytes: 11000}), /limit/);
+  await assert.rejects(buildEvidenceReport(attempt, { maxOutputBytes }), /limit/);
   assert.equal(encodings, 1);
 });

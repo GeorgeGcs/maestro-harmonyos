@@ -12,8 +12,11 @@ export async function run(): Promise<void> {
   assert.equal(path.relative(extension.extensionPath, process.env.MAESTRO_TEST_PACKAGED_EXTENSION!), '');
   await extension.activate();
   const exporter = path.join(extension.extensionPath, 'dist', 'evidence-report', 'scripts', 'export-run-evidence.mjs');
-  const { exportRunEvidence } = await import(pathToFileURL(exporter).href);
+  const { exportRunEvidence, buildEvidenceSummary } = await import(pathToFileURL(exporter).href);
   assert.equal(typeof exportRunEvidence, 'function');
+  assert.equal(typeof buildEvidenceSummary, 'function');
+  const diagnostics = await import(pathToFileURL(path.join(path.dirname(exporter), 'step-diagnostics.mjs')).href);
+  assert.equal(diagnostics.summarizeTransport('step=2 input=1 kind=INPUT_TAP hdc=requested', 2).missing, 1);
   console.log('PASS: the installed offline exporter loads all bundled modules.');
   const { assertSavedFlowInputs }: { assertSavedFlowInputs: typeof savedFlowCheck } =
     require(path.join(extension.extensionPath, extension.packageJSON.main));

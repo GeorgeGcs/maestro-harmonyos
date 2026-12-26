@@ -104,6 +104,7 @@ export async function preflight(options, environment = process.env) {
     config.gradle = await file(path.join(options.gradleHome, 'lib/gradle-launcher-8.13.jar'));
     config.gradleUserHome = path.resolve(options.gradleUserHome ?? path.join(project, '.gradle-user-home'));
     config.simulatorCache = path.resolve(options.simulatorCache);
+    await file(path.join(project, 'host-tests/build.gradle.kts'));
     config.upstream = path.join(project, '.upstream/maestro');
     await file(path.join(config.upstream, 'settings.gradle.kts'));
     const spec = JSON.parse(await fs.readFile(path.join(project, 'upstream.lock.json'), 'utf8'));
@@ -135,6 +136,10 @@ export async function plans(config, output) {
   const nodeTests = (group, id, files, cwd = p) => add(group, id, config.node, ['--test', '--test-reporter=tap', '--test-concurrency=1', ...files], 'tap', cwd);
   for (const group of config.groups) {
     if (group === 'Jvm') {
+      // The standalone project compiles a subset of the driver's sources
+      // without the transitive classpath of the full Maestro build.
+      add(group, 'standalone-test-classes', config.java, ['-cp', config.gradle, 'org.gradle.launcher.GradleMain',
+        '-p', path.join(p, 'host-tests'), 'testClasses', '--offline', '--no-daemon', '--no-build-cache', '--console=plain']);
       add(group, 'jvm', config.java, ['-Dmaestro.harmonyosRepository=' + p, '-Dmaestro.simulatorCache=' + config.simulatorCache,
         '-cp', config.gradle, 'org.gradle.launcher.GradleMain', '-p', config.upstream, '-I', path.join(p, 'scripts/gradle/simulator-cache.init.gradle'),
         '-I', path.join(p, 'scripts/gradle/host-test-rerun.init.gradle'),
@@ -170,6 +175,7 @@ export async function plans(config, output) {
         '-BlockedResponsePath', path.join(output, 'schema-blocked.stdout.log'), '-RequireProductionEvidence']);
     } else if (group === 'VSCode' || group === 'ExtensionHost') {
       add(group, group.toLowerCase() + '-compile', config.node, [config.tsc, '-p', config.extension]);
+      add(group, group.toLowerCase() + '-evidence', config.node, [path.join(config.extension, 'copy-evidence-exporter.mjs')]);
       if (group === 'VSCode') nodeTests(group, 'vscode-unit', ['dist/test/*.test.js'], config.extension);
       else add(group, 'extension-host', config.node, [path.join(config.extension, 'dist/test/runExtension.js')], 'command', config.extension);
     }

@@ -46,6 +46,14 @@ test('zero tests, silent skips, cancellation and missing summaries cannot pass',
   assert.throws(() => tapCounts(tap() + '# tests 3\n'));
   assert.throws(() => tapCounts('ok 1 - empty summary'));
 });
+test('a clean editor build stages the shared evidence reader before running tests', async () => {
+  for (const group of ['VSCode', 'ExtensionHost']) {
+    const plan = await plans({ groups: [group], project: '.', extension: 'extension', node: 'node', tsc: 'tsc' }, 'output');
+    assert.equal(plan[0].args[0], 'tsc');
+    assert.equal(path.basename(plan[1].args[0]), 'copy-evidence-exporter.mjs');
+    assert.ok(['vscode-unit', 'extension-host'].includes(plan[2].id));
+  }
+});
 test('CI fixture state must be outside the checkout, including mixed-case paths', () => {
   const project = path.resolve('fixture-checkout');
   assert.throws(() => externalTemp(project, project));
@@ -61,20 +69,25 @@ test('schema plan requires actual producer and blocked CLI evidence, JVM include
   const config = { project: process.cwd(), groups: ['Jvm', 'Schemas'], java: 'java-fixture', cli: 'cli-fixture',
     bash: 'bash-fixture', powershell: 'powershell-fixture', upstream: 'upstream-fixture', gradle: 'gradle-fixture', simulatorCache: 'cache-fixture' };
   const plan = await plans(config, path.resolve('output-fixture'));
-  assert.ok(plan[0].args.includes('maestro.cli.session.*'));
-  assert.ok(plan[0].args.includes('*ScreenRecordingOutputTest'));
-  assert.ok(plan[0].args.includes('*ArtifactsGeneratorTest'));
-  assert.ok(plan[0].args.includes('*OrchestraListenerDispatchTest'));
-  assert.ok(plan[0].args.includes('maestro.orchestra.AssertScreenshotMatchTest'));
-  assert.ok(plan[0].args.includes('maestro.orchestra.debug.ArtifactCollectorTest'));
-  assert.ok(plan[0].args.includes('maestro.orchestra.workspace.*'));
-  assert.ok(plan[0].args.includes('maestro.cli.command.TestCommandTest'));
+  const [standalone, full] = plan;
+  assert.equal(standalone.id, 'standalone-test-classes');
+  assert.ok(standalone.args.includes(path.join(config.project, 'host-tests')));
+  assert.ok(standalone.args.includes('testClasses') && standalone.args.includes('--offline'));
+  assert.equal(full.id, 'jvm');
+  assert.ok(full.args.includes('maestro.cli.session.*'));
+  assert.ok(full.args.includes('*ScreenRecordingOutputTest'));
+  assert.ok(full.args.includes('*ArtifactsGeneratorTest'));
+  assert.ok(full.args.includes('*OrchestraListenerDispatchTest'));
+  assert.ok(full.args.includes('maestro.orchestra.AssertScreenshotMatchTest'));
+  assert.ok(full.args.includes('maestro.orchestra.debug.ArtifactCollectorTest'));
+  assert.ok(full.args.includes('maestro.orchestra.workspace.*'));
+  assert.ok(full.args.includes('maestro.cli.command.TestCommandTest'));
   const check = plan.find(step => step.id === 'test-flow-check');
   assert.ok(check.args.includes('cli-fixture') && check.args.includes('java-fixture'));
-  assert.ok(plan[0].args.some(arg => arg.endsWith('host-test-rerun.init.gradle')));
-  assert.equal(plan[0].timeoutMs, 1800000);
+  assert.ok(full.args.some(arg => arg.endsWith('host-test-rerun.init.gradle')));
+  assert.equal(full.timeoutMs, 1800000);
   assert.equal(plan.find(step => step.id === 'schema-producer').timeoutMs, 600000);
-  assert.ok(plan[0].args.includes('--offline'));
+  assert.ok(full.args.includes('--offline'));
   const blocked = plan.find(step => step.id === 'schema-blocked');
   assert.equal(blocked.expectedExitCode, 1); assert.ok(blocked.args.includes('android'));
   assert.ok(plan.at(-1).args.includes('-RequireProductionEvidence'));

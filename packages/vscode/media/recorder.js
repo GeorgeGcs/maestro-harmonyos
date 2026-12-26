@@ -176,6 +176,14 @@
       const timing = element('evidenceTiming');
       timing.hidden = !Number.isSafeInteger(evidence.elapsedMs);
       timing.textContent = timing.hidden ? '' : `步骤耗时 ${(evidence.elapsedMs / 1000).toFixed(2)} 秒`;
+      const channel = element('evidenceTransport');
+      channel.replaceChildren();
+      for (const note of evidence.transportNotes || []) {
+        const item = document.createElement('li');
+        item.textContent = note;
+        channel.append(item);
+      }
+      channel.hidden = !channel.childElementCount;
       const waits = element('evidenceWaits');
       waits.replaceChildren();
       for (const wait of evidence.elementWaits || []) {

@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.1.9 的附件名为 `maestro-harmonyos-recorder-0.1.9.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.2.0 的附件名为 `maestro-harmonyos-recorder-0.2.0.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 打开本地项目并信任工作区，在设置中配置：
 
@@ -79,9 +79,11 @@
 2. 面板显示主 Flow、子 Flow 和最近步骤。编辑器跟随正在运行的 YAML 行。同一子 Flow 多次执行时按步骤编号区分；重试中的步骤显示尝试次数。
 3. 运行结束后，点击步骤可查看本次执行的 YAML、执行前和执行后画面。点击失败步骤或 **查看失败证据**，可同时查看失败时画面、错误信息、日志末尾和原文件入口。可见性断言还会显示等待条件、实际耗时和生效的查询预算。重试共用同一 YAML 行，截图和等待记录各归自己的尝试。
 
-4. 失败后可在同一区域点击 **导出证据包**，用新文件名保存本轮的离线 HTML 或 ZIP。HTML 可直接打开，ZIP 解压后打开 `index.html`。ZIP 打包使用 PowerShell 7。导出会核对本轮证据清单和文件校验值。
+4. 回放结束后，有完整清单的运行可以点击 **导出证据包**，选择 HTML、ZIP 或 JSON。HTML 可以跳到首次失败、通道回退或最慢步骤，ZIP 解压后打开 `index.html`。JSON 只含运行标识、状态、命令名、行号和统计数据。请使用新文件名。打包 ZIP 需要 PowerShell 7。
 5. 点 **停止任务** 后，插件最多等 45 秒让已就绪的 CLI 停止并收尾。到期会请求终止本轮本机进程，并将设备释放标为未确认。面板提示设备已释放后，可用 **重跑** 沿用上次的路径、设备和参数。回放读取磁盘文件，请先保存本次要用的 YAML 和脚本。
 6. 需要看设备画面时勾选 **预览设备画面**。面板优先使用 Flow 已取得的截图，空闲时也能采样，两帧至少间隔两秒。面板隐藏时暂停预览。
+
+在步骤里可以分别看到设备操作回执和控件树的读取记录。RPC 失败后换 HDC 取树，不会因此再点一次。若回执未知或日志无法核对，重跑前请检查应用，尤其是提交、支付一类操作。早期 CLI 没有这类记录时，仍可查看已保存的截图、YAML 和日志。
 
 设备返回的应用崩溃、卡死事件会显示在 **查看失败证据** 中，并链接到包含系统详情的报告。能够核对到某次步骤执行的事件也会出现在该步骤证据里。面板会分别显示原始步骤错误和系统故障。
 

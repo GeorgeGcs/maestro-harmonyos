@@ -1,5 +1,9 @@
 # 文档图片来源
 
+## 运行报告中的步骤导航
+
+`run-navigation.png` 截自 v0.2.0 的离线 HTML 报告。使用 [2026 年 12 月 23 日 API 26 平板断连测试](../progress/2026-12-23-rpc-disconnect.md)的原始证据重新导出，在 Edge 中截取步骤导航区域。耗时和次数沿用当时的记录。
+
 ## HMOS 代码工坊实测截图
 
 `hmos-code-lab-input-tablet.png` 与 `hmos-code-lab-dialog-tablet.png` 来自 2026-11-03 平板测试的 `takeScreenshot` 步骤，分别记录输入 `maestro-hmos` 和系统弹窗展开时的页面。图片按原字节复制，没有裁剪或修改。

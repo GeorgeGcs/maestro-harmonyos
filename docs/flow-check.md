@@ -2,13 +2,13 @@
 
 假设用例先点击“提交”，再比较结果页与 `approved.png`。如果基准图没放进工作区，点击以后才发现问题，重跑之前就得先查这笔提交到底有没有成功。这里把可以在电脑上确定的错误提前处理。
 
-本页适用于含 `harmonyos-check` 的源码构建。已发行的 v0.1.9 仍使用原有 `check-syntax`。
+本页适用于 v0.2.0 和含 `harmonyos-check` 的源码构建。v0.1.9 仍使用原有 `check-syntax`。
 
 [查看验证记录和三张对照图](progress/2026-12-23-flow-check-visual.md)。同一个“组件”页签在切换前后都能按文字找到，视觉断言还能识别选中状态的变化。
 
 ## 同一个 Flow，三种检查
 
-在仓库根目录执行下面几条命令。使用独立安装的开发版 CLI 时，将 `$cli` 改为该分发目录内的启动脚本。
+在仓库根目录执行下面几条命令。使用独立安装的 v0.2.0 CLI 时，将 `$cli` 改为该分发目录内的启动脚本。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'

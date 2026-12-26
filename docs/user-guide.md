@@ -163,7 +163,7 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ### 1. 安装扩展
 
-使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.1.9.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.0.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 需要体验 `main` 中尚未发布的插件改动时，在仓库根目录执行：
 
@@ -294,7 +294,7 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 ### 一次点击会不会执行两遍
 
-使用含步骤通道日志的源码构建时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。下面是 [API 26 平板断连实测](progress/2026-12-23-rpc-disconnect.md)中的关键记录。
+使用 v0.2.0 的 CLI 和插件时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。下面是 [API 26 平板断连实测](progress/2026-12-23-rpc-disconnect.md)中的关键记录。
 
 ```text
 step=4 input=1 kind=INPUT_TAP hdc=requested
@@ -321,7 +321,7 @@ step=4 layout=1 hdc=ok route=fallback
 
 单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。它不保证子 Flow、脚本、媒体或截图基准可用。
 
-使用开发版 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
+使用 v0.2.0 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
 
 ## 首次运行预检
 
@@ -342,14 +342,24 @@ VS Code 中用 **HarmonyOS: 检查运行环境** 运行同一协议的设备检�
 
 ## 离线查看运行证据
 
-传入 CLI 生成的 `runs/<runId>/<attemptId>` 目录，可以生成一个 HTML 或一个包含 `index.html` 的 ZIP。ZIP 打包需要 PowerShell 7。接收方解压后打开 HTML 即可浏览，无需连接设备或安装编辑器。
+在 VS Code 运行已保存的 YAML 后，可以点击 **导出证据包**。已结束且有完整证据清单的运行都可以导出。选择 HTML 可直接打开，ZIP 解压后打开 `index.html`，JSON 适合在流水线里提取数字。打包 ZIP 需要 PowerShell 7。导出不会连接设备或执行用例。
+
+也可从主仓根目录或便携包的 `source` 目录执行下列命令。将路径换成本次运行中含 `agent-manifest.json` 的尝试目录。每条命令选择一个新文件名，已有文件会保留。
 
 ```powershell
-node scripts/export-run-evidence.mjs --attempt ./artifacts/agent/runs/RUN_ID/ATTEMPT_ID `
-  --output ./failed-run.zip
+$attempt = './artifacts/agent/runs/RUN_ID/ATTEMPT_ID'
+node scripts/export-run-evidence.mjs --attempt $attempt --output ./run.html
+node scripts/export-run-evidence.mjs --attempt $attempt --output ./run.json
 ```
 
-报告按步骤实例显示对应的尝试、YAML 行和上下文、截图及日志末尾，分别显示原始执行结果与设备清理状态。导出会核对运行标识、产物清单和所展示文件的 SHA-256。被截断的报告不会作为成功导出。生成物是排查入口，完整日志、录像和原生 JUnit 仍在原产物中。对外分享前核对其中的截图、日志和 YAML 是否包含测试数据。
+### 看报告时先查哪一步
+
+- **看执行结果和设备清理。** 用例通过仍可能没有完成清理。是否能继续使用设备，请以会话核验结果为准。
+- **先查首次失败。** 如果最终通过，展开失败过的那次尝试，核对它的源码行、等待时间、画面和日志。重试在同一行执行，仍可按不同 `stepId` 分开查看。截图尺寸不同可能只有两张原图。
+- **点“核对设备动作”。** 未收到命令回执时，先确认应用里的操作是否生效。点击“取树回退”可查从 RPC 切到 HDC 的步骤。只有同一次取树的 RPC 失败和 HDC 成功都能对应起来，才计一次回退成功。
+- **看最慢步骤。** 条形长度按本轮最长耗时换算。步骤的开始和结束必须属于同一次执行。缺少计时的步骤显示“—”。父步骤可能已经包含子步骤耗时，不要把这一列相加当成整轮耗时。
+
+导出时核对尝试目录、运行标识和所用文件的 SHA-256。校验失败不会留下半份报告。HTML 含 YAML 片段、截图和日志，对外分享前请核对测试数据。完整日志、录像和 JUnit 仍保留在原目录。JSON 字段和示例见[流水线运行摘要](ci.md#运行摘要)。
 
 ## 准备签名 HAP
 

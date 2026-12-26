@@ -181,6 +181,10 @@ Node 核验器及 PowerShell CI 核销入口校验同一条证据链，区分“
 
 成功摘要必须同时看到 `passed=true`、`prototypeOnly=true`、`actualSessionReleased=false`。原始设备标识、脚本、布局信息及逐条应答保存在本地忽略目录，公开文档仅记录范围与结果。
 
+## 复跑主机兼容性检查
+
+运行 `scripts/test-host-suite.ps1 -Group Recovery` 时，`-CliDirectory` 指向待测分发，`-OriginalCliDirectory` 指向引入占用记录版本 3 之前留存的原始 CLI。测试会用旧读者打开新格式，检查它是否拒绝接管。v0.1.9 已能识别这种记录，不能用作这条反向兼容测试的旧读者。请保持原始分发不变，避免混用不同版本的 JAR。
+
 ## v0.1.3 恢复日志兼容性复核（2026-11-19）
 
 冻结分发 v0.1.3 / 83b403bc 的 HarmonyOSRecoveryJournal 类 SHA-256 为 `c671426296337ffa05e557969e6ae1900bc6f503ae0a4d972d1450ab22ff7f10`。该类此前未登记在恢复入口与 Node 核验器的支持清单中，正式入口在设备派发前拒绝。

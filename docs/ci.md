@@ -11,7 +11,33 @@
 3. 用本次构建的 CLI 调用 `run-device-suite.ps1` 运行固定的 Flow。
 4. 用 `collect-artifacts.mjs` 收集本次 JUnit、截图和作业结果。核对 `state=released` 与 `resolution.releaseConfirmed=true`，再关闭专用模拟器，确认实例、HDC 端口和目标均已退出。作业取消或超时时，按[平台联调检查](#移植到其他-ci-平台)核对持久设备状态。
 
-需要把一次失败交给其他人排查时，对已结束的 `runs/<runId>/<attemptId>` 执行 [离线证据导出](user-guide.md#离线查看运行证据)。HTML 或 ZIP 可作为同一 CI 作业的附加产物。原生退出码、JUnit 和设备释放核验仍由设备作业记录。
+作业结束后可以导出[离线证据](user-guide.md#离线查看运行证据)。HTML 和 ZIP 供人查看，JSON 可交给流水线展示。
+
+### 运行摘要
+
+把 `$attempt` 指向有 `agent-manifest.json` 的那一次尝试。在主仓根目录或便携包的 `source` 目录执行。流水线中请单独保存设备作业原有退出码，避免后续导出成功覆盖测试失败。
+
+```powershell
+$attempt = './artifacts/agent/runs/RUN_ID/ATTEMPT_ID'
+node scripts/export-run-evidence.mjs --attempt $attempt --output ./run-summary.json
+if ($LASTEXITCODE -ne 0) { throw '无法核验本次运行的证据' }
+$run = Get-Content -Raw ./run-summary.json | ConvertFrom-Json
+$run | Select-Object status, firstFailedStepId, firstUnconfirmedStepId, slowestStepId
+$run.cleanup
+$run.totals
+```
+
+[字段定义](protocol/run-summary-v1.schema.json)适用于 `kind=maestro.harmonyos.run-summary`、`schemaVersion=1`。每个文件只描述一次尝试。导出成功表示所用证据已通过校验。测试是否通过、设备能否再次使用，还要核对原生退出码、JUnit、清理凭据和会话状态。
+
+| 核对项 | 读法 |
+| --- | --- |
+| 最终结果和首次失败 | `status` 与 `failedStepId` 保留原执行结果。`firstFailedStepId` 指向首个失败过的步骤，例如一次重试前的断言。`cleanup.state` 单独记录。 |
+| 操作是否需要核对 | `firstUnconfirmedStepId` 指向首个回执未知、回执缺失或通道记录不能归属的步骤。操作请求数见 `totals.requested`。`confirmed` 表示命令回执成功，业务结果仍看断言。 |
+| 读取控件树 | `fallbackOk` 和 `fallbackFailed` 是 HDC 读取次数中的一部分。RPC 失败后改走 HDC 是同一次查询。`retryTaps` 只记录点击后未检测到变化而触发的显式重试。 |
+| 步骤与计时 | `steps[].sequence` 从 0 开始，`line` 从 1 开始。`command` 取自已核对的 YAML，且只输出已知命令名。`retry` 由外到内记录各层尝试序号。`elapsedMs` 对应一对步骤事件。缺失数据以 `null` 表示。 |
+| 覆盖范围 | `totals.transport` 为能读取通道记录的步骤数。没有可用记录时，对应次数为 `null`。`totals.incomplete` 非零时，次数只覆盖能核对的记录，可能少于实际发生次数。 |
+
+用摘要里的 `stepId` 可在同一尝试的 HTML 末尾加 `#<stepId>` 直接打开对应步骤。JSON 不包含设备号、YAML 参数、原始日志、截图或本机绝对路径。
 
 ### 在 Mac 上复核主机产物
 
@@ -150,7 +176,7 @@ Jenkins 轮询 Gitee 的 `main`，在本机 Windows 节点执行同一流程。�
 
 启动前会用实际安装的 Maestro `YamlCommandReader` 和文件访问范围解析 Flow，检查静态 YAML/JS 依赖。根目录之外的依赖、不符合 `.yaml`/`.yml`/`.js` 扩展名的依赖、无法静态解析的参数化文件路径及名称不符，都会在派发前失败。此检查只解析，不执行 JavaScript 或 HDC；它不是运行时 JS 沙箱，不能证明脚本中的任意文件访问或网络请求也已固定。
 
-使用带有[离线检查器](flow-check.md)的开发版 CLI 时，CI 还会登记 `assertScreenshot` 基准和 `addMedia` 静态媒体，核对路径及 SHA-256。单份资源上限为 4 MiB，合计 32 MiB。图片与媒体应放在 `sourceRoot` 内，使用静态相对路径。若基准将在运行时由 `takeScreenshot` 生成，冻结后不能再添加同名的源图片，否则会改变 Maestro 查找基准的顺序。动态资源路径无法按这份清单固定，需先改成确定路径。旧版 CLI 沿用原有检查范围。
+使用带有[离线检查器](flow-check.md)的 v0.2.0 CLI 时，CI 还会登记 `assertScreenshot` 基准和 `addMedia` 静态媒体，核对路径及 SHA-256。单份资源上限为 4 MiB，合计 32 MiB。图片与媒体应放在 `sourceRoot` 内，使用静态相对路径。若基准将在运行时由 `takeScreenshot` 生成，冻结后不能再添加同名的源图片，否则会改变 Maestro 查找基准的顺序。动态资源路径无法按这份清单固定，需先改成确定路径。旧版 CLI 沿用原有检查范围。
 
 CI 会保存 `ci-inputs.json`，记录源码集合及哈希、场景路径和名称、应用参数与环境变量值的哈希、构建来源和实际四个核心 JAR，以及可选 HAP。它还固定 Java、Node、PowerShell、辅助脚本和安装目录中的 JAR 集合，并核对实际 runner 使用的 Java。冻结后输入发生变化会使检查失败。没有本地 HAP 仍可运行；提供 HAP 也只固定该文件，不证明手机上安装的应用与它对应，`installedApplicationCorrespondence` 保持 `unverified`。
 

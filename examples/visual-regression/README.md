@@ -2,7 +2,7 @@
 
 [stable-tab.yaml](stable-tab.yaml) 适合先验证截图裁剪、路径解析和比对能否工作。打开 [ComponentCollection](../component-collection/README.md)，回到首页第一个页签，等动画结束。用例不切换应用、不清数据。
 
-在仓库根目录设置好 [CLI 和 HDC](../../docs/user-guide.md)，将 `YOUR_DEVICE_ID` 换成设备标识。第一条命令是开发版的离线检查，第二条才会在设备上运行。
+在仓库根目录设置好 [CLI 和 HDC](../../docs/user-guide.md)，将 `YOUR_DEVICE_ID` 换成设备标识。第一条命令使用 v0.2.0 CLI 做离线检查，第二条才会在设备上运行。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
