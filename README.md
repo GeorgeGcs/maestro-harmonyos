@@ -287,7 +287,7 @@ Maestro 负责解析、编排、等待和断言；适配层将 UITest 布局映�
 
 ## Maestro 源码 fork
 
-适配仓保留补丁，方便审阅鸿蒙改动。源码 fork 的 `harmonyos/stable` 分支提供完整工程，方便直接在 IDE 中调试。当前基于 Maestro 2.14.0 的[鸿蒙源码提交](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)已写入[源码锁文件](source-fork.lock.json)。复现已有发行包时，请使用对应版本的锁文件。
+适配仓保留补丁，方便审阅鸿蒙改动。要在 IDE 中调试本分支的 Flow 影响分析和视觉校准，请检出[配套源码 `25da6ee0`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/25da6ee0bd46bae90cceaca44ec8e2c0bcd9d977)。复现 v0.2.1 时使用[发行版源码 `ca896275`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)。两者都基于 Maestro 2.14.0。
 
 - **适配主仓（本仓）**保存上游锁、鸿蒙补丁、VS Code 扩展、运行脚本和示例。核对改动或复现交付构建，可按[上游锁](upstream.lock.json)和[补丁说明](patches/maestro/README.md)准备源码。
 - **Maestro 源码 fork** 包含完整的 Gradle 工程和已集成的鸿蒙适配。检出对应提交后可直接构建 `:maestro-cli:installDist`。[AtomGit 源码镜像](https://atomgit.com/GeorgeGcs/maestro-source-fork) · [GitHub 稳定分支](https://github.com/GeorgeGcs/Maestro-fork/tree/harmonyos/stable)
