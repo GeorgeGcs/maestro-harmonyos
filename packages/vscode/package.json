@@ -94,6 +94,31 @@
       {
         "command": "harmonyosRecorder.stop",
         "title": "HarmonyOS: 停止当前任务"
+      },
+      {
+        "command": "harmonyosRecorder.impact",
+        "title": "HarmonyOS: 查看受影响的 Flow",
+        "icon": "$(references)"
+      },
+      {
+        "command": "harmonyosRecorder.loadSuites",
+        "title": "HarmonyOS: 载入测试套件",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "harmonyosRecorder.refreshImpact",
+        "title": "HarmonyOS: 刷新影响分析",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "harmonyosRecorder.checkImpact",
+        "title": "HarmonyOS: 批量检查建议复测的 Flow",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "harmonyosRecorder.exportImpact",
+        "title": "HarmonyOS: 导出影响分析清单",
+        "icon": "$(export)"
       }
     ],
     "menus": {
@@ -106,6 +131,33 @@
         {
           "command": "harmonyosRecorder.checkSyntax",
           "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /\\.ya?ml$/i)"
+        },
+        {
+          "command": "harmonyosRecorder.impact",
+          "when": "resourceScheme == file && !explorerResourceIsFolder && resourceExtname =~ /^\\.(ya?ml|js|png|jpe?g|mp4|gif|bmp|webp)$/i",
+          "group": "navigation@11"
+        },
+        {
+          "command": "harmonyosRecorder.loadSuites",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
+          "group": "navigation@11"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "harmonyosRecorder.refreshImpact",
+          "when": "view == harmonyosRecorder.impact",
+          "group": "navigation@1"
+        },
+        {
+          "command": "harmonyosRecorder.checkImpact",
+          "when": "view == harmonyosRecorder.impact",
+          "group": "navigation@2"
+        },
+        {
+          "command": "harmonyosRecorder.exportImpact",
+          "when": "view == harmonyosRecorder.impact",
+          "group": "navigation@3"
         }
       ]
     },
@@ -134,10 +186,21 @@
           "description": "Absolute FFmpeg executable for host-side recording of startRecording/stopRecording steps. Empty uses the CLI environment."
         },
         "harmonyosRecorder.hostRecordingDeduplicateFrames": {
-          "type": ["boolean", "null"],
+          "type": [
+            "boolean",
+            "null"
+          ],
           "scope": "machine",
-          "enum": [null, true, false],
-          "enumItemLabels": ["Inherit CLI environment", "Skip identical frames", "Keep every frame"],
+          "enum": [
+            null,
+            true,
+            false
+          ],
+          "enumItemLabels": [
+            "Inherit CLI environment",
+            "Skip identical frames",
+            "Keep every frame"
+          ],
           "default": null,
           "description": "Skip consecutive byte-identical frames in host recordings while keeping the original display time. By default the CLI environment controls this setting."
         },
@@ -168,6 +231,16 @@
           "type": "string",
           "default": "",
           "description": "Optional launch module."
+        },
+        "harmonyosRecorder.flowSuites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "default": [],
+          "scope": "resource",
+          "description": "查看受影响的 Flow 时使用的套件目录，按工作区根目录解析。留空时可手动选择。"
         }
       }
     },
@@ -176,7 +249,16 @@
         "language": "yaml",
         "path": "./snippets/maestro.json"
       }
-    ]
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "harmonyosRecorder.impact",
+          "name": "Flow 引用与复测",
+          "when": "harmonyosRecorder.hasImpact"
+        }
+      ]
+    }
   },
   "scripts": {
     "compile": "tsc -p . && node copy-evidence-exporter.mjs",

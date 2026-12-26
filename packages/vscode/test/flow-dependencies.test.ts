@@ -110,7 +110,7 @@ test('collectFlowFiles expands transitively and survives cycles', async () => {
   }
 });
 
-test('collectFlowFiles tolerates missing references', async () => {
+test('collectFlowFiles keeps the missing path but flags an incomplete read', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-flow-deps-'));
   try {
     await fs.writeFile(path.join(root, 'main.yaml'), '- runFlow: missing.yaml');
@@ -118,9 +118,20 @@ test('collectFlowFiles tolerates missing references', async () => {
       try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
     });
     assert.equal(result.files.length, 2);
-    assert.equal(result.complete, true);
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.issue, { file: path.join(root, 'missing.yaml'), reason: 'read' });
   } finally {
     await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('unresolved expressions and malformed YAML are not a complete scan', async () => {
+  const file = path.resolve('case.yaml');
+  for (const [input, reason] of [['- runFlow: \"${DYNAMIC}.yaml\"', 'dynamic'], ['- runFlow: [', 'parse']]) {
+    const result = await collectFlowFiles([file], async () => input);
+    assert.deepEqual(result.issue, { file, reason });
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.files, [file]);
   }
 });
 

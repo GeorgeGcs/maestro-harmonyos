@@ -17,12 +17,23 @@ import { previewSelectors } from './selector-preview';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
+import { ImpactView } from './impact-view';
 import { collectFlowFiles } from './flow-dependencies';
 import { documentFileKey, matchesDocumentPath, pathKey } from './file-path';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
   recorder = new Recorder(context);
+  context.subscriptions.push(recorder.impact,
+    vscode.commands.registerCommand('harmonyosRecorder.impact', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
+      recorder!.handle(() => recorder!.impact.show(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined))),
+    vscode.commands.registerCommand('harmonyosRecorder.loadSuites', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
+      recorder!.handle(() => recorder!.impact.show(Array.isArray(uri) ? uri : selected?.length ? selected : uri ? [uri] : undefined, true))),
+    vscode.commands.registerCommand('harmonyosRecorder.refreshImpact', () => recorder!.handle(() => recorder!.impact.reload())),
+    vscode.commands.registerCommand('harmonyosRecorder.exportImpact', () => recorder!.handle(() => recorder!.impact.exportReport())),
+    vscode.commands.registerCommand('harmonyosRecorder.checkImpact', () => recorder!.handle(() => recorder!.impact.checkAffected())),
+    vscode.commands.registerCommand('harmonyosRecorder.openReference', (file: string, line: number) =>
+      recorder!.handle(() => recorder!.impact.openFile(file, line))));
   context.subscriptions.push(recorder, registerMaestroCompletion(), registerMaestroFixes(), registerMaestroDefinitions());
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.importTouch', () => recorder!.handle(() => recorder!.pickTouchRecording())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkSyntax', (uri?: vscode.Uri) =>
@@ -74,7 +85,7 @@ export async function assertSavedFlowInputs(flowPath: string | string[], context
     seeds = plan.flows;
     config = plan.config;
   }
-  const { files, complete } = await collectFlowFiles(seeds, async file => {
+  const { files, issue } = await collectFlowFiles(seeds, async file => {
     signal?.throwIfAborted();
     try { return await fs.readFile(file, 'utf8'); } catch { return undefined; }
   });
@@ -86,8 +97,10 @@ export async function assertSavedFlowInputs(flowPath: string | string[], context
     if (dirtyFiles.has(await documentFileKey(file))) throw new Error(
       (changed ? '检查期间文件发生改动，请保存后重新检查：' : '请先保存此次操作涉及的文件：') + file);
   }
-  if (!complete && dirty.some(doc => /\.(?:ya?ml|js)$/i.test(doc.uri.fsPath) || ['yaml', 'javascript'].includes(doc.languageId))) {
-    throw new Error('子 Flow 依赖扫描已达到文件数量上限。请先保存未保存的 YAML 和 JavaScript 文件，再运行。');
+  if (issue && dirty.some(doc => /\.(?:ya?ml|js)$/i.test(doc.uri.fsPath) || ['yaml', 'javascript'].includes(doc.languageId))) {
+    const reason = { limit: '依赖扫描已达到文件数量上限', dynamic: '引用包含动态路径',
+      read: '无法读取引用文件', parse: '无法完整解析 YAML' }[issue.reason];
+    throw new Error(reason + '，请先保存未保存的 YAML 和 JavaScript 文件，再运行。涉及文件 ' + issue.file);
   }
 }
 
@@ -107,6 +120,7 @@ class Recorder implements vscode.Disposable {
   private preparingRun = false;
   private preparationCancelled = false;
   private preparingInputs?: AbortController;
+  readonly impact = new ImpactView(uri => this.settings(uri), uris => this.checkSelected(uris));
   private disposed = false;
   private readonly activeLine = vscode.window.createTextEditorDecorationType({
     isWholeLine: true, backgroundColor: new vscode.ThemeColor('editor.stackFrameHighlightBackground'),
@@ -152,8 +166,8 @@ class Recorder implements vscode.Disposable {
   status() { return { panelOpen: !!this.panel, connected: this.session.state.connected, busy: this.busy, steps: this.session.state.steps.length }; }
   private get busy(): boolean { return this.session.state.busy || this.connecting || this.preparingRun || !!this.run?.active || !!this.touch; }
   private trusted(): void { if (!vscode.workspace.isTrusted) throw new Error('请先信任当前工作区，再运行本地设备工具。'); }
-  async handle(action: () => void | Promise<void>): Promise<void> {
-    try { this.trusted(); await action(); }
+  async handle<T>(action: () => T | Promise<T>): Promise<T | undefined> {
+    try { this.trusted(); return await action(); }
     catch (error) {
       if (error instanceof OperationStopped) return;
       this.output.appendLine(errorMessage(error));

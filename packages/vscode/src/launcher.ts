@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
+import { ImpactQuery, parseImpact } from './flow-impact';
 import { parseSuiteInputs } from './flow-dependencies';
 import { pathKey } from './file-path';
 import { syntaxLocation, syntaxSummary } from './syntax-location';
@@ -90,6 +91,12 @@ async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSig
       else resolve(inspected(code, stdout(), stderr()));
     });
   });
+}
+
+export async function inspectImpact(root: string, settings: ToolSettings, query: ImpactQuery, signal?: AbortSignal) {
+  const launch = await javaLaunch(root, settings, ['harmonyos-impact', '--root', root,
+    ...query.suites.map(s => '--suite=' + s), ...query.changed.map(f => '--changed=' + f)]);
+  return parseImpact(await inspectInput(launch, 4 * 1024 * 1024, signal), query);
 }
 
 export async function suiteInputs(root: string, settings: ToolSettings, directory: string, signal?: AbortSignal) {

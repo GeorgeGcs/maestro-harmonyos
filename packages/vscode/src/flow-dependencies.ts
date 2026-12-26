@@ -5,7 +5,7 @@ import { pathKey } from './file-path';
 
 type FlowReference = { kind: 'flow' | 'script'; file: string; start: number; end: number };
 
-function references(content: string): FlowReference[] {
+function references(content: string, malformed?: () => void): FlowReference[] {
   const found: FlowReference[] = [];
   const add = (kind: FlowReference['kind'], value: unknown) => {
     if (isScalar(value) && typeof value.value === 'string' && value.value && value.range) {
@@ -13,7 +13,8 @@ function references(content: string): FlowReference[] {
     }
   };
   const commandLists: unknown[] = [];
-  for (const { contents } of parseAllDocuments(content, { prettyErrors: false })) {
+  for (const { contents, errors } of parseAllDocuments(content, { prettyErrors: false })) {
+    if (errors.length) malformed?.();
     if (isMap(contents)) commandLists.push(contents.get('onFlowStart'), contents.get('onFlowComplete'));
     else if (isSeq(contents)) commandLists.push(contents);
   }
@@ -80,27 +81,37 @@ export function parseSuiteInputs(directory: string, output: string): { config: s
   return { config: plan.config, flows: plan.flows };
 }
 
+export interface ScanIssue { file: string; reason: 'read' | 'parse' | 'dynamic' | 'limit' }
+
 export async function collectFlowFiles(seeds: string[], read: (file: string) => Promise<string | undefined>, maxFiles = 200):
-  Promise<{ files: string[]; complete: boolean }> {
+  Promise<{ files: string[]; complete: boolean; issue?: ScanIssue }> {
+  let issue: ScanIssue | undefined;
   const discovered = new Map(seeds.map(file => [pathKey(file), file]));
   const scripts = new Map<string, string>();
   let scanned = 0;
   // Map iteration visits newly discovered paths after the ones already queued.
   for (const file of discovered.values()) {
-    if (scanned >= maxFiles) break;
+    if (scanned >= maxFiles) {
+      issue ??= { file, reason: 'limit' };
+      break;
+    }
     scanned++;
     const content = await read(file);
-    if (content === undefined) continue;
-    const refs = flowReferences(content);
-    for (const ref of refs.flows) {
-      const resolved = path.resolve(path.dirname(file), ref);
-      const key = pathKey(resolved);
-      if (!discovered.has(key)) discovered.set(key, resolved);
+    if (content === undefined) {
+      issue ??= { file, reason: 'read' };
+      continue;
     }
-    for (const ref of refs.scripts) {
-      const resolved = path.resolve(path.dirname(file), ref);
-      scripts.set(pathKey(resolved), resolved);
+    const refs = references(content, () => { issue ??= { file, reason: 'parse' }; });
+    for (const ref of refs) {
+      if (ref.file.includes('${')) {
+        issue ??= { file, reason: 'dynamic' };
+        continue;
+      }
+      const resolved = path.resolve(path.dirname(file), ref.file);
+      const key = pathKey(resolved);
+      if (ref.kind === 'script') scripts.set(key, resolved);
+      else if (!discovered.has(key)) discovered.set(key, resolved);
     }
   }
-  return { files: [...new Map([...discovered, ...scripts]).values()], complete: scanned === discovered.size };
+  return { files: [...new Map([...discovered, ...scripts]).values()], complete: !issue, issue };
 }

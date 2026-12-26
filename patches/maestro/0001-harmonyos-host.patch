@@ -24,10 +24,10 @@ index 9819f03..22ea29b 100644
  
  tasks.register<Exec>("buildMcpViewer") {
 diff --git a/maestro-cli/src/main/java/maestro/cli/App.kt b/maestro-cli/src/main/java/maestro/cli/App.kt
-index e489a51..66330be 100644
+index e489a51..ddb9826 100644
 --- a/maestro-cli/src/main/java/maestro/cli/App.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/App.kt
-@@ -29,6 +29,13 @@ import maestro.cli.command.CheckSyntaxCommand
+@@ -29,6 +29,14 @@ import maestro.cli.command.CheckSyntaxCommand
  import maestro.cli.command.CloudCommand
  import maestro.cli.command.DownloadSamplesCommand
  import maestro.cli.command.DriverCommand
@@ -35,13 +35,14 @@ index e489a51..66330be 100644
 +import maestro.cli.command.HarmonyOsCheckCommand
 +import maestro.cli.command.HarmonyOsDevicePoolCommand
 +import maestro.cli.command.HarmonyOsFlowInputsCommand
++import maestro.cli.command.HarmonyOsImpactCommand
 +import maestro.cli.command.HarmonyOsPrepareAppCommand
 +import maestro.cli.command.HarmonyOsRecoveryCommand
 +import maestro.cli.command.HarmonyOsCleanupRecoveryCommand
  import maestro.cli.command.ListCloudDevicesCommand
  import maestro.cli.command.ListDevicesCommand
  import maestro.cli.command.LoginCommand
-@@ -41,6 +48,8 @@ import maestro.cli.command.StartDeviceCommand
+@@ -41,6 +49,8 @@ import maestro.cli.command.StartDeviceCommand
  import maestro.cli.command.StudioCommand
  import maestro.cli.command.TestCommand
  import maestro.cli.insights.TestAnalysisManager
@@ -50,7 +51,7 @@ index e489a51..66330be 100644
  import maestro.cli.mcp.claimMcpStdout
  import maestro.cli.update.Updates
  import maestro.cli.util.ChangeLogUtils
-@@ -51,6 +60,7 @@ import picocli.AutoComplete.GenerateCompletion
+@@ -51,6 +61,7 @@ import picocli.AutoComplete.GenerateCompletion
  import picocli.CommandLine
  import picocli.CommandLine.Command
  import picocli.CommandLine.Option
@@ -58,7 +59,7 @@ index e489a51..66330be 100644
  import java.util.*
  import kotlin.system.exitProcess
  
-@@ -75,6 +85,13 @@ import kotlin.system.exitProcess
+@@ -75,6 +86,14 @@ import kotlin.system.exitProcess
          CheckSyntaxCommand::class,
          DriverCommand::class,
          McpCommand::class,
@@ -66,13 +67,14 @@ index e489a51..66330be 100644
 +        HarmonyOsCheckCommand::class,
 +        HarmonyOsDevicePoolCommand::class,
 +        HarmonyOsFlowInputsCommand::class,
++        HarmonyOsImpactCommand::class,
 +        HarmonyOsPrepareAppCommand::class,
 +        HarmonyOsRecoveryCommand::class,
 +        HarmonyOsCleanupRecoveryCommand::class,
      ]
  )
  class App {
-@@ -87,7 +104,7 @@ class App {
+@@ -87,7 +106,7 @@ class App {
      @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
      var requestedVersion: Boolean? = false
  
@@ -81,7 +83,7 @@ index e489a51..66330be 100644
      var platform: String? = null
  
      @Option(names = ["--host"], hidden = true)
-@@ -135,11 +152,38 @@ private fun printVersion() {
+@@ -135,11 +154,39 @@ private fun printVersion() {
      println(props["version"])
  }
  
@@ -89,12 +91,13 @@ index e489a51..66330be 100644
 +// A device name, env value or path can itself be "harmonyos-check". Let the CLI parser decide
 +// which subcommand owns the invocation, including malformed options on the offline command.
 +internal fun isOfflineFlowCheck(args: Array<String>): Boolean {
-+    if ("harmonyos-check" !in args) return false
++    val offline = setOf("harmonyos-check", "harmonyos-impact", "harmonyos-flow-inputs")
++    if (args.none { it in offline }) return false
 +    val cli = CommandLine(App()).setExpandAtFiles(false).setCaseInsensitiveEnumValuesAllowed(true)
 +    return try {
-+        cli.parseArgs(*args).subcommand()?.commandSpec()?.name() == "harmonyos-check"
++        cli.parseArgs(*args).subcommand()?.commandSpec()?.name() in offline
 +    } catch (error: CommandLine.ParameterException) {
-+        error.commandLine.commandName == "harmonyos-check"
++        error.commandLine.commandName in offline
 +    }
 +}
 +
@@ -461,6 +464,70 @@ index 0000000..b6c749e
 +            "config" to config?.toString(),
 +            "flows" to (plan.sequence.flows + plan.flowsToRun).distinct().map { it.toString() },
 +        )
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt
+new file mode 100644
+index 0000000..413ef88
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt
+@@ -0,0 +1,58 @@
++package maestro.cli.command
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.harmonyos.HarmonyOsBridgeStdout
++import maestro.cli.harmonyos.HarmonyOsFlowImpact
++import picocli.CommandLine
++import java.nio.file.Path
++import java.util.concurrent.Callable
++
++@CommandLine.Command(
++    name = "harmonyos-impact", mixinStandardHelpOptions = true,
++    description = ["List suite entries and trace changes to referenced files offline. Paths are relative to --root."],
++)
++class HarmonyOsImpactCommand : Callable<Int> {
++    @CommandLine.Option(names = ["--root"], required = true)
++    private lateinit var root: Path
++
++    @CommandLine.Option(names = ["--suite"], required = true, arity = "1", description = ["Suite directory (repeatable)."])
++    private lateinit var suites: List<Path>
++
++    @CommandLine.Option(names = ["--changed"], arity = "1", description = ["Changed input (repeatable). Omit to list all entries."])
++    private var changed: List<Path> = emptyList()
++
++    @CommandLine.Option(names = ["--config"], description = ["Override workspace configuration for a single suite."])
++    private var config: Path? = null
++
++    @CommandLine.Option(names = ["--include-tags"], split = ",")
++    private var include: List<String> = emptyList()
++
++    @CommandLine.Option(names = ["--exclude-tags"], split = ",")
++    private var exclude: List<String> = emptyList()
++
++    override fun call(): Int {
++        val result = try {
++            HarmonyOsFlowImpact(root).plan(suites, changed, include, exclude, config)
++        } catch (e: Exception) {
++            System.err.println("Cannot inspect these inputs. Check the workspace boundary, paths and limits (${e.javaClass.simpleName}).")
++            return 2
++        }
++        val output = jacksonObjectMapper().writeValueAsBytes(result)
++        if (output.size >= 4 * 1024 * 1024) {
++            System.err.println("Impact report exceeds 4 MiB. Select fewer suites or changes.")
++            return 2
++        }
++        HarmonyOsBridgeStdout.output.apply {
++            write(output)
++            write('\n'.code)
++            flush()
++        }
++        val states = (result.getValue("suites") as List<*>).map { (it as Map<*, *>)["status"] }
++        return when {
++            "error" in states -> 2
++            "blocked" in states -> 1
++            "full" in states -> 3
++            else -> 0
++        }
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt
@@ -1235,10 +1302,10 @@ index f2f7bae..a13e0e6 100644
  
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
 new file mode 100644
-index 0000000..da68aea
+index 0000000..bad3bea
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,328 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.MaestroException
@@ -1281,6 +1348,15 @@ index 0000000..da68aea
 +import java.nio.file.InvalidPathException
 +import java.nio.file.Path
 +
++internal data class FlowReference(
++    val from: Path, val line: Int?, val to: Path, val kind: String, val conditional: Boolean,
++)
++
++internal interface FlowObserver {
++    fun reference(chain: List<FlowReference>)
++    fun recording()
++}
++
 +/** Inspect command models in execution order, including hooks. Never evaluate an expression
 + * or infer a prohibition from a command missing in the Agent's capability list. */
 +internal class FlowInspector(
@@ -1288,6 +1364,7 @@ index 0000000..da68aea
 +    private val scope: FileAccessScope,
 +    private val inputsOnly: Boolean = false,
 +    private val workspaceNames: Set<Path>? = null,
++    private val observer: FlowObserver? = null,
 +) {
 +    private val generated = mutableSetOf<Path>()
 +    private var dynamicCapture = false
@@ -1308,9 +1385,10 @@ index 0000000..da68aea
 +        optional: Boolean,
 +        depth: Int,
 +        config: MaestroConfig? = YamlCommandReader.getConfig(items),
++        chain: List<FlowReference> = emptyList(),
 +    ) {
 +        if (depth > HarmonyOsFlowSources.MAX_DEPTH) HarmonyOsFlowSources.limit(file, "Command nesting too deep.")
-+        config?.onFlowStart?.let { walk(it.commands, file, parent, optional, depth + 1) }
++        config?.onFlowStart?.let { walk(it.commands, file, parent, optional, depth + 1, chain = chain) }
 +        for (item in items) {
 +            if (report.exhausted) return
 +            if (++visited > HarmonyOsFlowSources.MAX_COMMANDS) HarmonyOsFlowSources.limit(file, "Too many commands.")
@@ -1337,13 +1415,22 @@ index 0000000..da68aea
 +            fun issue(code: String, message: String, defer: Boolean = maySkip) =
 +                report.issue(code, message, origin, item.sourceInfo, defer)
 +
++            var childChain = chain
 +            fun reference(value: String, kind: String, anchor: Path = origin.parent): Path? {
 +                if (value.hasExpression()) {
 +                    issue("DYNAMIC_REFERENCE", "The $kind path depends on an expression. Check it at runtime.", true)
 +                    return null
 +                }
 +                val path = scope.reference(anchor, value)
-+                if (path.readableFile()) return path
++                if (path.readableFile()) {
++                    if (observer != null) {
++                        val edge = FlowReference(origin, item.sourceInfo?.startLine, path, kind, maySkip)
++                        val trace = chain + edge
++                        observer.reference(trace)
++                        if (kind == "flow") childChain = trace
++                    }
++                    return path
++                }
 +                if (kind == "screenshot" && !Files.exists(path) &&
 +                    ((dynamicCapture && value.endsWith(".png", ignoreCase = true)) || Path.of(value).normalize() in generated)) {
 +                    issue("RUNTIME_SCREENSHOT", "An earlier takeScreenshot may provide $value. Check it at runtime.", true)
@@ -1391,7 +1478,7 @@ index 0000000..da68aea
 +                        // RetryCommand.config() is null even for file-backed retry commands.
 +                        val nested = command.subCommands()
 +                        val childConfig = if (command is RetryCommand) command.config else command.config()
-+                        walk(nested, target, reach, isOptional, depth + 1, childConfig ?: YamlCommandReader.getConfig(nested))
++                        walk(nested, target, reach, isOptional, depth + 1, childConfig ?: YamlCommandReader.getConfig(nested), childChain)
 +                    }
 +                    is RunScriptCommand -> reference(command.sourceDescription, "script")
 +                    is AddMediaCommand -> {
@@ -1415,6 +1502,7 @@ index 0000000..da68aea
 +                        }
 +                    }
 +                    is TakeScreenshotCommand, is StartRecordingCommand -> if (canRun) {
++                        if (command is StartRecordingCommand) observer?.recording()
 +                        val path = if (command is TakeScreenshotCommand) command.path else (command as StartRecordingCommand).path
 +                        if (path.hasExpression()) {
 +                            issue("DYNAMIC_REFERENCE", "Check the $name output path at runtime.", true)
@@ -1454,7 +1542,7 @@ index 0000000..da68aea
 +                issue("INVALID_INPUT", "Invalid file path: ${error.reason}.")
 +            }
 +        }
-+        config?.onFlowComplete?.let { walk(it.commands, file, parent, optional, depth + 1) }
++        config?.onFlowComplete?.let { walk(it.commands, file, parent, optional, depth + 1, chain = chain) }
 +    }
 +
 +    /** Only call value checks shared with execution. No command or driver is instantiated. */
@@ -3813,10 +3901,10 @@ index 0000000..3a68b5a
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt
 new file mode 100644
-index 0000000..cd26868
+index 0000000..95626d2
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowCheck.kt
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,159 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.orchestra.MaestroCommand
@@ -3885,6 +3973,7 @@ index 0000000..cd26868
 +internal class FlowCheckReport {
 +    val screenshots = ScreenshotChecks()
 +    private val diagnostics = mutableListOf<Map<String, Any>>()
++    val findings: List<Map<String, Any>> get() = diagnostics
 +    private val assets = linkedSetOf<Map<String, String>>()
 +    var exhausted = false
 +        private set
@@ -3975,12 +4064,175 @@ index 0000000..cd26868
 +        }
 +    }
 +}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt
+new file mode 100644
+index 0000000..f45f87c
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowImpact.kt
+@@ -0,0 +1,157 @@
++package maestro.cli.harmonyos
++
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
++import maestro.utils.FileAccessScope
++import java.nio.file.Files
++import java.nio.file.Path
++
++/** A projection of the real planner, not an execution request. Never load code from a report. */
++internal class HarmonyOsFlowImpact(root: Path) {
++    private val base = root.toAbsolutePath().normalize()
++    private val scope = FileAccessScope.under(base)
++
++    init {
++        require(Files.isDirectory(base))
++    }
++
++    private fun input(path: Path): Path {
++        val file = base.resolve(path).normalize()
++        require(file.startsWith(base)) { "Use paths within the selected workspace." }
++        scope.resolve(base, file.toString())
++        return file
++    }
++
++    private fun relative(file: Path): String {
++        require(file.startsWith(base))
++        return base.relativize(file).joinToString("/").ifEmpty { "." }
++    }
++
++    fun plan(
++        suites: List<Path>, changes: List<Path>, include: List<String> = emptyList(),
++        exclude: List<String> = emptyList(), config: Path? = null,
++    ): Map<String, Any> {
++        require(suites.size in 1..32 && changes.size <= 200 && (config == null || suites.size == 1))
++        val roots = suites.map(::input).distinct()
++        val changed = changes.map(::input).toSet()
++        val aliases = changed.filter { it.readableFile() }.mapTo(mutableSetOf()) { it.toRealPath() }
++        val unavailable = changed.filterNot { it.readableFile() }
++        val explicit = config?.let(::input)
++        // Bound result storage across suites, independently of the per-source parser budget.
++        var edgeBudget = 8192
++        var entryBudget = 4096
++        val groups = roots.map { directory ->
++            val reader = HarmonyOsFlowSources(scope)
++            val check = FlowCheckReport()
++            val entries = mutableListOf<Map<String, Any>>()
++            val notes = linkedSetOf<Map<String, Any>>()
++            var selectedConfig: Path? = explicit
++            fun note(code: String, file: Path, line: Int? = null) {
++                notes.add(buildMap {
++                    put("code", code)
++                    put("file", relative(if (file.startsWith(base)) file else directory))
++                    if (line != null && line > 0) put("line", line)
++                })
++            }
++
++            fun matches(file: Path) = file in changed || (aliases.isNotEmpty() && file.toRealPath() in aliases)
++            unavailable.forEach { note("CHANGED_PATH_UNAVAILABLE", it) }
++            val referenced = linkedSetOf<Path>()
++            val inputs = linkedSetOf<Path>()
++            val filtered = object : FlowObserver {
++                override fun reference(chain: List<FlowReference>) { inputs.add(chain.last().to) }
++                override fun recording() = Unit
++            }
++            check.guard(directory) {
++                if (!Files.isDirectory(directory)) throw FlowInputProblem("INVALID_INPUT", directory, "Select a suite directory.")
++                selectedConfig = explicit ?: WorkspaceExecutionPlanner.findConfigFile(directory)?.let(::input)
++                selectedConfig?.let { if (it.readableFile() && matches(it)) note("CONFIG_CHANGED", it) }
++                val selected = reader.select(setOf(directory), include, exclude, selectedConfig) { file ->
++                    // The execution planner also loads scripts and children before filtering by tag.
++                    if (!check.exhausted) check.guard(file) {
++                        inputs.add(file)
++                        FlowInspector(check, scope, true, reader.workspaceNames, filtered).visit(reader.read(file), file)
++                    }
++                }
++                for (file in selected) {
++                    if (check.exhausted) break
++                    if (--entryBudget < 0) HarmonyOsFlowSources.limit(file, "Select fewer suites.")
++                    inputs.add(file)
++                    val observer = Entry(file, ::matches, referenced) { count ->
++                        edgeBudget -= count
++                        if (edgeBudget < 0) HarmonyOsFlowSources.limit(file, "Too many reference chains.")
++                    }
++                    check.guard(file) {
++                        FlowInspector(check, scope, workspaceNames = reader.workspaceNames, observer = observer)
++                            .visit(reader.read(file), file)
++                    }
++                    entries.add(observer.document(file in reader.ordered))
++                }
++            }
++            for (issue in check.findings) {
++                val code = issue.getValue("code").toString()
++                // A generated screenshot is an output. It does not introduce a disk dependency.
++                if (issue["severity"] == "error" || code == "DYNAMIC_REFERENCE" || code.startsWith("MISSING_")) {
++                    note(code, Path.of(issue.getValue("file").toString()), issue["line"] as? Int)
++                }
++            }
++            // Unknown non-Flow inputs can be consumed by JavaScript or the application itself.
++            for (file in changed) {
++                if (file !in referenced && file != selectedConfig && file.fileName.toString().substringAfterLast('.')
++                        .lowercase() !in setOf("yaml", "yml")) note("UNTRACKED_INPUT", file)
++            }
++            inputs.addAll(referenced)
++            selectedConfig?.let { inputs.add(it) }
++            val status = when (check.exitCode) {
++                2 -> "error"
++                1 -> "blocked"
++                else -> if (notes.isEmpty()) "exact" else "full"
++            }
++            mapOf(
++                "suite" to relative(directory), "config" to selectedConfig?.let(::relative),
++                "status" to status, "reasons" to notes, "entries" to entries,
++                "inputs" to inputs.map(::relative),
++            )
++        }
++        return linkedMapOf(
++            "protocol" to "maestro.harmonyos.impact", "schemaVersion" to 1,
++            "changed" to changed.map(::relative), "includeTags" to include, "excludeTags" to exclude,
++            "suites" to groups,
++        )
++    }
++
++    private inner class Entry(
++        val file: Path, val matches: (Path) -> Boolean, val referenced: MutableSet<Path>,
++        val countEdges: (Int) -> Unit,
++    ) : FlowObserver {
++        private val paths = linkedSetOf<List<Map<String, Any?>>>()
++        private val direct = matches(file)
++        private var truncated = false
++        private var recording = false
++
++        override fun recording() { recording = true }
++
++        override fun reference(chain: List<FlowReference>) {
++            val target = chain.last().to
++            referenced.add(target)
++            if (!matches(target)) return
++            if (paths.size >= MAX_PATHS) {
++                truncated = true
++                return
++            }
++            countEdges(chain.size)
++            paths += chain.map {
++                mapOf("from" to relative(it.from), "line" to it.line, "to" to relative(it.to),
++                    "kind" to it.kind, "conditional" to it.conditional)
++            }
++        }
++
++        fun document(ordered: Boolean): Map<String, Any> = mapOf(
++            "file" to relative(file), "ordered" to ordered, "recording" to recording,
++            "affected" to (direct || paths.isNotEmpty()), "direct" to direct, "paths" to paths, "truncated" to truncated,
++        )
++    }
++
++    private companion object {
++        const val MAX_PATHS = 32
++    }
++}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowSources.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowSources.kt
 new file mode 100644
-index 0000000..f38ae2f
+index 0000000..0ae46bd
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsFlowSources.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,215 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.orchestra.ApplyConfigurationCommand
@@ -4047,6 +4299,8 @@ index 0000000..f38ae2f
 +    private var sourceBytes = 0L
 +    private var documents = 0
 +    private var commands = 0
++    var ordered: Set<Path> = emptySet()
++        private set
 +    var workspaceNames: Set<Path>? = null
 +        private set
 +
@@ -4066,6 +4320,7 @@ index 0000000..f38ae2f
 +            if (size > MAX_SOURCE_SIZE || bytes > MAX_TOTAL_SIZE) limit(file, "YAML scan exceeds the input size limit.")
 +        }
 +        config?.let {
++            scope.resolve(it.parent ?: it, it.toString())
 +            if (!it.readableFile()) throw FlowInputProblem("INVALID_INPUT", it, "Expected a workspace config file.")
 +            checkSize(it)
 +        }
@@ -4075,6 +4330,11 @@ index 0000000..f38ae2f
 +                path.readableFile() -> checkSize(path)
 +                Files.isDirectory(path) -> Files.walk(path, 33).use { paths ->
 +                    paths.skip(1).forEach { entry ->
++                        // The planner may read a linked config or header before the command mapper.
++                        if (scope !== FileAccessScope.everything && (Files.isSymbolicLink(entry) ||
++                            entry.extension == "yaml" || entry.extension == "yml")) {
++                            scope.resolve(path, entry.toString())
++                        }
 +                        names?.add(entry.fileName)
 +                        if (++entries > 50_000 || path.relativize(entry).nameCount > 32 &&
 +                            Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
@@ -4093,6 +4353,7 @@ index 0000000..f38ae2f
 +            val header = YamlCommandReader.readConfig(path, scope)
 +            MaestroConfig(appId = header.appId, name = header.name, tags = header.tags)
 +        }
++        ordered = plan.sequence.flows.toSet()
 +        val selected = (plan.sequence.flows + plan.flowsToRun).toSet()
 +        // The execution planner reads commands before filtering by tag. Even filtered files
 +        // must parse and supply eager dependencies, but their actions will never run.
@@ -11421,6 +11682,152 @@ index 0000000..c9872bf
 +        report.finish(true)
 +        assertThat(Files.isRegularFile(output.resolve("$id.released"))).isTrue()
 +        assertThat(Files.exists(output.resolve("$id.not-started"))).isFalse()
++    }
++}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowImpactTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowImpactTest.kt
+new file mode 100644
+index 0000000..58a57e6
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowImpactTest.kt
+@@ -0,0 +1,140 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.databind.JsonNode
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import com.google.common.truth.Truth.assertThat
++import maestro.cli.isOfflineFlowCheck
++import maestro.utils.TempFileHandler
++import org.junit.jupiter.api.AfterEach
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import java.awt.image.BufferedImage
++import java.nio.file.Files
++import java.nio.file.Path
++import javax.imageio.ImageIO
++
++class HarmonyOsFlowImpactTest {
++    private val temp = TempFileHandler()
++    private val root = temp.createTempDirectory("flow-impact-").toPath().toAbsolutePath()
++    private val mapper = jacksonObjectMapper()
++    private val header = "appId: example.demo\n---\n"
++
++    @AfterEach fun close() = temp.close()
++
++    private fun put(name: String, yaml: String) {
++        val file = root.resolve(name)
++        Files.createDirectories(file.parent)
++        Files.writeString(file, yaml)
++    }
++
++    private fun plan(vararg changed: String, suites: List<String> = listOf("suite"), include: List<String> = emptyList()): JsonNode =
++        mapper.valueToTree(HarmonyOsFlowImpact(root).plan(suites.map { Path.of(it) }, changed.map { Path.of(it) }, include))
++
++    private fun group(vararg changed: String) = plan(*changed)["suites"][0]
++
++    @Test fun offlineRoutingUsesTheSubcommandNotThePath() {
++        assertThat(isOfflineFlowCheck(arrayOf("--platform", "harmonyos", "harmonyos-impact", "--root", ".", "--suite", "suite"))).isTrue()
++        assertThat(isOfflineFlowCheck(arrayOf("harmonyos-impact", "--unknown"))).isTrue()
++        assertThat(isOfflineFlowCheck(arrayOf("test", "--", "harmonyos-impact"))).isFalse()
++    }
++
++    @Test fun separateSameNamedEntriesKeepEveryCallSiteAndNoAbsolutePaths() {
++        val body = "- runFlow: ../shared/left.yaml\n- runFlow: ../shared/right.yaml"
++        put("suite/a.yaml", header + body)
++        put("recorded/a.yaml", header + "- startRecording: demo\n" + body + "\n- stopRecording")
++        put("shared/left.yaml", header + "- runFlow: find.yaml")
++        put("shared/right.yaml", header + "- retry: {maxRetries: 1, file: find.yaml}")
++        put("shared/find.yaml", header + "- back")
++        val result = plan("shared/find.yaml", suites = listOf("suite", "recorded", "suite"))
++        assertThat(result.toString()).doesNotContain(root.fileName.toString())
++        val suites = result["suites"]
++        assertThat(suites.size()).isEqualTo(2)
++        for ((index, suite) in suites.withIndex()) {
++            assertThat(suite["status"].asText()).isEqualTo("exact")
++            assertThat(suite["entries"].size()).isEqualTo(1)
++            val entry = suite["entries"][0]
++            assertThat(entry["recording"].asBoolean()).isEqualTo(index == 1)
++            assertThat(entry["file"].asText()).isEqualTo(suite["suite"].asText() + "/a.yaml")
++            assertThat(entry["paths"].size()).isEqualTo(2)
++            for (chain in entry["paths"]) {
++                assertThat(chain[1]["to"].asText()).isEqualTo("shared/find.yaml")
++                assertThat(chain[1]["line"].asInt()).isEqualTo(3)
++            }
++        }
++    }
++
++    @Test fun hookScriptConditionalStepAndGeneratedScreenshotAreDistinct() {
++        put("suite/a.yaml", """
++            appId: example.demo
++            onFlowStart:
++              - runScript: ../shared/init.js
++            onFlowComplete:
++              - runFlow: ../shared/end.yaml
++            ---
++            - takeScreenshot: during
++            - assertScreenshot: during
++            - runFlow:
++                when:
++                  visible: Example
++                commands:
++                  - runFlow: ../shared/maybe.yaml
++        """.trimIndent())
++        put("shared/init.js", "throw new Error('must never execute')")
++        put("shared/end.yaml", header + "- back")
++        put("shared/maybe.yaml", header + "- back")
++        val g = group("shared/init.js", "shared/end.yaml", "shared/maybe.yaml")
++        assertThat(g["status"].asText()).isEqualTo("exact")
++        val refs = g["entries"][0]["paths"].map { it[0] }
++        assertThat(refs.map { it["to"].asText() }).containsExactly("shared/init.js", "shared/end.yaml", "shared/maybe.yaml")
++        assertThat(refs.first { it["kind"].asText() == "script" }["line"].asInt()).isEqualTo(3)
++        assertThat(refs.first { it["to"].asText().endsWith("maybe.yaml") }["conditional"].asBoolean()).isTrue()
++    }
++
++    @Test fun mediaAndBaselinePathsAreRelativeToTheContainingFlow() {
++        put("suite/a.yaml", header + "- runFlow: shared/child.yaml")
++        put("suite/shared/child.yaml", header + "- addMedia: [seed.png]\n- assertScreenshot: golden")
++        for (name in listOf("seed", "golden")) {
++            ImageIO.write(BufferedImage(4, 5, BufferedImage.TYPE_INT_RGB), "png", root.resolve("suite/shared/$name.png").toFile())
++        }
++        val g = group("suite/shared/golden.png", "suite/shared/seed.png")
++        assertThat(g["status"].asText()).isEqualTo("exact")
++        assertThat(g["entries"][0]["paths"].map { it[1]["kind"].asText() }).containsExactly("screenshot", "media")
++    }
++
++    @Test fun plannerHonorsOrderAndDoesNotResurrectFilteredFlows() {
++        put("suite/config.yaml", "executionOrder:\n  flowsOrder: [first]")
++        put("suite/first.yaml", "appId: test\ntags: [ok]\n---\n- back")
++        put("suite/skip.yaml", header + "- back")
++        val g = plan("suite/first.yaml", include = listOf("ok"))["suites"][0]
++        assertThat(g["entries"].size()).isEqualTo(1)
++        assertThat(g["entries"][0]["direct"].asBoolean()).isTrue()
++        assertThat(g["entries"][0]["ordered"].asBoolean()).isTrue()
++        assertThat(group("suite/config.yaml")["status"].asText()).isEqualTo("full")
++        assertThat(group("deleted.yaml")["status"].asText()).isEqualTo("full")
++        assertThat(group("suite/skip.yaml")["entries"].size()).isEqualTo(2)
++    }
++
++    @Test fun unresolvedPathsAndMissingFilesNeverLookLikeNoImpact() {
++        put("suite/a.yaml", header + "- runFlow: '${'$'}{CHILD}'")
++        assertThat(group()["status"].asText()).isEqualTo("full")
++        for (body in listOf("- runFlow: missing.yaml", "- runFlow: a.yaml", "- invalidCommand", "- runFlow: ../../other.yaml")) {
++            put("suite/a.yaml", header + body)
++            val result = group()
++            assertThat(result["status"].asText()).isEqualTo("blocked")
++            assertThat(result["reasons"].size()).isGreaterThan(0)
++            assertThat(result.toString()).doesNotContain(root.fileName.toString())
++        }
++        assertThrows<IllegalArgumentException> { group("../outside.yaml") }
++        assertThrows<IllegalArgumentException> { plan(suites = List(33) { "suite" }) }
++    }
++
++    @Test fun displayLimitDoesNotExcludeTheNextEntry() {
++        put("suite/a.yaml", header + "- runFlow: shared/child.yaml\n".repeat(36))
++        put("suite/b.yaml", header + "- runFlow: shared/child.yaml")
++        put("suite/shared/child.yaml", header + "- back")
++        val g = group("suite/shared/child.yaml")
++        assertThat(g["status"].asText()).isEqualTo("exact")
++        assertThat(g["entries"].map { it["paths"].size() }).containsExactly(32, 1)
++        assertThat(g["entries"].count { it["truncated"].asBoolean() }).isEqualTo(1)
 +    }
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowInputsTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowInputsTest.kt

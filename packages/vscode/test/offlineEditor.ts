@@ -64,7 +64,36 @@ export async function testOfflineEditor(workspace: string) {
   assert.equal(retry.notStarted, false);
   assert.match(retry.failureReason ?? '', /hdc|device/i, 'The corrected file reaches the intentionally unavailable HDC executable.');
   console.log('PASS: multi-file diagnostics, per-line positions, suite checks, dynamic warnings and stale child removal.');
+  await testImpactEditor(workspace, header);
   await testBatchEditor(folder, header, problems);
+}
+
+async function testImpactEditor(workspace: string, header: string) {
+  const folder = await fs.mkdtemp(path.join(workspace, 'impact-'));
+  const child = vscode.Uri.file(path.join(folder, '子流程.yaml'));
+  const suites = ['普通 1', '录屏 2'].map(dir => vscode.Uri.file(path.join(folder, dir)));
+  await fs.writeFile(child.fsPath, header + '- back\n');
+  for (const suite of suites) {
+    await fs.mkdir(suite.fsPath);
+    await fs.writeFile(path.join(suite.fsPath, 'same.yaml'), header + '- runFlow: ../子流程.yaml\n');
+  }
+  const listed = await vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>('harmonyosRecorder.loadSuites', suites);
+  assert.equal(listed?.suites.length, 2, 'The packaged extension must accept a multi-directory selection');
+  const get = () => vscode.commands.executeCommand<import('../src/flow-impact').ImpactReport>('harmonyosRecorder.impact', [child]);
+  const report = await get();
+  assert.deepEqual(report.suites.map(s => s.entries[0].affected), [true, true]);
+  const ref = report.suites[1].entries[0].paths[0][0];
+  await vscode.commands.executeCommand('harmonyosRecorder.openReference', ref.from, ref.line);
+  assert.equal(vscode.window.activeTextEditor?.document.uri.fsPath, path.join(suites[1].fsPath, 'same.yaml'));
+  assert.equal(vscode.window.activeTextEditor?.selection.active.line, 2);
+  await vscode.commands.executeCommand('harmonyosRecorder.checkImpact');
+  const editor = await vscode.window.showTextDocument(child);
+  assert.ok(await editor.edit(builder => builder.insert(new vscode.Position(0, 0), '# unsaved\n')));
+  assert.equal(await get(), undefined, 'Unsaved dependencies must not produce a current impact result');
+  assert.ok(await editor.document.save());
+  const fresh = await get();
+  assert.equal(fresh.suites.length, 2);
+  console.log('PASS: packaged impact preview distinguishes same names, jumps to the reference and rejects unsaved input.');
 }
 
 async function testBatchEditor(folder: string, header: string, problems: (uri: vscode.Uri) => vscode.Diagnostic[]) {
