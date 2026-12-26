@@ -8,8 +8,9 @@ import { Connection } from './protocol';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
 import { parseSuiteInputs } from './flow-dependencies';
+import { pathKey } from './file-path';
 import { syntaxLocation, syntaxSummary } from './syntax-location';
-import { CheckProcess, FlowCheck, parseFlowCheck, parseSyntaxJson, unsupported } from './flow-check';
+import { CheckProcess, FlowCheck, parseFlowCheck, parseSyntaxJson, syntax, unsupported } from './flow-check';
 
 export interface ToolSettings {
   cliDirectory: string;
@@ -45,16 +46,6 @@ export async function createRunDirectory(root: string, kind: string): Promise<st
   return directory;
 }
 
-// Older Windows JDKs can expand an unquoted, unencodable filename as a '?' wildcard
-// before the CLI gets control. Quote each CRT argument separately, including argv[0].
-function javaArguments(launch: Launch) {
-  if (process.platform !== 'win32' || !launch.args.some(arg => /[^\x00-\x7f]|\?/.test(arg))) {
-    return { args: launch.args, options: {} };
-  }
-  const quote = (arg: string) => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
-  return { args: launch.args.map(quote), options: { windowsVerbatimArguments: true, argv0: quote(launch.executable) } };
-}
-
 function inspected(code: number, stdout: string, stderr: string): CheckProcess {
   // The VM prints these before running main(). Never expose the environment option values.
   const clean = stderr.replace(/^(?:(?:Picked up (?:JAVA_TOOL_OPTIONS|_JAVA_OPTIONS)|NOTE: Picked up JDK_JAVA_OPTIONS):[^\r\n]*(?:\r?\n|$))+/, '');
@@ -63,7 +54,7 @@ function inspected(code: number, stdout: string, stderr: string): CheckProcess {
 
 async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const { args, options } = javaArguments(launch);
+  const { args, options } = syntax.javaArguments(launch);
   const common = { cwd: launch.cwd, env: { ...launch.env, MAESTRO_DISABLE_UPDATE_CHECK: 'true' }, shell: false,
     windowsHide: true, timeout: 30000, signal };
   return new Promise<CheckProcess>((resolve, reject) => {
@@ -127,7 +118,27 @@ export async function checkFlowSyntax(root: string, settings: ToolSettings, file
     inspectInput({ ...launch, args: [...launch.args, ...args, '--', file] }, 4 * 1024 * 1024, signal);
   if (!capabilities.noOffline) {
     const offline = await check('harmonyos-check', '--format', 'json');
-    if (!unsupported(offline, 'harmonyos-check')) return parseFlowCheck(offline);
+    if (!unsupported(offline, 'harmonyos-check')) {
+      const result = parseFlowCheck(offline);
+      // The offline checker sometimes only identifies the file. Keep its decision and asset checks.
+      const unlocated = result.diagnostics.filter(issue => issue.code === 'FLOW_SYNTAX' && !issue.line);
+      if (!unlocated.length || capabilities.noJson || !(await fs.stat(file)).isFile()) return result;
+      try {
+        const detail = await check('check-syntax', '--format', 'json');
+        if (unsupported(detail, '--format')) capabilities.noJson = true;
+        if (detail.code !== 1) return result;
+        const findings = syntax.decodeSyntax(detail, root, [file]).entries[0].diagnostics;
+        result.diagnostics = result.diagnostics.flatMap(issue => {
+          if (!unlocated.includes(issue)) return [issue];
+          const matches = findings.filter(finding => pathKey(finding.file) === pathKey(issue.file));
+          return matches.length ? matches.map(finding => ({ ...finding, code: issue.code })) : [issue];
+        });
+      } catch {
+        signal?.throwIfAborted();
+        // A missing or malformed supplemental report cannot clear the original blocking error.
+      }
+      return result;
+    }
     capabilities.noOffline = true;
   }
   if ((await fs.stat(file)).isDirectory()) throw new Error('当前 CLI 不支持套件离线检查。请更新配套 CLI，或选择单个 Flow 检查语法。');
@@ -192,7 +203,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   check();
   log(`回放产物：${artifactsDir}\n`);
   const output = createWriteStream(path.join(artifactsDir, 'cli.log'), { flags: 'wx' });
-  const { args, options } = javaArguments(launch);
+  const { args, options } = syntax.javaArguments(launch);
   const child = spawn(launch.executable, args, { cwd: root, env: launch.env, ...options, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stopping: Promise<string> | undefined;
   const stop = () => stopping ??= stopOwnProcess(child);

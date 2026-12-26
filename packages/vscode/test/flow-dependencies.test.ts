@@ -3,10 +3,33 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
-import { collectFlowFiles, flowReferences as references, parseSuiteInputs } from '../src/flow-dependencies';
+import { collectFlowFiles, flowReferences as references, parseSuiteInputs, referenceAt } from '../src/flow-dependencies';
 import { documentFileKey, pathKey } from '../src/file-path';
 
 const flowReferences = (content: string) => references(content).flows;
+
+test('go to definition uses scalar ranges, nested hooks and static paths inside the same workspace', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-reference-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, 'workspace'), source = path.join(root, 'flows', 'a.yaml');
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  const flow = path.join(root, 'login #2.yml'), script = path.join(root, 'prepare.js');
+  await fs.writeFile(flow, '');
+  await fs.writeFile(script, '');
+  await fs.writeFile(path.join(tmp, 'outside.yaml'), '');
+  await fs.symlink(tmp, path.join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  const text = 'appId: demo\nonFlowStart:\n  - runScript: {file: ../prepare.js}\n---\n- repeat:\n    commands:\n      - retry:\n          file: "../login #2.yml" # comment';
+  const ref = await referenceAt(text, text.indexOf('login'), source, root);
+  assert.equal(ref?.file, flow);
+  assert.equal(text.slice(ref!.start, ref!.end), '"../login #2.yml"');
+  assert.equal((await referenceAt(text, text.indexOf('prepare'), source, root))?.file, script);
+  for (const word of ['comment', 'runScript', 'file:', 'onFlowStart']) assert.equal(await referenceAt(text, text.indexOf(word), source, root), undefined);
+  for (const step of ['runFlow: ../../outside.yaml', 'runFlow: ../alias/outside.yaml', 'runScript: ../missing.js',
+    'runFlow: ${APP}/login.yaml', 'runFlow: ../prepare.js', 'inputText: ../prepare.js', 'runScript: https://example.org/x.js']) {
+    const yaml = '- ' + step;
+    assert.equal(await referenceAt(yaml, yaml.length - 2, source, root), undefined, yaml);
+  }
+});
 
 test('scalar runFlow reference', () => {
   assert.deepEqual(flowReferences('- runFlow: child.yaml'), ['child.yaml']);

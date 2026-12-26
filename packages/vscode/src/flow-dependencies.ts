@@ -1,9 +1,17 @@
 import * as path from 'node:path';
-import { isMap, isSeq, parseAllDocuments } from 'yaml';
+import * as fs from 'node:fs/promises';
+import { isMap, isScalar, isSeq, parseAllDocuments } from 'yaml';
 import { pathKey } from './file-path';
 
-export function flowReferences(content: string): { flows: string[]; scripts: string[] } {
-  const flows: string[] = [], scripts: string[] = [];
+type FlowReference = { kind: 'flow' | 'script'; file: string; start: number; end: number };
+
+function references(content: string): FlowReference[] {
+  const found: FlowReference[] = [];
+  const add = (kind: FlowReference['kind'], value: unknown) => {
+    if (isScalar(value) && typeof value.value === 'string' && value.value && value.range) {
+      found.push({ kind, file: value.value, start: value.range[0], end: value.range[1] });
+    }
+  };
   const commandLists: unknown[] = [];
   for (const { contents } of parseAllDocuments(content, { prettyErrors: false })) {
     if (isMap(contents)) commandLists.push(contents.get('onFlowStart'), contents.get('onFlowComplete'));
@@ -13,22 +21,46 @@ export function flowReferences(content: string): { flows: string[]; scripts: str
     if (!isSeq(commands)) continue;
     for (const command of commands.items) {
       if (!isMap(command)) continue;
-      const runFlow = command.get('runFlow');
-      if (typeof runFlow === 'string' && runFlow) flows.push(runFlow);
-      const runScript = command.get('runScript');
-      const script = isMap(runScript) ? runScript.get('file') : runScript;
-      if (typeof script === 'string' && script) scripts.push(script);
+      const runFlow = command.get('runFlow', true);
+      add('flow', runFlow);
+      const runScript = command.get('runScript', true);
+      add('script', isMap(runScript) ? runScript.get('file', true) : runScript);
       for (const nested of [runFlow, command.get('retry')]) {
         if (!isMap(nested)) continue;
-        const file = nested.get('file');
-        if (typeof file === 'string' && file) flows.push(file);
+        add('flow', nested.get('file', true));
         commandLists.push(nested.get('commands'));
       }
       const repeat = command.get('repeat');
       if (isMap(repeat)) commandLists.push(repeat.get('commands'));
     }
   }
+  return found;
+}
+
+export function flowReferences(content: string): { flows: string[]; scripts: string[] } {
+  const flows: string[] = [], scripts: string[] = [];
+  for (const ref of references(content)) (ref.kind === 'flow' ? flows : scripts).push(ref.file);
   return { flows, scripts };
+}
+
+function inside(root: string, target: string) {
+  const relative = path.relative(root, target);
+  return !!relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+// Navigation never evaluates expressions or follows a file link outside the opened project.
+export async function referenceAt(content: string, offset: number, source: string, root: string) {
+  const ref = references(content).find(item => item.start <= offset && offset < item.end);
+  if (!ref || !inside(root, source) || /[\x00-\x1f:<>|?*]|\$\{/.test(ref.file) ||
+      path.win32.isAbsolute(ref.file) || !(ref.kind === 'flow' ? /\.ya?ml$/i : /\.js$/i).test(ref.file)) return;
+  const file = path.resolve(path.dirname(source), ref.file);
+  if (!inside(root, file)) return;
+  try {
+    const base = await fs.realpath(root);
+    const real = await fs.realpath(file);
+    if (!inside(base, real) || !(await fs.stat(real)).isFile()) return;
+    return { ...ref, file };
+  } catch { return; }
 }
 
 export function parseSuiteInputs(directory: string, output: string): { config: string | null; flows: string[] } {

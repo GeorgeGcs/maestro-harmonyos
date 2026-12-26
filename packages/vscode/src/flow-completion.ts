@@ -62,6 +62,43 @@ function scalar(node: unknown): string | undefined {
   return isScalar(node) && typeof node.value === 'string' ? node.value : undefined;
 }
 
+// One insertion, deletion, substitution or adjacent transposition. Ambiguous matches are never preferred.
+function nearKey(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+  if (a.length !== b.length) return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  return a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
+export function suggestedKey(source: string, offset: number, code: string, message: string) {
+  if (source.length > 1024 * 1024 || offset < 0 || offset >= source.length) return;
+  const start = source.lastIndexOf('\n', offset - 1) + 1;
+  const end = source.indexOf('\n', offset);
+  const line = source.slice(start, end < 0 ? undefined : end);
+  const match = /^( *(?:- +)?)([A-Za-z][A-Za-z0-9]{1,63}) *(?=:)/.exec(line);
+  if (!match) return;
+  const key = match[2], from = start + match[1].length, to = from + key.length;
+  if (offset < from || offset > to) return;
+  const command = match[1].includes('-');
+  if (code !== 'FLOW_SYNTAX' && code !== (command ? 'invalid-command' : 'unknown-property')) return;
+  // Bind to the exact key reported by Maestro, including when its column points to the colon.
+  const prefix = (command ? 'Invalid Command: ' : 'Unknown Property: ') + key;
+  if (message !== prefix && !message.startsWith(prefix + ':') && !message.startsWith(prefix + '.')) return;
+  const separator = [...source.slice(0, start).matchAll(/^---[ \t]*(?:#.*)?\r?$/gm)]
+    .find(candidate => hasFlowHeader(source.slice(0, candidate.index)));
+  if (!separator) return;
+  const base = separator.index! + separator[0].length;
+  const doc = parseDocument(source.slice(base, from) + marker + source.slice(to), { prettyErrors: false });
+  if (doc.errors.length) return;
+  const found = inCommands(doc.contents, from - base);
+  if (!found || found.slot !== (command ? 'command' : 'property')) return;
+  const candidates = found.choices.filter(choice => nearKey(key, choice.name));
+  if (candidates.length !== 1 || found.choices.some(choice => choice.name === key)) return;
+  return { from, to, original: key, replacement: candidates[0].name };
+}
+
 function atCursor(node: unknown, offset: number): boolean {
   return isScalar(node) && node.value === marker && node.range?.[0] === offset;
 }

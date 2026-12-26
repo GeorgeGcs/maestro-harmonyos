@@ -1,25 +1,25 @@
 # Maestro HarmonyOS
 
-[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.0 发行说明](docs/releases/0.2.0.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.1 发行说明](docs/releases/0.2.1.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**v0.2.0 发行包已核验** · [构建提交 `3e58a66`](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/commit/3e58a669796d1d7d7e6d73f5220d6724514b8f2c) · [升级与安装](docs/releases/0.2.0.md) · [运行报告示例](#从运行报告定位问题) · [v0.1.9 说明](docs/releases/0.1.9.md)
+**v0.2.1** · [升级与安装](docs/releases/0.2.1.md) · [批量检查与 JUnit 报告](docs/flow-check.md#批量检查与报告) · [运行报告示例](#从运行报告定位问题) · [v0.2.0 说明](docs/releases/0.2.0.md)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
-**从 v0.1.9 升级时，请一起更新 CLI、主机脚本和 VS Code 插件。** 可以先在电脑上检查用例和依赖，接上设备后比对控件截图，回放结束再查看每步的耗时和设备操作回执。
+**从 v0.2.0 升级时，请一起更新 CLI、主机脚本和 VS Code 插件。** 在资源管理器多选 Flow 后，可以一次检查全部入口。公共登录步骤拼错时，“问题”面板标出子文件的行列，并列出受影响的入口。按 F12 可以打开引用，按 `Ctrl+.` 查看拼写修正建议。
 
 工具运行在开发或测试电脑上，测试应用需提前安装，无需引入 ArkTS/HAR 运行依赖。本项目是独立社区适配项目，与 Maestro 上游及操作系统厂商不存在官方隶属关系。
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.0.md#附件与安装)
+**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.1.md#附件与安装)
 
-**源码构建使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `check-syntax` 可以一次检查多个文件，按子 Flow 的文件名、行号和列号报告错误。已有 `v0.2.0` 附件仍基于 `2.12.0`。`--version` 显示的是上游版本。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
+**v0.2.1 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 26 日 11:44，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 26 日 18:04，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -27,6 +27,7 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 
 | 项目 | 状态 | 验证依据 |
 | --- | --- | --- |
+| v0.2.1 编辑与检查 | **多入口语法检查** | 49 份示例离线检查通过。两个入口引用同一个错误子 Flow 时，VS Code 合并相同的错误，JUnit 分别报告两个失败入口。成品插件已验证快速修复、F12 跳转和保存后复查。[使用方法](docs/flow-check.md#批量检查与报告) |
 | v0.2.0 发行包 | **CLI、VSIX、便携包均已核验** | 便携包 579 个文件通过清单核验。与独立包逐一比对 200 个 CLI 文件，摘要一致。插件单测 **122/122**，成品 VSIX 在独立 VS Code 宿主联测 **10/10**。[Windows CI](https://github.com/GeorgeGcs/maestro-harmonyos/actions/runs/51888642849) |
 | v0.2.0 执行前检查 | **先检查，再点击** | 用 HDC 测试替身对比两版 CLI。后续步骤的滑动参数无效或基准图缺失时，v0.1.9 均先点击 1 次再报错，v0.2.0 均在点击前拦截，设备调用为零。有效用例两版各点击 1 次。[逐项对照](docs/progress/2026-12-26-run-diagnostics.md#执行前检查对照) |
 | v0.2.0 模拟器与报告 | **6 次执行、27 步符合预期** | API 22 模拟器中 5 次通过，刻意切换页签的 1 次检出 4,390 个变化像素。恢复后通过，6 次会话均已释放。插件与便携包导出的 6 份 JSON 逐一比对相同。[复测记录](docs/progress/2026-12-26-run-diagnostics.md) |
@@ -174,7 +175,7 @@ node examples/hmos-code-lab/prepare.mjs
 
 ## 跑一个 Flow
 
-先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.0 安装说明](docs/releases/0.2.0.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
+先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.1 安装说明](docs/releases/0.2.1.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
 
 使用便携包时，先在解压根目录打开 PowerShell。没有连接设备也可以核对 CLI 和示例文件：
 
@@ -183,7 +184,15 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.2.0 附件应依次输出 `2.12.0` 和 `OK`。用当前源码构建时，同一个用例应输出 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。CI 按退出码判断检查结果。接设备后，便携包用户在 `source` 目录运行下面的脚本，源码构建用户从仓库根目录运行并省略 `-CliDir ../cli`。
+v0.2.1 的两行输出依次为 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。v0.2.0 则为 `2.12.0` 和 `OK`。CI 请按退出码判断结果。
+
+用 v0.2.1 在同一个进程里检查两份用例，并保存报告。每次运行请指定新的报告文件名。
+
+```powershell
+node .\source\scripts\check-flow-syntax.mjs --cli-dir .\cli --junit .\reports\syntax.xml -- .\source\examples\component-collection\ci-smoke.yaml .\source\examples\visual-regression\stable-tab.yaml
+```
+
+接设备后，便携包用户在 `source` 目录运行下面的脚本，源码构建用户从仓库根目录运行并省略 `-CliDir ../cli`。
 
 以 [ComponentCollection 前台按钮用例](examples/component-collection/foreground/01-buttons.yaml)为例：应用已构建、签名并安装后，手动进入 **Button 按钮**页，保持应用前台、设备解锁，且胶囊按钮尚未点击。Flow 通过控件 ID 点击，并检查点击后的 ID：
 

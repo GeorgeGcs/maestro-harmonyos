@@ -89,6 +89,14 @@ try {
     Invoke-BuildStep build-cli { & (Join-Path $upstream 'gradlew.bat') -p $upstream :maestro-cli:installDist --no-daemon --console=plain }
     $cli = Join-Path $upstream 'maestro-cli/build/install/maestro'
     Invoke-BuildStep cli-version { & (Join-Path $cli 'bin/maestro.bat') --version }
+    $report.stage = 'flow-examples'
+    Invoke-BuildStep flow-examples {
+        $examples = @(git -C $root -c core.quotepath=false ls-files -- 'examples/*.yaml' 'examples/*.yml')
+        if ($LASTEXITCODE -ne 0 -or $examples.Count -eq 0) { throw 'Cannot enumerate tracked Flow examples.' }
+        $inputs = @($examples | ForEach-Object { Join-Path $root $_ })
+        & node (Join-Path $root 'scripts/check-flow-syntax.mjs') --cli-dir $cli --junit (Join-Path $output 'flow-syntax.xml') '--' @inputs
+    }
+    $report.stage = 'cli'
     Invoke-BuildStep hap-preparation { & (Join-Path $root 'scripts/tests/test-hap-preparation.ps1') -CliDir $cli }
     $report.stage = 'script-agent-tests'
     $testState = Join-Path ([IO.Path]::GetTempPath()) ("maestro-script-tests-" + [guid]::NewGuid().ToString('N'))

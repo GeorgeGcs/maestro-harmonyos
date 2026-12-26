@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.2.0 的附件名为 `maestro-harmonyos-recorder-0.2.0.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.2.1 的附件名为 `maestro-harmonyos-recorder-0.2.1.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 打开本地项目并信任工作区，在设置中配置：
 
@@ -92,6 +92,16 @@
 用户设置 `harmonyosRecorder.hostRecordingDeduplicateFrames` 默认沿用 CLI 环境变量 `MAESTRO_HARMONYOS_HOST_RECORDING_DEDUPLICATE_FRAMES`。选 `true` 会跳过连续且字节相同的 PNG 帧，保留画面停留时长。选 `false` 保留每一帧。将设置重置为默认值即可恢复继承。
 
 从 v0.1.8 起，有未保存文件时，插件先向配套 CLI 查询本次目录套件实际选中的 Flow，再检查套件配置、子 Flow 和 `runScript` 脚本。包含规则选中的隐藏目录也会检查。被排除且未被引用的文件可以留着草稿。若旧 CLI 无法返回清单，请先保存修改，或换用同版 CLI。面板缺少设备释放凭据时会提示检查会话。
+
+## 批量检查、快速修复和跳转
+
+在同一个工作区目录中多选 YAML 文件，右键选择 **HarmonyOS: 批量检查 Flow 语法**。也可以从命令面板选取文件。每批最多 200 个入口，一次调用配套 CLI，不连接设备。检查期间可取消。入口、子 Flow 或脚本有未保存的编辑时，请先保存再检查。
+
+两个入口引用同一份出错的子 Flow 时，问题面板合并相同的错误，展开可看到入口。编辑其中一个入口，另一个入口的诊断仍然保留。把光标放到拼错的键名上，按 `Ctrl+.` 查看修正建议。当前命令和参数只有一种相差一个字符或交换相邻字符的候选时才会给出建议。修改后仍需手动保存。
+
+要打开引用文件，在 `runFlow`、`retry.file` 和 `runScript` 的相对路径上按 F12。只定位当前受信任工作区目录内已存在的 YAML 或 JavaScript 文件。变量路径、工作区外文件和普通文本不提供跳转。
+
+批量检查使用 v0.2.1 配套的 Maestro 2.14.0。需要核对截图基准、媒体、脚本路径或整个目录时，仍用 **检查 Flow 语法**。遇到缺少具体位置的语法错误，单文件检查会尝试补查行列，正常通过时只检查一次。
 
 ## 离线检查与视觉基准
 

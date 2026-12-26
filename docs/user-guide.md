@@ -294,7 +294,7 @@ CI 分别报告原生 `execution`、设备 `released` 和 `quality.status`。质
 
 ### 一次点击会不会执行两遍
 
-使用 v0.2.0 的 CLI 和插件时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。下面是 [API 26 平板断连实测](progress/2026-12-23-rpc-disconnect.md)中的关键记录。
+使用 v0.2.0 或更新版 CLI 和插件时，在 VS Code 回放结果中打开“步骤通道日志 · RPC / HDC”，或展开 HTML 报告中对应步骤的同名日志。使用 `--harmonyos-agent-output` 时，可在证据索引中按 `stepId` 找到 `transport-<stepId>.log`。普通 CLI 日志可以搜索 `MAESTRO_TRANSPORT`。下面是 [API 26 平板断连实测](progress/2026-12-23-rpc-disconnect.md)中的关键记录。
 
 ```text
 step=4 input=1 kind=INPUT_TAP hdc=requested
@@ -321,7 +321,7 @@ step=4 layout=1 hdc=ok route=fallback
 
 单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。被 `runFlow` 引用的子文件仍要有完整的配置和命令段。
 
-从本分支构建的 CLI 使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
+v0.2.1 的 CLI 使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
@@ -339,7 +339,9 @@ $result = $LASTEXITCODE
 
 v0.2.0 发行附件使用上游 2.12.0，`check-syntax` 每次检查一个文件，成功时打印 `OK`。集成 CI 时请按退出码判断结果，避免依赖成功提示的文字。
 
-使用 v0.2.0 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
+需要为一批入口生成 JUnit 时，见[批量检查与报告](flow-check.md#批量检查与报告)。用 VS Code 检查时，可从工作区多选 YAML，右键执行“批量检查 Flow 语法”。共享子 Flow 的问题会标在实际出错的文件。用 F12 跳转到本地引用，用快速修复预览并修改命令名或参数名。详见[插件操作](../packages/vscode/README.md#批量检查快速修复和跳转)。
+
+使用 v0.2.0 或更新版 CLI 时，可运行 `maestro --platform harmonyos harmonyos-check --format json -- 文件或目录`，在交给设备之前再检查依赖和鸿蒙命令支持情况。`deferred` 表示还有条件要在运行时判断。详见[检查结果与退出码](flow-check.md#共享结果)。需要比较两张图时，可以从[裁剪同一个页签](../examples/visual-regression/README.md)开始。
 
 ## 首次运行预检
 

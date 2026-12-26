@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import type { Launch } from './bridge';
 import { object, string } from './protocol';
 import { syntaxSummary } from './syntax-location';
 
@@ -17,6 +18,19 @@ export interface FlowCheck {
   syntaxOnly?: boolean;
 }
 export interface CheckProcess { code: number; stdout: string; output: string }
+
+export interface SyntaxBatch {
+  code: 0 | 1 | 2;
+  entries: Array<{ file: string; error: string | null; diagnostics: FlowDiagnostic[] }>;
+  summary: { files: number; filesWithErrors: number; filesNotRead: number; errors: number };
+}
+
+export const syntax: {
+  syntaxInputs(root: string, files: string[]): Promise<string[]>;
+  javaArguments(launch: Launch): { args: string[]; options: { windowsVerbatimArguments?: boolean; argv0?: string } };
+  decodeSyntax(result: CheckProcess, root: string, inputs?: string[]): SyntaxBatch;
+  runSyntaxBatch(launch: Launch, inputs: string[], signal: AbortSignal): Promise<SyntaxBatch>;
+} = require('../evidence-report/scripts/flow-syntax.cjs');
 
 const position = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 0x7fffffff;
@@ -73,23 +87,6 @@ export function parseFlowCheck(result: CheckProcess): FlowCheck {
 
 // Maestro 2.13/2.14 include referenced files relative to the CLI's working directory.
 export function parseSyntaxJson(result: CheckProcess, root: string): FlowCheck {
-  const { files, summary } = readJson(result);
-  if (!Array.isArray(files) || !files.length || !object(summary)) throw invalid(result);
-  const diagnostics: FlowDiagnostic[] = [];
-  for (const entry of files) {
-    if (!object(entry) || !string(entry.path, 32768) || !entry.path || !Array.isArray(entry.findings)) throw invalid(result);
-    if (string(entry.error) && entry.error) throw new Error(`Maestro 语法检查器执行失败。${entry.path} ${entry.error}`);
-    if (entry.error != null) throw invalid(result);
-    const file = path.resolve(root, entry.path);
-    for (const item of entry.findings) {
-      if (!object(item) || !position(item.line) || !position(item.column) || !string(item.code) || !item.code ||
-          !string(item.title) || !item.title || !string(item.message, 1024 * 1024)) throw invalid(result);
-      const message = item.message ? `${item.title}: ${item.message}` : item.title;
-      diagnostics.push({ severity: 'error', code: item.code, file, line: item.line, column: item.column, message });
-    }
-  }
-  // This fallback accepts one file argument. Upstream counts arguments only, excluding referenced children.
-  if (summary.filesNotRead !== 0 || summary.errors !== diagnostics.length || summary.files !== 1 ||
-      summary.filesWithErrors !== result.code || result.code !== (diagnostics.length ? 1 : 0)) throw invalid(result);
+  const { diagnostics } = syntax.decodeSyntax(result, root).entries[0];
   return { status: diagnostics.length ? 'blocked' : 'passed', diagnostics, assets: [], syntaxOnly: true };
 }

@@ -114,6 +114,33 @@ appId: org.example.offline
         ($childResult[0].findings.code -join ',') -cne 'unknown-property,unknown-property') {
         throw 'Expected two syntax errors with source locations in the referenced child.'
     }
+    # Both parents fail once. An explicitly missing input is an execution error, not a third failed case.
+    $second = Join-Path $source 'another 入口.yaml'
+    $header + '- runFlow: child.yaml' | Set-Content -LiteralPath $second -Encoding utf8NoBOM
+    $batch = Join-Path $repo 'scripts/check-flow-syntax.mjs'
+    $xml = Join-Path $root 'batch.xml'
+    & node $batch --cli-dir $cli --junit $xml '--' $flow $second $flow > "$root/batch.out" 2> "$root/batch.err"
+    if ($LASTEXITCODE -ne 1) { throw 'Both inputs must fail syntax validation.' }
+    $suite = ([xml](Get-Content -LiteralPath $xml -Raw)).testsuite
+    if ($suite.tests -ne 2 -or $suite.failures -ne 2 -or $suite.errors -ne 0 -or $suite.testcase.Count -ne 2) {
+        throw 'Unexpected batch JUnit counters.'
+    }
+    foreach ($case in $suite.testcase) {
+        if ($case.failure.InnerText -notmatch 'child.yaml:4:5' -or $case.failure.InnerText -notmatch 'child.yaml:6:5') {
+            throw 'Both entries must point to the actual child source lines.'
+        }
+    }
+    $before = (Get-FileHash -LiteralPath $xml).Hash
+    & node $batch --cli-dir $cli --junit $xml '--' $second > "$root/existing.out" 2> "$root/existing.err"
+    if ($LASTEXITCODE -ne 2 -or $before -cne (Get-FileHash -LiteralPath $xml).Hash) { throw 'Existing report was not preserved.' }
+    $missing = Join-Path $root 'read-error.xml'
+    & node $batch --cli-dir $cli --junit $missing '--' $flow $second "$root/missing.yml" > "$root/read-error.out" 2> "$root/read-error.err"
+    if ($LASTEXITCODE -ne 2) { throw 'Expected a missing input error.' }
+    $suite = ([xml](Get-Content -LiteralPath $missing -Raw)).testsuite
+    if ($suite.tests -ne 3 -or $suite.failures -ne 2 -or $suite.errors -ne 1 -or $suite.testcase[2].error.type -cne 'Maestro.Input') {
+        throw 'Missing input must be separate from shared child failures.'
+    }
+    Remove-Item -LiteralPath $second
     '- launchApp' | Set-Content -LiteralPath $child -Encoding utf8NoBOM
     $null = Invoke-CheckProcess 'fragment' @('check-syntax','--fragment','--',$child) 0
     $null = Invoke-CheckProcess 'fragment-as-flow' @('check-syntax','--',$child) 1

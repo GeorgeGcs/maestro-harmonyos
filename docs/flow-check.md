@@ -2,13 +2,13 @@
 
 假设用例先点击“提交”，再比较结果页与 `approved.png`。如果基准图没放进工作区，点击以后才发现问题，重跑之前就得先查这笔提交到底有没有成功。这里把可以在电脑上确定的错误提前处理。
 
-本页适用于 v0.2.0 和含 `harmonyos-check` 的源码构建。v0.1.9 仍使用原有 `check-syntax`。
+自 v0.2.0 起可用 `harmonyos-check` 检查静态依赖。v0.2.1 增加了多个入口的语法检查和 JUnit 导出。v0.1.9 仍使用原有 `check-syntax`。
 
 [查看验证记录和三张对照图](progress/2026-12-23-flow-check-visual.md)。同一个“组件”页签在切换前后都能按文字找到，视觉断言还能识别选中状态的变化。
 
 ## 同一个 Flow，三种检查
 
-在仓库根目录执行下面几条命令。使用独立安装的 v0.2.0 CLI 时，将 `$cli` 改为该分发目录内的启动脚本。
+在仓库根目录执行下面几条命令。使用独立 CLI 时，将 `$cli` 改为该分发目录内的启动脚本。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
@@ -65,6 +65,25 @@ appId: org.example.offline
 | 现场条件 | 只读的 `agent.preflight` 和执行期检查 | `clearState` 要看目标应用是否允许清除数据。控件此刻是否可见，仍需在相应步骤断言。 |
 
 新增命令时应先明确驱动是否支持、允许从哪个入口调用，再为已知的参数限制增加共用校验。建议同时保留一条合法边界、一条确定失败和一条依赖设备或变量的用例。
+
+## 批量检查与报告
+
+假设 `orders.yaml` 和 `profile.yaml` 都通过 `runFlow` 引用 `common/login.yaml`。登录按钮的 `text` 拼成 `txet` 时，问题面板在登录文件处显示一条错误，展开能看到两个入口。JUnit 列出两个失败用例，每条都指向登录文件的实际行列。若同时把登录文件作为入口传入，报告里才会多一条用例。
+
+从 Windows 便携包根目录执行以下命令。源码构建用户从仓库根目录运行同一脚本，去掉 `.\source\` 前缀和 `--cli-dir .\cli` 即可。
+
+```powershell
+node .\source\scripts\check-flow-syntax.mjs --cli-dir .\cli --junit .\reports\syntax.xml -- .\source\examples\component-collection\ci-smoke.yaml .\source\examples\visual-regression\stable-tab.yaml
+$code = $LASTEXITCODE
+```
+
+| 退出码 | 报告如何解释 |
+| --- | --- |
+| 0 | 各入口语法通过。运行前仍可用 `harmonyos-check` 检查媒体、基准图和脚本依赖 |
+| 1 | 至少一个入口或引用文件有语法错误。查看 `failure` 中的路径、行、列和错误码 |
+| 2 | 无法读取的入口记为 `error`。检查器启动失败、输出不完整、参数错误或报告写入失败时，不得沿用已有报告判定本次结果 |
+
+脚本需要 JDK 17、Node.js 22.12 或以上和配套 CLI。每批最多 200 个不同入口，接受明确列出的 `.yaml`、`.yml` 文件。多次传入同一路径只检查一次。执行限时 60 秒，进程输出上限 8 MiB。大批次或路径过长可拆开执行，每批使用新的报告文件名。省略 `--junit` 时只打印摘要和问题位置。套件筛选、动态表达式和页面断言请分别通过套件预检或实际回放核实。
 
 ## 共享结果
 

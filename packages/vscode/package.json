@@ -2,7 +2,7 @@
   "name": "maestro-harmonyos-recorder",
   "displayName": "Maestro HarmonyOS Recorder",
   "description": "Inspect HarmonyOS controls, record standard Maestro YAML, and replay it on a selected device.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "HarmonyPandaWorkshop",
   "license": "Apache-2.0",
   "repository": {
@@ -76,6 +76,10 @@
         "title": "HarmonyOS: 检查 Flow 语法"
       },
       {
+        "command": "harmonyosRecorder.checkSelected",
+        "title": "HarmonyOS: 批量检查 Flow 语法"
+      },
+      {
         "command": "harmonyosRecorder.saveBaseline",
         "title": "HarmonyOS: 将 PNG 另存为视觉基准"
       },
@@ -94,6 +98,11 @@
     ],
     "menus": {
       "explorer/context": [
+        {
+          "command": "harmonyosRecorder.checkSelected",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.ya?ml$/i && !explorerResourceIsFolder",
+          "group": "navigation@10"
+        },
         {
           "command": "harmonyosRecorder.checkSyntax",
           "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /\\.ya?ml$/i)"

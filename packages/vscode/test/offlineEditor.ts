@@ -23,6 +23,7 @@ export async function testOfflineEditor(workspace: string) {
   await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(selected));
   await vscode.commands.executeCommand(command);
   assert.deepEqual(problems(selected).map(d => d.code), ['FLOW_SYNTAX']);
+  assert.equal(problems(selected)[0].range.start.line, 2, 'Recover a missing offline position from check-syntax');
   assert.deepEqual(problems(sibling), []);
   console.log('PASS: checking a Unicode filename never substitutes a matching sibling.');
   const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(main));
@@ -63,4 +64,51 @@ export async function testOfflineEditor(workspace: string) {
   assert.equal(retry.notStarted, false);
   assert.match(retry.failureReason ?? '', /hdc|device/i, 'The corrected file reaches the intentionally unavailable HDC executable.');
   console.log('PASS: multi-file diagnostics, per-line positions, suite checks, dynamic warnings and stale child removal.');
+  await testBatchEditor(folder, header, problems);
+}
+
+async function testBatchEditor(folder: string, header: string, problems: (uri: vscode.Uri) => vscode.Diagnostic[]) {
+  const batch = 'harmonyosRecorder.checkSelected';
+  const [a, b, c, child] = ['first.yaml', '第二 份.yaml', 'valid.yml', 'shared flow.yml']
+    .map(file => vscode.Uri.file(path.join(folder, file)));
+  const source = header + '- tapOn:\n    txet: 登录 # keep\n';
+  for (const parent of [a, b]) await fs.writeFile(parent.fsPath, header + '- runFlow: shared flow.yml\n');
+  await fs.writeFile(c.fsPath, header + '- back\n');
+  await fs.writeFile(child.fsPath, source);
+  const parent = await vscode.workspace.openTextDocument(a);
+  const definitions = await vscode.commands.executeCommand<Array<vscode.Location | vscode.LocationLink>>(
+    'vscode.executeDefinitionProvider', a, parent.positionAt(parent.getText().indexOf('shared flow.yml') + 2));
+  assert.ok(definitions.some(item => ('targetUri' in item ? item.targetUri : item.uri).fsPath === child.fsPath));
+  console.log('PASS: Go to Definition resolves the referenced Flow in the packaged extension.');
+  const doc = await vscode.workspace.openTextDocument(child);
+  await vscode.window.showTextDocument(doc, { preview: false });
+  await vscode.commands.executeCommand(batch, a, [a, b, c, a]);
+  for (const parent of [a, b, c]) assert.deepEqual(problems(parent), []);
+  const owners = () => problems(child)[0]?.relatedInformation?.map(link => link.location.uri.fsPath).sort();
+  assert.deepEqual(problems(child).map(d => [d.code, d.range.start.line, d.range.start.character]), [['unknown-property', 3, 4]]);
+  assert.deepEqual(owners(), [a.fsPath, b.fsPath].sort());
+  await vscode.commands.executeCommand('harmonyosRecorder.checkSyntax', a);
+  assert.equal(problems(child).length, 1, 'offline and batch checks should report the same finding only once');
+  assert.deepEqual(owners(), [a.fsPath, b.fsPath].sort());
+  const edit = new vscode.WorkspaceEdit();
+  await vscode.workspace.openTextDocument(b);
+  edit.insert(b, new vscode.Position(0, 0), '# edited\n');
+  assert.ok(await vscode.workspace.applyEdit(edit));
+  assert.deepEqual(owners(), [a.fsPath], 'editing B must retain the diagnostic from A');
+  const fixes = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider', child, problems(child)[0].range, vscode.CodeActionKind.QuickFix.value);
+  const fix = fixes.find(item => item.title === '将 txet 改为 text');
+  assert.ok(fix?.edit, 'No unambiguous fix was offered for the child selector');
+  assert.equal(doc.getText(), source);
+  assert.ok(await vscode.workspace.applyEdit(fix.edit));
+  assert.equal(doc.getText(), source.replace('txet', 'text'));
+  assert.ok(doc.isDirty);
+  assert.deepEqual(problems(child), []);
+  await vscode.commands.executeCommand(batch, [a, c]);
+  assert.deepEqual(problems(child), [], 'dirty child must not be checked from stale disk content');
+  assert.ok(await doc.save());
+  assert.ok(await (await vscode.workspace.openTextDocument(b)).save());
+  await vscode.commands.executeCommand(batch, [a, b, c]);
+  for (const uri of [a, b, c, child]) assert.deepEqual(problems(uri), []);
+  console.log('PASS: batch diagnostics retain both entry points, survive one edit and clear after a verified quick fix.');
 }

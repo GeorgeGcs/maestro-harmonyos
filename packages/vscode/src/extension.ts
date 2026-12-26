@@ -14,19 +14,22 @@ import { sourceSnapshot, StepSource } from './live-trace';
 import { importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors } from './selector-preview';
-import { FlowCheck } from './flow-check';
+import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
-import { hasFlowHeader, registerMaestroCompletion } from './yaml-completion';
+import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
 import { collectFlowFiles } from './flow-dependencies';
 import { documentFileKey, matchesDocumentPath, pathKey } from './file-path';
 
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number } } {
   recorder = new Recorder(context);
-  context.subscriptions.push(recorder, registerMaestroCompletion());
+  context.subscriptions.push(recorder, registerMaestroCompletion(), registerMaestroFixes(), registerMaestroDefinitions());
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.importTouch', () => recorder!.handle(() => recorder!.pickTouchRecording())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkSyntax', (uri?: vscode.Uri) =>
     recorder!.handle(() => recorder!.checkSyntax(uri?.scheme === 'file' ? uri.fsPath : undefined))));
+  context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkSelected',
+    (uri?: vscode.Uri | vscode.Uri[], selection?: vscode.Uri[]) => recorder!.handle(() =>
+      recorder!.checkSelected(Array.isArray(uri) ? uri : selection?.length ? selection : uri ? [uri] : undefined))));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkReadiness', () => recorder!.handle(() => recorder!.checkReadiness())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.saveBaseline', () => recorder!.handle(() => recorder!.pickBaseline())));
   for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
@@ -58,16 +61,16 @@ export async function saveRecordedFlow(destination: vscode.Uri, yaml: string): P
   await vscode.window.showTextDocument(existing ?? await vscode.workspace.openTextDocument(destination), { viewColumn: vscode.ViewColumn.Beside });
 }
 
-export async function assertSavedFlowInputs(flowPath: string, context?: Pick<RunRequest, 'root' | 'tools'>, signal?: AbortSignal,
+export async function assertSavedFlowInputs(flowPath: string | string[], context?: Pick<RunRequest, 'root' | 'tools'>, signal?: AbortSignal,
   changed?: ReadonlySet<vscode.TextDocument>): Promise<void> {
-  const stat = await fs.stat(flowPath);
+  const directory = typeof flowPath === 'string' && (await fs.stat(flowPath)).isDirectory() ? flowPath : undefined;
   const isDirty = (document: vscode.TextDocument) => document.uri.scheme === 'file' && document.isDirty;
   if (!changed?.size && !vscode.workspace.textDocuments.some(isDirty)) return;
-  let seeds = [flowPath];
+  let seeds = Array.isArray(flowPath) ? flowPath : [flowPath];
   let config: string | null = null;
-  if (stat.isDirectory()) {
+  if (directory) {
     if (!context) throw new Error('请先保存修改，或配置 CLI 以核对套件范围。');
-    const plan = await suiteInputs(context.root, context.tools, flowPath, signal);
+    const plan = await suiteInputs(context.root, context.tools, directory, signal);
     seeds = plan.flows;
     config = plan.config;
   }
@@ -114,13 +117,15 @@ class Recorder implements vscode.Disposable {
   private decorationRevision = 0;
   private liveSource?: { attempt: string; snapshot: string; bytes: Promise<Buffer | undefined> };
   private readonly syntaxDiagnostics = new FlowProblems();
+  private syntaxRevision = 0;
   private readonly syntaxChecks = new Map<string, { job: AbortController; changed: Set<vscode.TextDocument> }>();
   private readonly editorListeners = [
     vscode.window.onDidChangeVisibleTextEditors(() => this.decorate()),
     vscode.workspace.onDidChangeTextDocument(() => this.decorate()),
     vscode.workspace.onDidChangeTextDocument(event => {
       if (!event.contentChanges.length || event.document.uri.scheme !== 'file') return;
-      this.clearSyntax(event.document.uri);
+      this.syntaxRevision++;
+      this.clearSyntax(event.document.uri, true);
       for (const { changed } of this.syntaxChecks.values()) changed.add(event.document);
     }),
     vscode.workspace.onDidCloseTextDocument(document => {
@@ -149,7 +154,12 @@ class Recorder implements vscode.Disposable {
   private trusted(): void { if (!vscode.workspace.isTrusted) throw new Error('请先信任当前工作区，再运行本地设备工具。'); }
   async handle(action: () => void | Promise<void>): Promise<void> {
     try { this.trusted(); await action(); }
-    catch (error) { if (error instanceof OperationStopped) return; this.output.appendLine(errorMessage(error)); await vscode.window.showErrorMessage(errorMessage(error)); this.render(); }
+    catch (error) {
+      if (error instanceof OperationStopped) return;
+      this.output.appendLine(errorMessage(error));
+      void vscode.window.showErrorMessage(errorMessage(error));
+      this.render();
+    }
   }
   open(): void {
     this.trusted();
@@ -366,11 +376,77 @@ class Recorder implements vscode.Disposable {
       void vscode.window.showInformationMessage(`${name} 通过 Maestro ${scope}。`);
     }
   }
-  private clearSyntax(uri: vscode.Uri): void {
+  async checkSelected(selection?: readonly vscode.Uri[]): Promise<void> {
+    const files = selection ?? await vscode.window.showOpenDialog({
+      title: '批量检查 Flow 语法', canSelectMany: true, canSelectFolders: false,
+      filters: { 'Maestro Flow': ['yaml', 'yml'] },
+    });
+    if (!files?.length || this.disposed) return;
+    const folder = vscode.workspace.getWorkspaceFolder(files[0]);
+    if (!folder || files.some(file => file.scheme !== 'file' || vscode.workspace.getWorkspaceFolder(file)?.uri.fsPath !== folder.uri.fsPath)) {
+      throw new Error('请在同一个本地工作区目录内选择 YAML 文件。');
+    }
+    const root = folder.uri.fsPath, tools = this.settings(files[0]);
+    const keys = new Set(files.map(file => pathKey(file.fsPath)));
+    const job = new AbortController(), changed = new Set<vscode.TextDocument>();
+    for (const key of keys) {
+      this.syntaxChecks.get(key)?.job.abort();
+      this.syntaxChecks.set(key, { job, changed });
+    }
+    try {
+      await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification, title: '正在批量检查 Flow 语法', cancellable: true,
+      }, async (_, token) => {
+        const stop = token.onCancellationRequested(() => job.abort());
+        try {
+          if (token.isCancellationRequested) return;
+          const inputs = await syntax.syntaxInputs(root, files.map(file => file.fsPath));
+          for (const file of inputs) {
+            job.signal.throwIfAborted();
+            if (!(await fs.stat(file)).isFile()) throw new Error('请选择 YAML 文件。检查整个目录请使用“检查 Flow 语法”。');
+          }
+          await assertSavedFlowInputs(inputs, { root, tools }, job.signal);
+          const result = await syntax.runSyntaxBatch(await javaLaunch(root, tools, []), inputs, job.signal);
+          const revision = this.syntaxRevision;
+          if (changed.size) await assertSavedFlowInputs(inputs, { root, tools }, job.signal, changed);
+          if (job.signal.aborted || this.disposed) return;
+          const sources = result.entries.map(({ file, diagnostics, error }) => ({
+            uri: vscode.Uri.file(file), issues: error ? [{ file, code: 'INPUT_ERROR', severity: 'error' as const, message: error }] : diagnostics,
+          }));
+          if (!await this.syntaxDiagnostics.publishMany(sources, job.signal, () => revision === this.syntaxRevision)) {
+            void vscode.window.showInformationMessage('检查期间文件发生改动，请保存后重新检查。');
+            return;
+          }
+          const { files: count, filesWithErrors, errors, filesNotRead } = result.summary;
+          const report = `共 ${count} 个入口，${filesWithErrors} 个受影响，${filesNotRead} 个无法读取，${errors} 处语法错误。`;
+          this.output.appendLine(`批量语法检查 · ${report}`);
+          if (result.code === 0) {
+            void vscode.window.showInformationMessage(`${count} 个入口通过语法检查。素材和脚本依赖请用单文件或套件离线检查。`);
+          } else {
+            const logged = new Set();
+            for (const { uri, issues } of sources) {
+              if (issues.length) this.output.appendLine(`入口 ${uri.fsPath}`);
+              for (const issue of issues) {
+                if (logged.has(issue)) continue;
+                logged.add(issue);
+                this.output.appendLine(`${issue.file}:${issue.line ?? 1}:${issue.column ?? 1} [${issue.code}] ${issue.message}`);
+              }
+            }
+            void vscode.window.showErrorMessage(report + '请查看“问题”面板。');
+          }
+        } finally { stop.dispose(); }
+      });
+    } catch (error) {
+      if (!job.signal.aborted) throw error;
+    } finally {
+      for (const key of keys) if (this.syntaxChecks.get(key)?.job === job) this.syntaxChecks.delete(key);
+    }
+  }
+  private clearSyntax(uri: vscode.Uri, edited = false): void {
     const key = pathKey(uri.fsPath);
     this.syntaxChecks.get(key)?.job.abort();
     this.syntaxChecks.delete(key);
-    this.syntaxDiagnostics.clear(uri);
+    this.syntaxDiagnostics.clear(uri, edited);
   }
   private async validateSyntax(uri: vscode.Uri, root: string, document?: vscode.TextDocument): Promise<FlowCheck | undefined> {
     if (this.disposed || document?.isDirty || document?.isClosed) return;
@@ -382,9 +458,11 @@ class Recorder implements vscode.Disposable {
       const tools = this.settings(uri);
       await assertSavedFlowInputs(uri.fsPath, { root, tools }, job.signal);
       const result = await checkFlowSyntax(root, tools, uri.fsPath, job.signal);
+      const revision = this.syntaxRevision;
       if (changed.size) await assertSavedFlowInputs(uri.fsPath, { root, tools }, job.signal, changed);
       if (job.signal.aborted || this.disposed || document?.isDirty || document?.isClosed) return;
-      await this.syntaxDiagnostics.publish(uri, result.diagnostics, job.signal);
+      if (!await this.syntaxDiagnostics.publish(uri, result.diagnostics, job.signal,
+        () => this.syntaxRevision === revision)) return;
       this.output.appendLine(`${result.syntaxOnly ? '仅检查语法' : '离线检查'} ${uri.fsPath} [${result.status}]`);
       for (const issue of result.diagnostics) {
         this.output.appendLine(`${issue.file}:${issue.line ?? 1}:${issue.column ?? 1} [${issue.severity} · ${issue.code}] ${issue.message}`);

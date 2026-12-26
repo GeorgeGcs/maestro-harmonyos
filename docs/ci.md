@@ -57,6 +57,8 @@ Windows 构建会运行精简主机测试、完整鸿蒙驱动与传输测试，
 
 主机套件和 Windows 作业都运行上游 `CheckSyntaxCommandTest` 和鸿蒙 `HarmonyOsCheckSyntaxTest`。另用构建出的 CLI 验证 JSON 中子 Flow 的文件归属、错误行号、片段模式和执行前阻断。上游 2.14.0 更改了成功提示，脚本应使用退出码，详见[检查 Flow 语法](user-guide.md#检查-flow-语法)。
 
+Windows 构建的 `flow-examples` 步骤从 Git 索引列出 `examples/` 下受版本控制的 YAML，使用刚构建的 CLI 一次检查。生成的 `flow-syntax.xml` 位于 `windows-evidence` 根目录。每个入口是一条 JUnit 用例，公共子文件的问题会标在所有引用它的入口上。没有发现用例、检查失败或报告无效会停止构建。其他平台可直接调用[同一脚本](flow-check.md#批量检查与报告)。
+
 源码 fork 固定在根目录 [source-fork.lock.json](../source-fork.lock.json)。CI 获取该提交后，用独立 Git 索引将补丁应用于固定上游，比较完整源码树。两者不同就停止构建。在含有这两个提交的源码仓库上可以手工核对。
 
 ```powershell
@@ -180,7 +182,7 @@ Jenkins 轮询 Gitee 的 `main`，在本机 Windows 节点执行同一流程。�
 
 启动前会用实际安装的 Maestro `YamlCommandReader` 和文件访问范围解析 Flow，检查静态 YAML/JS 依赖。根目录之外的依赖、不符合 `.yaml`/`.yml`/`.js` 扩展名的依赖、无法静态解析的参数化文件路径及名称不符，都会在派发前失败。此检查只解析，不执行 JavaScript 或 HDC；它不是运行时 JS 沙箱，不能证明脚本中的任意文件访问或网络请求也已固定。
 
-使用带有[离线检查器](flow-check.md)的 v0.2.0 CLI 时，CI 还会登记 `assertScreenshot` 基准和 `addMedia` 静态媒体，核对路径及 SHA-256。单份资源上限为 4 MiB，合计 32 MiB。图片与媒体应放在 `sourceRoot` 内，使用静态相对路径。若基准将在运行时由 `takeScreenshot` 生成，冻结后不能再添加同名的源图片，否则会改变 Maestro 查找基准的顺序。动态资源路径无法按这份清单固定，需先改成确定路径。旧版 CLI 沿用原有检查范围。
+使用带有[离线检查器](flow-check.md)的 v0.2.0 或更新版 CLI 时，CI 还会登记 `assertScreenshot` 基准和 `addMedia` 静态媒体，核对路径及 SHA-256。单份资源上限为 4 MiB，合计 32 MiB。图片与媒体应放在 `sourceRoot` 内，使用静态相对路径。若基准将在运行时由 `takeScreenshot` 生成，冻结后不能再添加同名的源图片，否则会改变 Maestro 查找基准的顺序。动态资源路径无法按这份清单固定，需先改成确定路径。旧版 CLI 沿用原有检查范围。
 
 CI 会保存 `ci-inputs.json`，记录源码集合及哈希、场景路径和名称、应用参数与环境变量值的哈希、构建来源和实际四个核心 JAR，以及可选 HAP。它还固定 Java、Node、PowerShell、辅助脚本和安装目录中的 JAR 集合，并核对实际 runner 使用的 Java。冻结后输入发生变化会使检查失败。没有本地 HAP 仍可运行；提供 HAP 也只固定该文件，不证明手机上安装的应用与它对应，`installedApplicationCorrespondence` 保持 `unverified`。
 
