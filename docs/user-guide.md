@@ -14,6 +14,7 @@ Maestro HarmonyOS 让电脑按照 YAML 测试脚本操作鸿蒙应用：启动�
 | --- | --- |
 | 带鸿蒙适配的 Maestro CLI | 在终端执行标准 YAML，输出结果和截图 |
 | VSCode Recorder 扩展 | 看截图、选择控件、执行操作，生成 YAML 并回放 |
+| [多设备回归](device-shards.md) | 离线看计划，多个设备分担用例，或每台运行完整套件 |
 | 逐台验证脚本 | 在指定设备上顺序执行相同流程，按设备和轮次整理结果 |
 | CI 与固定验证计划 | 核对输入、构建文件和场景报告；需要重复统计时，另行固定轮次、必测步骤与统计口径 |
 
@@ -163,7 +164,7 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ### 1. 安装扩展
 
-使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.0.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.3.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 需要体验 `main` 中尚未发布的插件改动时，在仓库根目录执行：
 
@@ -226,7 +227,9 @@ try {
   -Env @{ START_TEXT = '输入演示' }
 ```
 
-一次 CLI 会话操作一台设备。需要逐台记录时，显式传入设备列表：
+一次 `test` 可为多台设备分别打开独立会话。分担入口用 `--shard-split`，每台全量用 `--shard-all`。建议先看[分配计划和时间线示例](device-shards.md)，再选择设备。按 Git 改动复测时，在本地仓库中执行 `harmonyos-plan --changed-since HEAD 套件目录` 查看范围。
+
+需要逐轮串行记录时，显式传入设备列表：
 
 ```powershell
 ./scripts/test-device-matrix.ps1 `
@@ -321,7 +324,7 @@ step=4 layout=1 hdc=ok route=fallback
 
 单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。被 `runFlow` 引用的子文件仍要有完整的配置和命令段。
 
-v0.2.1 和 v0.2.2 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
+v0.2.1 至 v0.2.3 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
@@ -415,7 +418,8 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 | `back`、`swipe`、`takeScreenshot` | 已实现，单台实测通过，包含滑动后重新定位 | 返回不保证等于关闭键盘；滑动时长由速度近似换算 |
 | 长按、`eraseText`、部分 `pressKey` | API 26 平板实测长按菜单、删除 50 个字符和 Back、Backspace、Enter、Escape、Tab。Tab 由应用回显键码 2049；已在本地视频播放中验证两个音量键并恢复原档位 | 删除通过逐次退格，需正确焦点。Home 和 Power 已在 API 26 平板分别验证桌面切换与熄屏，恢复后核对了原测试页面。[真机用例](../examples/component-collection/primitives/README.md) |
 | Flow 参数、条件、子流程 | 复用真实 Maestro 解析和执行层，集成测试通过 | 子流程调用到未支持的设备能力仍会失败 |
-| 单设备批量、逐台汇总 | 单设备批量、逐台工具单设备验证及第二台平板单页验证已有记录 | 已测批次按设备和固定版本分别统计；多设备分片暂未支持 |
+| [多设备并行](device-shards.md) | 两台 API 22 模拟器上验证用例拆分、每台全量、收尾和报告 | 限同一主机，不跨主机调度 |
+| 单设备批量、逐台汇总 | 单设备批量、逐台工具单设备验证及第二台平板单页验证已有记录 | 已测批次按设备和固定版本分别统计 |
 | retry 追踪、固定验证计划 | 独立 v2 trace 关联实际来源、步骤与尝试；已有开发场景验证 | 首次和最终通过分别统计，缺证据不算覆盖；不是正式稳定性结论 |
 | 通用 CI 入口 | v2 固定输入、真实静态解析及 JUnit 核对，已有本机真机冒烟 | GitHub Windows 主机构建已通过；通用模拟器流程已验证构建、安装、执行、归档和关停。具体运行范围见 CI 记录。 |
 | VS Code 操作录制 | 支持面板点选和设备触摸录制。API 22 模拟器上生成三条 ID 定位，保存并回放通过。 | 根据动作对应的树校验选择器。缺少证据时使用坐标并提示核对，旋转后重新连接。 |

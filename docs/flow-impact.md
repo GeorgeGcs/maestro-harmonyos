@@ -2,7 +2,7 @@
 
 在仓库中改动 `examples/component-collection/flows/common/home.yaml`，按钮、弹窗、输入、滚动和收起键盘 5 个用例会直接用到它。前 4 个用例各有一个录屏入口。只搜一遍文件名容易漏掉这 4 个间接调用。
 
-使用 [v0.2.2 的 CLI 和 VSIX](releases/0.2.2.md#附件与安装)。影响分析只读文件，不执行 Flow、JavaScript 或设备命令，不要求安装 HDC。原有语法检查、整套回放和 CI 仍可独立使用。
+使用 [v0.2.3 的 CLI 和 VSIX](releases/0.2.3.md#附件与安装)。影响分析只读文件，不执行 Flow、JavaScript 或设备命令，不要求安装 HDC。原有语法检查、整套回放和 CI 仍可独立使用。
 
 ## 在 VS Code 中定位调用方
 
@@ -11,6 +11,22 @@
 3. 工具栏可以刷新、对建议复测的 YAML 做批量语法检查，或导出新 JSON。未保存、已删除或分析时又修改的输入需要重新核对。导出不会覆盖既有文件。
 
 同一入口有多条引用时只显示一项。含录屏的入口会标注。批量检查沿用 `check-syntax` 的能力，目录配置、断言基准和设备可用性仍分别用 `harmonyos-check` 和设备预检核对。
+
+## 从 Git 改动开始
+
+打开受信任的本地仓库。在资源管理器选中一个或多个套件目录，右键选 **HarmonyOS: 按 Git 改动分析复测范围**。选 `HEAD` 看尚未提交的变化，选本地已有的 `origin/main` 看分支与工作区合起来的变化。可以直接输入提交号。命令不拉取远端，项目未使用 Git 时仍可手选文件。
+
+查看建议列表后，执行 **HarmonyOS: 运行建议复测的 Flow**。确认窗口会列出入口，说明是否要单独运行和是否包含录屏。没有相关入口时不会启动设备。测试侧栏的“运行全部测试”仍会运行已载入的全部入口。执行多个套件时按组处理，上一组未通过或清理未确认时停止后面的组。
+
+在命令行可对同一改动做只读复核。以下示例在源码仓根目录使用已配置的 CLI。
+
+```powershell
+& $cli --platform harmonyos harmonyos-impact --root . `
+    --suite examples/component-collection/flows `
+    --suite examples/component-collection/recorded --changed-since HEAD
+```
+
+响应中的 `git.base` 是共同祖先，`git.head` 是当前提交。重命名同时保留旧路径和新路径。工作区改动合计最多 200 个文件，未解决冲突、基线不存在或缺共同历史时先处理 Git 状态。不要把这些错误当作没有改动。不能同时传 `--changed` 和 `--changed-since`。查看[分配到设备与报告对照](device-shards.md#按-git-基线缩小范围)。
 
 ## 在命令行中复核
 

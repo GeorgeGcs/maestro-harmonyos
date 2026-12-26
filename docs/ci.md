@@ -1,5 +1,9 @@
 # 通用 CI 流程
 
+同一台 runner 接了多个设备，想缩短回归等待时，可以用 [CLI 分片](device-shards.md)。每次指定新输出目录，保留 `plan.json`、`summary.json`、`junit.xml` 和各设备的原始回执。把执行退出码和 `node scripts/shard-report.mjs --input 路径/summary.json --output 新报告.html --verify-evidence --require-success` 的退出码都纳入作业结果。解析 JUnit 时只导入根目录一份，递归导入会重复统计。需要按改动过滤时先执行 `harmonyos-plan --changed-since`，将无匹配入口记为跳过。
+
+需要安装指定 HAP、验证录屏或按同一环境重复跑稳定性测试时，继续使用下方的单设备流程。
+
 `scripts/ci/run-device-suite.ps1` 是平台无关的单设备入口。它先固定本次源码、构建文件和应用参数，再调用 Maestro CLI，核对执行结果、设备释放和原生 JUnit 场景清单；启用视频策略后，还会完整解码本次索引中的原视频。
 
 本机假执行器验证之外，已在一台真机上运行成功、预期断言失败及超时强制停止，检查后续阻止和 v2 恢复核销，见[补充验证记录](progress/2026-10-30-followup.md)。单设备入口使用预装工具、已构建的 CLI 和已准备的应用。

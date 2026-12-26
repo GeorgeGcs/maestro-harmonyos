@@ -1,5 +1,11 @@
 # 文档图片来源
 
+## 多设备回归的两份报告
+
+[分担用例](shard-review.png)来自同一组五条 ComponentCollection 用例。单设备 74.126 秒，双设备 47.994 秒，对应[计时记录](../progress/2026-12-27-device-shards.csv)中的第 11 批和第 1 批。图中用时按秒保留两位小数。
+
+[断言失败](shard-failure.png)来自独立的故障测试。两台设备各执行一个入口，第二台查找刻意设成不存在的目标 ID。页面选中了“新增失败”，展开第 7 行的等待操作。两张图片均为用 `scripts/shard-report.mjs --verify-evidence` 生成的本机 HTML 页面截图，取自 1366 像素宽的浏览器窗口。[验证方法](../progress/2026-12-27-device-shards.md)
+
 ## 运行报告中的步骤导航
 
 `run-navigation.png` 截自 v0.2.0 的离线 HTML 报告。使用 [2026 年 12 月 23 日 API 26 平板断连测试](../progress/2026-12-23-rpc-disconnect.md)的原始证据重新导出，在 Edge 中截取步骤导航区域。耗时和次数沿用当时的记录。

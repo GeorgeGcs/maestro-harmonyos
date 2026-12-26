@@ -1,27 +1,27 @@
 # Maestro HarmonyOS
 
-[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.2 发行说明](docs/releases/0.2.2.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+[跑一个 Flow](#跑一个-flow) · [演示入口](docs/demo.md) · [v0.2.3 发行说明](docs/releases/0.2.3.md) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-**v0.2.2** · [下载 CLI、VSIX 和便携包](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.2) · [升级与安装](docs/releases/0.2.2.md#附件与安装) · [功能验证记录](docs/progress/2026-12-27-flow-impact.md) · [运行报告示例](#从运行报告定位问题)
+**v0.2.3** · [下载 CLI、VSIX 和便携包](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.3) · [升级与安装](docs/releases/0.2.3.md#附件与安装) · [功能验证记录](docs/progress/2026-12-27-device-shards.md) · [运行报告示例](#从运行报告定位问题)
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
-**从 v0.2.1 升级，请同时更新 CLI 和 VS Code 插件。** 改了公共登录步骤，可以先查出哪些用例引用它。回归失败后，在编辑器里打开执行时的 YAML、截图和日志，修正后再复测。原始报告会保留。
+**从 v0.2.2 升级，请一起更新 CLI 和 VS Code 插件。** 修改公共登录步骤后，可按 Git 改动找出需要重跑的入口。在 VS Code 确认列表就能回放。手边有两台设备时，CLI 可以分担用例，也可以在每台上跑同一套，分别保留结果。
 
 工具运行在开发或测试电脑上，测试应用需提前安装，无需引入 ArkTS/HAR 运行依赖。本项目是独立社区适配项目，与 Maestro 上游及操作系统厂商不存在官方隶属关系。
 
 **让 Agent 调用测试：[鸿测 Agent 开源仓库](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)。** 鸿测基于本项目提供 MCP、CLI 和 HTTP 接口，负责提交回归任务、查询执行状态和交付 HTML 报告。接入方式见下方 [Agent 接入](#agent-接入)。
 
-**下载与校验。** 从 [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.2.md#附件与安装)
+**下载与校验。** 在 [GitHub](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.3) 或 [AtomGit](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) 选择同一版本的附件。只跑 Flow 可下载独立 CLI，需要示例和主机脚本可下载 Windows 便携包。在 VS Code 中录制、回放时，请另装同版 VSIX。用 `SHA256SUMS` 核对附件，用 `release-manifest.json` 确认构建提交。[安装说明](docs/releases/0.2.3.md#附件与安装)
 
 **改了一个子 Flow，哪些入口要重跑？** 例如修改 ComponentCollection 的 `common/home.yaml`，会影响 5 个普通入口和 4 个录屏入口。在 VS Code 右键选择 **查看受影响的 Flow** 可以沿引用路径跳到调用行，也可以用 `harmonyos-impact` 离线导出清单。[载入套件、从测试侧栏运行和复测失败入口](docs/flow-impact.md)
 
-**v0.2.2 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
+**v0.2.3 使用 [Maestro 2.14.0](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)。** `--version` 显示上游版本。批量检查一次启动 CLI，按入口输出 JUnit。原有单文件和套件检查继续核对依赖、静态媒体和截图基准。[从源码构建](docs/setup.md#构建-cli) · [检查命令与退出码](docs/user-guide.md#检查-flow-语法)
 
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 27 日 01:38，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 27 日 06:43，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
@@ -29,6 +29,8 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 
 | 项目 | 状态 | 验证依据 |
 | --- | --- | --- |
+| v0.2.3 多设备回归 | **RPC 下 86.315 秒降到 64.196 秒** | 同机两台 API 22 模拟器分担 5 个入口。每组 3 轮，整条命令的耗时中位数减少 **25.63%**。HDC 下从 253.807 秒到 162.220 秒，减少 **36.09%**。[逐批数据和计时范围](docs/progress/2026-12-27-device-shards.md) |
+| v0.2.3 选例与失败定位 | **只跑改动影响的 1/2 个入口** | VS Code 按 Git 变更选择入口，确认后在一台模拟器回放。在另一组双设备故障测试中，报告定位到第 7 行，两台释放后立即重跑通过。[报告与操作](docs/device-shards.md) |
 | v0.2.2 复测范围 | **5 个套件、16 个入口** | 与原执行规划逐个核对，4 个文件分别影响 9、2、2、5 个入口。代码工坊的 `find-below.yaml` 保留 4 条引用路径，合并为 2 个入口。[检查方法](docs/flow-impact.md) |
 | v0.2.2 测试侧栏 | **失败定位到第 4 行，单独复测通过** | API 22 模拟器上，首次运行、故意切错页签、修正后复测、主动停止和释放后重跑均符合预期。5 次均确认释放。离线校准与设备报告得到相同的差异图。[功能验证与限制](docs/progress/2026-12-27-flow-impact.md) |
 | v0.2.1 批量语法检查 | **86.87 秒降至 2.42 秒** | 同机同版 CLI，对 49 份示例交替测 3 组。以逐份启动的中位数为基准，批量检查耗时减少 **97.2%**。包含 JVM 启动与 JSON 核对，不含设备执行和 JUnit 写盘。[原始计时](docs/progress/2026-12-26-flow-workspace.md#49-份示例的检查耗时) |
@@ -63,6 +65,27 @@ Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通
 | [平板](docs/progress/2026-11-06-tablet-v012.md) | 约 **3 小时 29 分钟** | 约 **10 分 25 秒** | **20/20，100%** |
 
 耗时包含逐轮启动、执行和清理。两批分别保留各自的固定版本与设备环境，其他环境耗时会变化；上述数据不作为不同设备的性能对比。批次由脚本独立执行，两批均无重试、无人工干预，全部正常清理并释放设备。
+
+## 改动后如何安排回归
+
+比如只改了一个弹窗的公共操作。对照本地 `HEAD`，先看哪些入口会执行到它。下面的命令在 Git 工作区根目录执行，`$maestro` 指向已解压的 `cli\bin\maestro.bat`。分析时不用连接设备。
+
+```powershell
+$suite = 'examples/component-collection/flows'
+& $maestro --platform harmonyos harmonyos-plan --changed-since HEAD $suite
+```
+
+在 VS Code 里右键套件目录，选 **HarmonyOS: 按 Git 改动分析复测范围**，查看引用位置，再选 **HarmonyOS: 运行建议复测的 Flow**。如果有未保存的改动，先保存并刷新。纯源码压缩包没有 Git 历史，可以按文件查引用，或用下面的离线命令预览全套分配。
+
+```powershell
+& $maestro --platform harmonyos harmonyos-plan --shard-split 2 $suite
+```
+
+两台设备各有独立账号和数据时，`test --shard-split 2` 把入口分开执行。要对照不同机型上同一操作的结果，改用 `--shard-all 2`。CLI 会等两台都就绪再开始。批次结束后，打开离线报告即可看到每台用了多长时间、失败在哪一行、会话是否释放。
+
+![同一组 ComponentCollection 用例从单设备改为双设备执行后的报告](docs/images/shard-review.png)
+
+[多设备命令与参数](docs/device-shards.md) · [Git 复测与编辑器](docs/flow-impact.md) · [两台模拟器的计时与复现方法](docs/progress/2026-12-27-device-shards.md)
 
 ## 取树性能、失败定位和设备恢复
 
@@ -181,7 +204,7 @@ node examples/hmos-code-lab/prepare.mjs
 
 ## 跑一个 Flow
 
-先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.2 安装说明](docs/releases/0.2.2.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
+先按使用指南准备 JDK 17、Node.js 22.12+ 和 HDC，再选择同一版的 CLI、VSIX 或便携包并核对摘要。需要自行构建时，从固定上游应用本仓的鸿蒙补丁。插件需配置 Java、HDC 和鸿蒙适配 CLI。 [使用指南](docs/user-guide.md) · [v0.2.3 安装说明](docs/releases/0.2.3.md#附件与安装) · [构建说明](docs/build-reproducibility.md)
 
 使用便携包时，先在解压根目录打开 PowerShell。没有连接设备也可以核对 CLI 和示例文件：
 
@@ -190,9 +213,9 @@ node examples/hmos-code-lab/prepare.mjs
 .\cli\bin\maestro.bat check-syntax .\source\examples\component-collection\ci-smoke.yaml
 ```
 
-v0.2.2 的两行输出依次为 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。v0.2.0 则为 `2.12.0` 和 `OK`。CI 请按退出码判断结果。
+v0.2.3 的两行输出依次为 `2.14.0` 和 `Checked 1 file: 0 with errors, 0 errors.`。v0.2.0 则为 `2.12.0` 和 `OK`。CI 请按退出码判断结果。
 
-用 v0.2.2 在同一个进程里检查两份用例，并保存报告。每次运行请指定新的报告文件名。
+用 v0.2.3 在同一个进程里检查两份用例，并保存报告。每次运行请指定新的报告文件名。
 
 ```powershell
 node .\source\scripts\check-flow-syntax.mjs --cli-dir .\cli --junit .\reports\syntax.xml -- .\source\examples\component-collection\ci-smoke.yaml .\source\examples\visual-regression\stable-tab.yaml
@@ -289,7 +312,7 @@ Maestro 负责解析、编排、等待和断言；适配层将 UITest 布局映�
 
 ## Maestro 源码 fork
 
-适配仓保留补丁，方便审阅鸿蒙改动。要在 IDE 中调试 v0.2.2 的 Flow 影响分析和视觉校准，请检出[配套源码 `25da6ee0`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/25da6ee0bd46bae90cceaca44ec8e2c0bcd9d977)。复现 v0.2.1 时使用[发行版源码 `ca896275`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)。两者都基于 Maestro 2.14.0。
+要在 IDE 中调试 v0.2.3 的 Git 选例、多设备调度或 RPC 转发，请检出[配套源码 `8086197f`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/8086197f16bd43a33a5459cf2019c95a4eda44a5)。复现旧版时分别使用 [v0.2.2 的源码 `25da6ee0`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/25da6ee0bd46bae90cceaca44ec8e2c0bcd9d977) 和 [v0.2.1 的源码 `ca896275`](https://atomgit.com/GeorgeGcs/maestro-source-fork/commit/ca8962759a92994382ae289b663c001769fad681)。这三个版本都基于 Maestro 2.14.0。
 
 - **适配主仓（本仓）**保存上游锁、鸿蒙补丁、VS Code 扩展、运行脚本和示例。核对改动或复现交付构建，可按[上游锁](upstream.lock.json)和[补丁说明](patches/maestro/README.md)准备源码。
 - **Maestro 源码 fork** 包含完整的 Gradle 工程和已集成的鸿蒙适配。检出对应提交后可直接构建 `:maestro-cli:installDist`。[AtomGit 源码镜像](https://atomgit.com/GeorgeGcs/maestro-source-fork) · [GitHub 稳定分支](https://github.com/GeorgeGcs/Maestro-fork/tree/harmonyos/stable)
@@ -331,13 +354,13 @@ node examples/agent-client/run.mjs `
 | YAML 与 ArkUI 操作 | 支持 `tapOn`、输入、滑动、可见性断言、截图及 Flow 编排；具体命令见[已实现与限制](docs/setup.md#已实现与限制)。自绘界面或不可识别节点需单独验证。 |
 | 安装测试应用 | 自 v0.1.6 起，`harmonyos-prepare-app` 可在 Flow 执行前按 SHA-256 校验签名 HAP，安装后核对包名和版本，输出本机或 CI 可归档的回执。覆盖已安装的应用需显式传入 `--replace`。也可用 DevEco Studio 或 HDC 提前安装。[调用示例](docs/user-guide.md#准备签名-hap) |
 | 应用权限 | 自 v0.1.6 起，`setPermissions` 和 `launchApp.permissions` 支持在 API 26 及以上、提供 `atm` 的设备上，对调试签名应用已声明的单项 `user_grant` 权限执行 `allow` 或 `deny`。API 26 真机在 `launchApp` 时授予相机权限，进入样例首页后用 `setPermissions` 撤销，前后状态均已读回核对。[命令支持范围](docs/user-guide.md#当前支持范围) |
-| 报告与 CI | 支持 Flow/目录执行、Maestro 结果、JUnit 报告和通用 Windows CI 入口。首次与重试后的最终结果分别记录。 |
+| 报告与 CI | 支持按 Git 变更筛选、单机多设备并行、独立归档、合并 JUnit、离线报告和多轮统计。首次与重试后的最终结果分别记录。 |
 | VS Code 辅助编写 | 支持截图与控件树点选、真机触摸录制和 UITest 记录导入。点击优先使用经同次录制控件树核对的唯一 ID 或文本，证据不足时生成坐标供核对。生成的标准 Maestro YAML 可在插件内校验和回放，运行面板可查看当前行、各次重试和对应的失败证据。 |
 | 视频与会话恢复 | 录屏默认关闭。启用主机录像时，VS Code 预览与录屏复用截图通道。主机录像默认保留连续相同帧。设置 `MAESTRO_HARMONYOS_HOST_RECORDING_DEDUPLICATE_FRAMES=true` 可合并连续相同画面并保留停留时长。Huawei 系统录屏仍支持[分段执行](examples/hmos-code-lab/flows/recorded-suite/README.md)，已有完整场景三段原片解码记录。会话异常后的设备释放仍按原会话和资源凭据核验。 |
 
-每个 CLI 会话操作一台本机 HDC 设备，[逐台验证脚本](docs/device-matrix.md)依次建立会话。当前源码已在 API 22 模拟器验证自定义 URI 分发和 PNG 图库导入。`addMedia`、`setOrientation` 和 `clearState` 的设备条件见[命令支持范围](docs/user-guide.md#当前支持范围)。Flow 内安装 HAP、Studio、内置 MCP 服务、多设备分片和云端运行尚未接入。面向 Agent 的 MCP 服务由上述鸿测项目提供。
+一个会话对应一台本机 HDC 设备。CLI 支持[同机并行](docs/device-shards.md)，VS Code 回放和单次 Agent 任务仍面向一台设备。[逐台验证脚本](docs/device-matrix.md)保留串行执行方式。当前源码已在 API 22 模拟器验证自定义 URI 分发和 PNG 图库导入。`addMedia`、`setOrientation` 和 `clearState` 的设备条件见[命令支持范围](docs/user-guide.md#当前支持范围)。Flow 内安装 HAP、Studio、内置 MCP 服务、跨主机调度和云端运行尚未接入。面向 Agent 的 MCP 服务由上述鸿测项目提供。
 
-各版发行说明记录对应的源码、文件摘要和设备范围。v0.1.5 发行包已在 API 22 模拟器复测，并在 API 26 平板完成分段录屏套件开发回归。历史手机和平板的正式 20 轮结果沿用各自冻结版本。 [v0.2.0](docs/releases/0.2.0.md) · [v0.1.9](docs/releases/0.1.9.md) · [v0.1.8](docs/releases/0.1.8.md) · [v0.1.7](docs/releases/0.1.7.md) · [v0.1.6](docs/releases/0.1.6.md) · [v0.1.5](docs/releases/0.1.5.md) · [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
+各版发行说明记录对应的源码、文件摘要和设备范围。v0.1.5 发行包已在 API 22 模拟器复测，并在 API 26 平板完成分段录屏套件开发回归。历史手机和平板的正式 20 轮结果沿用各自冻结版本。 [v0.2.3](docs/releases/0.2.3.md) · [v0.2.2](docs/releases/0.2.2.md) · [v0.2.1](docs/releases/0.2.1.md) · [v0.2.0](docs/releases/0.2.0.md) · [v0.1.9](docs/releases/0.1.9.md) · [v0.1.8](docs/releases/0.1.8.md) · [v0.1.7](docs/releases/0.1.7.md) · [v0.1.6](docs/releases/0.1.6.md) · [v0.1.5](docs/releases/0.1.5.md) · [v0.1.4](docs/releases/0.1.4.md) · [v0.1.3](docs/releases/0.1.3.md) · [v0.1.2](docs/releases/0.1.2.md) · [v0.1.1](docs/releases/0.1.1.md)
 
 详细范围见[测试计划与记录](docs/acceptance.md)、[重复验证计划](docs/validation-plan.md)、[手机完整套件记录](docs/progress/2026-11-05-hdc-cleanup.md)和[平板完整套件记录](docs/progress/2026-11-06-tablet-v012.md)。
 

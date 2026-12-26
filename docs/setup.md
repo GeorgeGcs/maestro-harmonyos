@@ -199,7 +199,7 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
   --test-output-dir ./artifacts/batch-run
 ```
 
-`my-flows` 中应只放本次要运行的流程，并提供各流程需要的参数。任一流程失败时，CLI 返回非零退出码。单设备批量与多设备分片是两项能力，当前仍不支持分片。
+`my-flows` 中应只放本次要运行的流程，并提供各流程需要的参数。任一流程失败时，CLI 返回非零退出码。要把独立入口分给多台设备，先用 `harmonyos-plan` 看分配结果，再给 `test` 传 `--shard-split` 或 `--shard-all`。详见[多设备回归](device-shards.md)。
 
 需要按设备分别留证时，使用 `scripts/test-device-matrix.ps1`，显式传入 `DeviceIds` 和相同的 Flow、应用参数。它按设备及轮次串行调用现有运行脚本，保存各轮退出码、环境和构建指纹，生成 `matrix.json`、`matrix.md`；默认每台一轮，失败不自动重试。已有单设备 1/1 与前台按钮单 Flow 20/20 的记录，双设备矩阵尚未验证；不能把分别执行的手机、平板单页结果合并为矩阵通过。参数和统计规则见[逐台设备验证](device-matrix.md)。
 
@@ -212,6 +212,7 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
 | 等待与截图 | 连续读取布局判断稳定；截图使用 UITest PNG，坐标按设备实际像素处理 |
 | 设备会话 | 本机 HDC、单设备、显式平台选择及会话关闭；无设备、多设备未指定目标、设备动作失败都会报错 |
 | 操作录制辅助 | VSCode 截图与控件树点选，执行动作后生成标准 YAML，保存并通过 CLI 回放；仅记录插件内操作 |
+| 多设备并行 | 同一主机显式指定目标，支持分担用例和每台全量，独立会话、JUnit 和收尾记录 |
 | 逐台验证 | 显式设备列表、计划轮次、独立产物及 JSON/Markdown 汇总；已有单设备实测 |
 | 视频录屏 | 可选 Huawei 系统录屏后端；显式开启，按本次唯一文件导出和清理 |
 | 深链接 | `openLink` 由系统解析 URI。API 22 模拟器已验证自定义 URI 及查询参数。 |
@@ -220,7 +221,7 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
 | 签名 HAP | v0.1.5 需先用 DevEco Studio 或 HDC 安装应用。当前 `main` 构建的 CLI 可在 Flow 外运行 `harmonyos-prepare-app`，指定设备、预期包名和 HAP 的 SHA-256。覆盖同名包需显式传入 `--replace`。[命令及安装回执示例](user-guide.md#准备签名-hap) |
 | 应用权限 | v0.1.5 保留应用已有权限。当前 `main` 的 `setPermissions`、`launchApp.permissions` 需要 API 26 及以上、设备提供 `atm`，且调试签名的应用已声明目标 `user_grant` 权限。每次指定一个权限名及 `allow` 或 `deny`。API 26 真机在 `launchApp` 时授予相机权限，进入样例首页后用 `setPermissions` 撤销，前后状态均已读回核对。 |
 | 尚未支持 | Flow 内安装 HAP、位置及代理设置 |
-| 尚未接入 | Studio、MCP、自动启动设备、多设备分片和云端运行 |
+| 尚未接入 | Studio、内置 MCP、自动启动设备和云端运行 |
 
 `back` 是设备返回键，不能保证在所有应用中都等同于关闭键盘。UITest 的文本输入、布局可见范围和滑动行为可能因系统版本或控件而不同；滑动时长通过速度近似换算。主机模拟测试不能证明这些行为在手机上可用。
 
@@ -229,6 +230,8 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
 ## RPC 取树
 
 CLI 和 VS Code 默认在所选设备上检查 UITest 的 `@uitest_socket` 监听。存在监听时，Maestro 登记并建立一个本机 HDC 转发，经 `captureLayout` 读取节点。服务未运行、转发不可用或 RPC 读取失败时，继续使用 HDC 取树。自动模式由设备会话负责核对和移除本次建立的转发。可设置 `MAESTRO_HARMONYOS_LAYOUT_RPC_AUTO=false` 跳过自动探测。
+
+本地 x86_64 模拟器有时只提供回环 TCP 服务。使用下方脚本启动已核验的代理时，它会检查原端口空闲、进程号和启动时间，CLI 再核对本轮进程与监听。会话日志显示 `automatic_emulator_forward`。仅限通过 `127.0.0.1:端口` 连接的本地模拟器。不会直接接入启动前就存在的 TCP 服务。多目标准备方法见[在专用模拟器使用 RPC](device-shards.md#在专用模拟器使用-rpc)。
 
 ### 检查和准备 RPC
 
