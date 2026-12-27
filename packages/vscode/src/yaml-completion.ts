@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { completeFlow, suggestedKey } from './flow-completion';
 import { referenceAt } from './flow-dependencies';
 import { hasFlowHeader } from './yaml-header';
+import { commandHelp, helpAt } from './flow-help';
 
 export { hasFlowHeader };
 
@@ -51,7 +52,8 @@ const itemKinds = {
 };
 
 export function registerMaestroCompletion(): vscode.Disposable {
-  return vscode.languages.registerCompletionItemProvider({ language: 'yaml', scheme: 'file' }, {
+  const files = { language: 'yaml', scheme: 'file' };
+  const completionProvider = vscode.languages.registerCompletionItemProvider(files, {
     provideCompletionItems(document, position) {
       const completion = completeFlow(document.getText(), document.offsetAt(position));
       if (!completion) return;
@@ -60,9 +62,25 @@ export function registerMaestroCompletion(): vscode.Disposable {
         const item = new vscode.CompletionItem(choice.name, itemKinds[completion.slot]);
         item.range = range;
         item.insertText = choice.text;
-        item.detail = 'Maestro';
+        const key = completion.slot === 'command' ? choice.name : choice.helpKey;
+        const help = key ? commandHelp(key) : undefined;
+        item.detail = help ? `Maestro · HarmonyOS ${help.kind}` : 'Maestro';
+        if (help) item.documentation = help.detail;
         return item;
       });
     },
   }, ' ', '-', ':');
+  const hover = vscode.languages.registerHoverProvider(files, {
+    provideHover(document, position, token) {
+      const word = document.getWordRangeAtPosition(position, /[a-zA-Z]+/);
+      if (!word || token.isCancellationRequested) return;
+      const name = document.getText(word);
+      if (!commandHelp(name) && name !== 'permissions') return;
+      const help = helpAt(document.getText(), document.offsetAt(position));
+      if (!help) return;
+      const body = new vscode.MarkdownString(`**HarmonyOS · ${help.kind}**\n\n`).appendText(help.detail);
+      return new vscode.Hover(body, new vscode.Range(document.positionAt(help.start), document.positionAt(help.end)));
+    },
+  });
+  return vscode.Disposable.from(completionProvider, hover);
 }

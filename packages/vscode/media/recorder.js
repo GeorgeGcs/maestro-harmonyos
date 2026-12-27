@@ -35,6 +35,7 @@
       ? !state.run.canStop || state.run.status === '正在停止'
       : !state.busy && !state.connected;
     element('runFile').disabled = state.busy;
+    element('runFileWithHap').disabled = state.busy;
     element('startTouch').disabled = state.busy;
     element('stopTouch').disabled = !state.touch?.active || state.touch.stopping;
     element('replayTouch').disabled = state.busy || !state.touch?.canReplay;
@@ -145,7 +146,7 @@
       snapshotId: state.snapshot?.snapshotId, nodeId: selectedNode.nodeId, yaml: selectorPreview.selected.yaml,
     });
   });
-  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'rerun', 'history', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax', 'saveBaseline', 'calibrate']) element(id).addEventListener('click', () => send(id));
+  for (const id of ['connect', 'disconnect', 'refresh', 'save', 'replay', 'replayFailure', 'clear', 'stop', 'artifacts', 'runFile', 'runFileWithHap', 'rerun', 'history', 'startTouch', 'stopTouch', 'replayTouch', 'checkSyntax', 'checkTouchSyntax', 'saveBaseline', 'calibrate']) element(id).addEventListener('click', () => send(id));
   element('runPreview').addEventListener('change', event => send('runPreview', { enabled: event.currentTarget.checked }));
   element('runArtifacts').addEventListener('click', () => send('artifacts'));
   element('runEvidence').addEventListener('click', () => send('replayFailure'));

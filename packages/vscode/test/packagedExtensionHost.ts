@@ -135,4 +135,22 @@ export async function run(): Promise<void> {
     'vscode.executeCompletionItemProvider', vscode.Uri.file(flow), new vscode.Position(5, 18));
   assert.ok(completion?.items.some(item => item.label === 'SQUARE' && item.detail === 'Maestro'));
   console.log('PASS: VSIX supplies nested selector enum values from the bundled schema.');
+  const hints = path.join(cases, 'command-notes.yaml');
+  const contents = header + '- launchApp:\n    permissions:\n      camera: allow\n- tapOn: setPermissions\n- setPer';
+  await fs.writeFile(hints, contents);
+  const doc = await vscode.workspace.openTextDocument(hints);
+  const suggestions = await vscode.commands.executeCommand<vscode.CompletionList>(
+    'vscode.executeCompletionItemProvider', doc.uri, doc.positionAt(contents.length));
+  assert.ok(suggestions?.items.some(item => item.label === 'setPermissions' && item.detail?.includes('实验性') &&
+    typeof item.documentation === 'string' && item.documentation.includes('API 26')));
+  const help = async (word: string) => {
+    const hover = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider',
+      doc.uri, doc.positionAt(contents.indexOf(word) + 1));
+    // MarkdownString.appendText escapes literal spaces to non-breaking spaces in the host.
+    return (hover ?? []).flatMap(h => h.contents.map(c => typeof c === 'string' ? c : c.value))
+      .join('\n').replaceAll('&nbsp;', ' ');
+  };
+  assert.match(await help('permissions'), /API 26/);
+  assert.doesNotMatch(await help('setPermissions'), /API 26/);
+  console.log('PASS: VSIX explains HarmonyOS conditions on command names and launch properties, not selector values.');
 }

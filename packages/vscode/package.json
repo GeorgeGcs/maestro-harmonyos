@@ -68,6 +68,10 @@
         "title": "HarmonyOS: 运行 YAML 或套件"
       },
       {
+        "command": "harmonyosRecorder.runFileWithHap",
+        "title": "HarmonyOS: 准备 HAP 后运行 YAML 或套件"
+      },
+      {
         "command": "harmonyosRecorder.importTouch",
         "title": "HarmonyOS: 导入设备触摸录制"
       },
@@ -221,6 +225,21 @@
           "scope": "machine",
           "default": "",
           "description": "Absolute path to the existing local device state directory shared with CI or the worker. Empty inherits MAESTRO_HARMONYOS_SHARED_DEVICE_STATE."
+        },
+        "harmonyosRecorder.hapPreparation": {
+          "type": ["object", "null"],
+          "default": null,
+          "scope": "machine",
+          "additionalProperties": false,
+          "required": ["file", "bundleId", "versionCode", "sha256"],
+          "properties": {
+            "file": { "type": "string", "description": "本机 HAP 绝对路径" },
+            "bundleId": { "type": "string" },
+            "versionCode": { "type": "integer", "minimum": 1 },
+            "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+            "replace": { "type": "boolean", "default": false, "description": "允许替换指定应用，运行前仍需确认。" }
+          },
+          "description": "只用于“准备 HAP 后运行”命令。普通运行和录制不安装应用。"
         },
         "harmonyosRecorder.hostRecordingFfmpeg": {
           "type": "string",

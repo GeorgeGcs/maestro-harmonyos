@@ -5,6 +5,7 @@ import { execFile, spawn, ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
 import { Connection } from './protocol';
+import { HapPreparation, hapArgs, HapReceiptError, verifyHapReceipt } from './hap-preparation';
 import { Launch } from './bridge';
 import { ReplayFailure } from './replay-evidence';
 import { CalibrationQuery, parseCalibration } from './visual-calibration';
@@ -190,6 +191,7 @@ export async function checkFlowSyntax(root: string, settings: ToolSettings, file
 }
 
 export interface ReplayInput {
+  hapPreparation?: HapPreparation;
   yaml?: string; flowPath?: string; additionalFlows?: readonly string[]; env?: readonly string[];
   previousAttemptId?: string;
   gitSelection?: boolean;
@@ -225,6 +227,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const launch = await javaLaunch(root, settings, ['--device', connection.deviceId, 'test',
     '--test-output-dir', artifactsDir, '--harmonyos-agent-output', agent,
     '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId,
+    ...hapArgs(input.hapPreparation, artifactsDir),
     ...(input.env ?? []).flatMap(entry => ['-e', entry]), '--', flow, ...(input.additionalFlows ?? [])], connection);
   if (settings.hostRecordingFfmpeg) {
     if (!path.isAbsolute(settings.hostRecordingFfmpeg) || /[\x00]/.test(settings.hostRecordingFfmpeg)) {
@@ -315,6 +318,9 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
     const [exitCode] = await Promise.race([completion, aborted]);
     if (spawnError) throw spawnError;
     if (forcedStop) await aborted;
+    if (input.hapPreparation && exitCode === 0) {
+      await verifyHapReceipt(artifactsDir, connection.deviceId, input.hapPreparation);
+    }
     if (onAttempt) {
       await fs.writeFile(path.join(artifactsDir, 'editor-exit.json'),
         JSON.stringify({ schemaVersion: 1, runId, attemptId, exitCode }) + '\n', { flag: 'wx' })
@@ -322,7 +328,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
     }
     return { exitCode, artifactsDir, attemptDir };
   } catch (error) {
-    if (error === spawnError || forcedStop) throw error;
+    if (error === spawnError || forcedStop || error instanceof HapReceiptError) throw error;
     const detail = await stopAndObserve();
     throw new Error(`cli.log 写入失败：${error instanceof Error ? error.message : error}。${detail}`);
   } finally { signal?.removeEventListener('abort', abort); }

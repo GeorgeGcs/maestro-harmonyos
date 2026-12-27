@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
+import { readHapSetting } from './hap-preparation';
 import { queryDeviceChoices, requireSelectable, reserveTouch } from './device-reservation';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, replayInputs, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, string } from './protocol';
@@ -52,7 +53,7 @@ export function activate(context: vscode.ExtensionContext): { getStatus(): { pan
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.checkReadiness', () => recorder!.handle(() => recorder!.checkReadiness())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.calibrate', () => recorder!.handle(() => recorder!.calibrate())));
   context.subscriptions.push(vscode.commands.registerCommand('harmonyosRecorder.saveBaseline', () => recorder!.handle(() => recorder!.pickBaseline())));
-  for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
+  for (const [name, action] of Object.entries({ open: () => recorder!.open(), connect: () => recorder!.connect(), save: () => recorder!.save(), replay: () => recorder!.replay(), runFile: () => recorder!.pickFlow(), runFileWithHap: () => recorder!.pickFlow(true), rerun: () => recorder!.rerun(), stop: () => recorder!.stop() })) {
     context.subscriptions.push(vscode.commands.registerCommand(`harmonyosRecorder.${name}`, () => recorder!.handle(action)));
   }
   return { getStatus: () => recorder!.status(), getFlowCounts: () => recorder!.tests.counts() };
@@ -650,15 +651,37 @@ class Recorder implements vscode.Disposable {
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
   }
-  async pickFlow(): Promise<void> {
+  async pickFlow(withHap = false): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
         defaultUri: vscode.Uri.file(root), canSelectFiles: true, canSelectFolders: true, canSelectMany: false,
         filters: { YAML: ['yaml', 'yml'] }, openLabel: '选择 YAML 或套件目录',
       });
       if (selected?.[0]?.scheme !== 'file') return;
-      return this.flowRequest(root, [selected[0].fsPath]);
+      const request = await this.flowRequest(root, [selected[0].fsPath]);
+      if (!request || !withHap) return request;
+      return this.confirmHap(request);
     });
+  }
+
+  private async confirmHap(request: RunRequest): Promise<RunRequest | undefined> {
+    this.trusted();
+    // Never accept a file name or a replacement policy from workspace settings or the webview.
+    const setting = vscode.workspace.getConfiguration('harmonyosRecorder').inspect<unknown>('hapPreparation')?.globalValue;
+    const config = await readHapSetting(setting);
+    const label = config.replace ? '确认允许覆盖并运行' : '仅新安装并运行';
+    if (this.preparationCancelled || this.disposed) return;
+    const answer = await vscode.window.showWarningMessage(
+      config.replace ? '将允许替换设备上的同名测试应用。' : '将在测试前安装 HAP。已安装同名应用时停止。', {
+        modal: true,
+        detail: [
+          '设备  ' + request.connection.deviceId, '应用  ' + config.bundleId,
+          'versionCode  ' + config.versionCode, 'HAP  ' + config.file, 'SHA-256  ' + config.sha256,
+          '只有准备、清理和执行前复核都成功才运行。不会自动卸载或回退安装。',
+        ].join('\n'),
+      }, label);
+    if (answer !== label || this.preparationCancelled || this.disposed) return;
+    return { ...request, input: { ...request.input, hapPreparation: config } };
   }
 
   private async flowRequest(root: string, files: string[], device?: string): Promise<RunRequest | undefined> {
@@ -746,7 +769,8 @@ class Recorder implements vscode.Disposable {
     await this.prepare(async () => {
       const inputs = replayInputs(request.input);
       if (inputs) await assertSavedFlowInputs(inputs, request, this.preparingInputs?.signal);
-      return { ...request, input: { ...request.input, previousAttemptId: previous.attempt?.attemptId } };
+      const next = { ...request, input: { ...request.input, previousAttemptId: previous.attempt?.attemptId } };
+      return request.input.hapPreparation ? this.confirmHap(next) : next;
     });
   }
   private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>, preferredRoot?: string, verify?: () => void): Promise<void> {
@@ -1029,6 +1053,7 @@ class Recorder implements vscode.Disposable {
       case 'save': await this.save(); return;
       case 'replay': await this.replay(); return;
       case 'runFile': await this.pickFlow(); return;
+      case 'runFileWithHap': await this.pickFlow(true); return;
       case 'history': await this.tests.history(); return;
       case 'rerun': await this.rerun(); return;
       case 'runPreview':
@@ -1092,7 +1117,7 @@ class Recorder implements vscode.Disposable {
 <section class="flow"><h2>真机触摸录制</h2><div class="row"><button id="startTouch">开始录制</button><button id="stopTouch">停止并生成 YAML</button><button id="checkTouchSyntax">检查录制 YAML</button><button id="replayTouch">回放触摸流程</button></div>
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">
-<button id="runFile">运行 YAML 或套件</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
+<button id="runFile">运行 YAML 或套件</button><button id="runFileWithHap" class="secondary">准备 HAP 后运行</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
 <button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><button id="calibrate" class="secondary">校准视觉断言阈值</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
 <p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
 <details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>

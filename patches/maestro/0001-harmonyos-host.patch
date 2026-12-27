@@ -531,6 +531,181 @@ index 0000000..b6c749e
 +        )
 +    }
 +}
+diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsHapOptions.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsHapOptions.kt
+new file mode 100644
+index 0000000..65d7400
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsHapOptions.kt
+@@ -0,0 +1,169 @@
++package maestro.cli.command
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.cli.session.HarmonyOsDevicePool
++import maestro.drivers.HarmonyOSDriver
++import maestro.orchestra.yaml.MaestroFlowParser
++import maestro.utils.FileAccessScope
++import picocli.CommandLine.Option
++import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
++import java.nio.file.Path
++import java.nio.file.StandardOpenOption.CREATE_NEW
++import java.security.MessageDigest
++import java.util.HexFormat
++
++/** Host-only, opt-in configuration. The parser never obtains these values from Flow YAML. */
++internal class HarmonyOsHapOptions {
++    @Option(names = ["--harmonyos-prepare-hap"], required = true, description = ["Install a pinned local HAP before executing any Flow."])
++    lateinit var hap: Path
++
++    @Option(names = ["--harmonyos-hap-bundle"], required = true)
++    lateinit var bundle: String
++
++    @Option(names = ["--harmonyos-hap-version-code"], required = true)
++    var versionCode: Long = 0
++
++    @Option(names = ["--harmonyos-hap-sha256"], required = true)
++    lateinit var sha256: String
++
++    @Option(names = ["--harmonyos-hap-receipts"], required = true, description = ["Fresh directory for one preparation receipt per device."])
++    lateinit var receipts: Path
++
++    @Option(names = ["--harmonyos-hap-replace"], description = ["Explicitly allow replacing the installed target bundle."])
++    var replace: Boolean = false
++
++    fun prepare(
++        devices: List<String>, entries: Collection<Path>, env: Map<String, String>,
++        checkStop: () -> Unit = {},
++        install: (HarmonyOsAppInput, String) -> HarmonyOsInstallResult = { input, target -> input.install(true) { target } },
++    ): PreparedHarmonyOsApp {
++        val files = try {
++            validateInputs(devices, entries, env)
++        } catch (error: IllegalArgumentException) {
++            throw PreparationRejected(error.message.orEmpty(), cleaned = true, invalidInput = true)
++        } catch (error: java.io.IOException) {
++            throw PreparationRejected("Cannot read entry Flows or create the HAP receipts directory.", cleaned = true, invalidInput = true)
++        }
++        return prepareDevices(devices, files, checkStop, install)
++    }
++
++    private fun validateInputs(devices: List<String>, entries: Collection<Path>, env: Map<String, String>): Map<Path, String> {
++        require(devices.isNotEmpty() && devices.distinct().size == devices.size && devices.all(HarmonyOsDevicePool::validDeviceId)) {
++            "HAP preparation requires distinct, explicit --device targets."
++        }
++        require(bundle.matches(Regex("[A-Za-z][A-Za-z0-9_]*(?:[.][A-Za-z0-9_]+)+")) &&
++            versionCode > 0 && sha256.matches(Regex("[0-9a-fA-F]{64}"))) {
++            "Specify a valid HAP bundle, version code and SHA-256."
++        }
++        require(hap.isAbsolute && Files.isRegularFile(hap, NOFOLLOW_LINKS) && hap.fileName.toString().endsWith(".hap", true)) {
++            "Specify the absolute path of a local .hap file."
++        }
++        require(entries.isNotEmpty()) { "HAP preparation requires at least one selected entry Flow." }
++        val files = entries.distinct().associateWith { file ->
++            val bytes = readEntry(file)
++            val config = MaestroFlowParser.parseConfigOnly(file, bytes.toString(Charsets.UTF_8), FileAccessScope.everything)
++            val variable = Regex("""\$\{([A-Za-z_][A-Za-z_0-9]*)}""").matchEntire(config.appId)?.groupValues?.get(1)
++            val target = if (variable == null) config.appId else env[variable]?.takeUnless { variable in config.env }
++            require(config.url == null && target == bundle) {
++                "Every selected Flow appId must match the prepared HAP. Use a literal or an unambiguous -e binding."
++            }
++            digest(bytes)
++        }
++        require(receipts.isAbsolute && Files.notExists(receipts, NOFOLLOW_LINKS)) {
++            "Choose a new absolute directory for HAP preparation receipts."
++        }
++        Files.createDirectories(receipts.parent)
++        Files.createDirectory(receipts)
++        return files
++    }
++
++    private fun prepareDevices(
++        devices: List<String>, files: Map<Path, String>, checkStop: () -> Unit,
++        install: (HarmonyOsAppInput, String) -> HarmonyOsInstallResult,
++    ): PreparedHarmonyOsApp {
++        val input = HarmonyOsAppInput(hap, bundle, sha256.lowercase(), replace, versionCode)
++        val stamps = mutableMapOf<String, String>()
++        // Cancellation here is outside a session. A cancellation inside install() must
++        // instead preserve the installer's own cleanup evidence.
++        fun checkBetweenDevices() {
++            try {
++                checkStop()
++            } catch (cancelled: java.util.concurrent.CancellationException) {
++                throw PreparationCancelled(cancelled)
++            }
++        }
++        for ((index, device) in devices.withIndex()) {
++            checkBetweenDevices()
++            val result = install(input, device)
++            val receipt = result.receipt
++            val identity = receipt["installationId"] as? String
++            val valid = result.exitCode == 0 && receipt["protocol"] == "maestro.harmonyos.app-preparation" &&
++                receipt["schemaVersion"] == 1 && receipt["status"] == "installed" && receipt["cleanup"] == "complete" &&
++                receipt["deviceIdSha256"] == HarmonyOsAppInput.deviceHash(device) && receipt["bundleId"] == bundle &&
++                receipt["versionCode"] == versionCode && receipt["sha256"] == input.sha256 &&
++                identity?.matches(Regex("[0-9a-f]{64}")) == true && "error" !in receipt
++            val error = (receipt["error"] as? Map<*, *>)?.get("code") as? String
++            // Do not archive HDC output, paths, device serials or arbitrary exception text.
++            val saved = receipt.filterKeys { it in fields } + mapOf(
++                "exitCode" to result.exitCode, "deviceIndex" to index + 1, "accepted" to valid, "errorCode" to error,
++            )
++            Files.write(receipts.resolve("device-${index + 1}.json"), json.writeValueAsBytes(saved), CREATE_NEW)
++            if (!valid) {
++                // A stage or discovery failure precedes the first device lease. Never infer
++                // release from an arbitrary "notStarted" value returned by an installer.
++                val beforeLease = receipt["cleanup"] == "notStarted" &&
++                    error in setOf("HAP_INPUT_INVALID", "DEVICE_SELECTION_FAILED")
++                val confirmed = receipt["protocol"] == "maestro.harmonyos.app-preparation" && receipt["schemaVersion"] == 1 &&
++                    receipt["deviceIdSha256"] == HarmonyOsAppInput.deviceHash(device) &&
++                    receipt["status"] == "failed" && result.exitCode != 0
++                throw PreparationRejected(
++                    "HAP preparation failed for device ${index + 1}: ${error ?: "INVALID_RECEIPT"}. No Flow was started.",
++                    cleaned = confirmed && (beforeLease || receipt["cleanup"] == "complete"),
++                    invalidInput = error == "HAP_INPUT_INVALID" && beforeLease,
++                )
++            }
++            stamps[device] = checkNotNull(identity)
++        }
++        checkBetweenDevices()
++        return PreparedHarmonyOsApp(bundle, versionCode, stamps, files)
++    }
++
++    companion object {
++        private val json = jacksonObjectMapper()
++        private val fields = setOf("protocol", "schemaVersion", "deviceIdSha256", "bundleId", "versionCode",
++            "sha256", "status", "cleanup", "installationId")
++        internal fun digest(input: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input))
++        internal fun readEntry(path: Path): ByteArray {
++            val limit = 8 * 1024 * 1024
++            require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Expected a regular Flow entry for HAP preparation." }
++            val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
++            require(bytes.size <= limit) { "Entry exceeds the HAP preparation input limit." }
++            return bytes
++        }
++    }
++}
++
++internal class PreparationCancelled(val original: java.util.concurrent.CancellationException) : RuntimeException(original)
++
++internal class PreparationRejected(
++    message: String, val cleaned: Boolean, val invalidInput: Boolean = false,
++) : IllegalArgumentException(message)
++
++internal class PreparedHarmonyOsApp(
++    private val bundle: String, private val version: Long,
++    private val stamps: Map<String, String>, private val files: Map<Path, String>,
++) {
++    fun verify(device: String, driver: HarmonyOSDriver) = verify(device, driver::installedAppIdentity)
++
++    fun verify(device: String, read: (String, Long) -> String) {
++        val stamp = stamps[device] ?: throw CliError("The selected device did not take part in HAP preparation.")
++        if (read(bundle, version) != stamp) throw CliError("The target app changed after HAP preparation. No Flow was started.")
++        files.forEach { (file, expected) ->
++            if (HarmonyOsHapOptions.digest(HarmonyOsHapOptions.readEntry(file)) != expected) {
++                throw CliError("An entry Flow changed during HAP preparation. No Flow was started.")
++            }
++        }
++    }
++}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsImpactCommand.kt
 new file mode 100644
 index 0000000..927ca5a
@@ -682,10 +857,10 @@ index 0000000..3e4e1cd
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt
 new file mode 100644
-index 0000000..a0ec95c
+index 0000000..94c6164
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsPrepareAppCommand.kt
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,123 @@
 +package maestro.cli.command
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -713,8 +888,28 @@ index 0000000..a0ec95c
 +    @CommandLine.Option(names = ["--bundle"], required = true) private lateinit var bundle: String
 +    @CommandLine.Option(names = ["--sha256"], required = true) private lateinit var sha256: String
 +    @CommandLine.Option(names = ["--replace"]) private var replace: Boolean = false
++    @CommandLine.Option(names = ["--version-code"]) private var versionCode: Long? = null
 +
 +    override fun call(): Int {
++        val result = HarmonyOsAppInput(file, bundle, sha256, replace, versionCode).install {
++            if (parent?.platform != "harmonyos") throw CliError("Use --platform harmonyos with harmonyos-prepare-app.")
++            HarmonyOsSessionSupport.validateOptions(host = parent?.host, port = parent?.port, driverHostPort = parent?.driverHostPort)
++            parent?.deviceId ?: throw CliError("Select an explicit --device before installing a HAP.")
++        }
++        val output = HarmonyOsBridgeStdout.output
++        output.write(jacksonObjectMapper().writeValueAsBytes(result.receipt))
++        output.write('\n'.code)
++        output.flush()
++        return result.exitCode
++    }
++}
++
++internal data class HarmonyOsInstallResult(val exitCode: Int, val receipt: Map<String, Any>)
++
++internal class HarmonyOsAppInput(
++    val file: Path, val bundle: String, val sha256: String, val replace: Boolean, val versionCode: Long?,
++) {
++    fun install(trackInstallation: Boolean = false, target: () -> String): HarmonyOsInstallResult {
 +        val receipt = mutableMapOf<String, Any>(
 +            "protocol" to "maestro.harmonyos.app-preparation", "schemaVersion" to 1,
 +            "status" to "failed", "cleanup" to "notStarted",
@@ -722,23 +917,28 @@ index 0000000..a0ec95c
 +        var code = "HAP_INPUT_INVALID"
 +        var installationError: Exception? = null
 +        try {
-+            if (parent?.platform != "harmonyos") throw CliError("Use --platform harmonyos with harmonyos-prepare-app.")
-+            val requestedDevice = parent?.deviceId ?: throw CliError("Select an explicit --device before installing a HAP.")
-+            HarmonyOsSessionSupport.validateOptions(host = parent?.host, port = parent?.port, driverHostPort = parent?.driverHostPort)
++            val requestedDevice = target()
++            if (trackInstallation) receipt["deviceIdSha256"] = deviceHash(requestedDevice)
 +            val staging = Files.createTempDirectory("maestro-harmonyos-hap-")
 +            val stagedFile = staging.resolve("application.hap")
 +            var stagingOperationError: Throwable? = null
 +            try {
 +                val hap = HarmonyOSHap.stage(file, stagedFile, bundle, sha256)
++                require(versionCode == null || versionCode == hap.versionCode) { "HAP versionCode does not match." }
 +                receipt.putAll(mapOf("bundleId" to hap.bundleId, "versionCode" to hap.versionCode, "sha256" to hap.sha256))
 +                code = "DEVICE_SELECTION_FAILED"
 +                val hdc = HdcClient()
 +                val device = HarmonyOsSessionSupport.selectDevice(requestedDevice, hdc)
++                require(device == requestedDevice) { "The selected HDC device changed." }
 +                code = "SESSION_OPEN_FAILED"
 +                receipt["cleanup"] = "unknown"
 +                HarmonyOsSessionSupport.withSession(device, hdc = hdc) { session ->
 +                    try {
-+                        (session.maestro.driver as HarmonyOSDriver).installHap(hap, replace)
++                        val driver = session.maestro.driver as HarmonyOSDriver
++                        driver.installHap(hap, replace)
++                        if (trackInstallation) {
++                            receipt["installationId"] = driver.installedAppIdentity(hap.bundleId, hap.versionCode)
++                        }
 +                    } catch (error: Exception) {
 +                        // Report the install outcome separately from the lease's cleanup outcome.
 +                        installationError = error
@@ -773,15 +973,15 @@ index 0000000..a0ec95c
 +            }
 +            receipt["error"] = mapOf("code" to code, "message" to (error.message ?: error.javaClass.simpleName))
 +        }
-+        val output = HarmonyOsBridgeStdout.output
-+        output.write(jacksonObjectMapper().writeValueAsBytes(receipt))
-+        output.write('\n'.code)
-+        output.flush()
-+        return if (receipt["status"] == "installed") 0 else 1
++        return HarmonyOsInstallResult(if (receipt["status"] == "installed") 0 else 1, receipt)
 +    }
 +
-+    private companion object {
-+        val logger = LoggerFactory.getLogger(HarmonyOsPrepareAppCommand::class.java)
++    companion object {
++        private val logger = LoggerFactory.getLogger(HarmonyOsPrepareAppCommand::class.java)
++
++        fun deviceHash(device: String): String = java.util.HexFormat.of().formatHex(
++            java.security.MessageDigest.getInstance("SHA-256").digest(device.toByteArray()),
++        )
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsRecoveryCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsRecoveryCommand.kt
@@ -978,7 +1178,7 @@ index e28b868..246bfd9 100644
  
      override fun call(): Int {
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
-index 885ea92..c15131c 100644
+index 885ea92..1ad4837 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 @@ -19,6 +19,7 @@
@@ -997,12 +1197,14 @@ index 885ea92..c15131c 100644
  import maestro.device.DeviceService
  import maestro.cli.model.TestExecutionSummary
  import maestro.cli.report.ReportFormat
-@@ -47,6 +49,15 @@ import maestro.cli.runner.TestSuiteInteractor
+@@ -47,6 +49,17 @@ import maestro.cli.runner.TestSuiteInteractor
  import maestro.cli.runner.resultview.AnsiResultView
  import maestro.cli.runner.resultview.PlainTextResultView
  import maestro.cli.session.MaestroSessionManager
 +import maestro.cli.session.HarmonyOsSessionSupport
 +import maestro.cli.harmonyos.HarmonyOsCliAgentReport
++import maestro.cli.harmonyos.AgentError
++import maestro.cli.harmonyos.AgentProtocolException
 +import maestro.cli.harmonyos.HarmonyOsFlowCheck
 +import maestro.cli.harmonyos.HarmonyOsInteractiveRun
 +import maestro.cli.harmonyos.GitInputError
@@ -1013,7 +1215,7 @@ index 885ea92..c15131c 100644
  import maestro.cli.util.CiUtils
  import maestro.cli.util.isPortAvailable
  import maestro.cli.util.EnvUtils
-@@ -62,6 +73,7 @@ import maestro.cli.model.FlowStatus
+@@ -62,6 +75,7 @@ import maestro.cli.model.FlowStatus
  import maestro.cli.view.cyan
  import maestro.cli.promotion.PromotionStateManager
  import maestro.orchestra.error.ValidationError
@@ -1021,7 +1223,7 @@ index 885ea92..c15131c 100644
  import maestro.orchestra.workspace.WorkspaceExecutionPlanner
  import maestro.orchestra.workspace.WorkspaceExecutionPlanner.ExecutionPlan
  import maestro.utils.isSingleFile
-@@ -70,7 +82,10 @@ import org.slf4j.LoggerFactory
+@@ -70,7 +84,10 @@ import org.slf4j.LoggerFactory
  import picocli.CommandLine
  import picocli.CommandLine.Option
  import java.io.File
@@ -1032,7 +1234,7 @@ index 885ea92..c15131c 100644
  import java.time.LocalDate
  import java.net.ServerSocket
  import java.util.concurrent.Callable
-@@ -80,7 +95,7 @@ import maestro.device.Platform
+@@ -80,10 +97,14 @@ import maestro.device.Platform
  
  @CommandLine.Command(
      name = "test",
@@ -1041,7 +1243,14 @@ index 885ea92..c15131c 100644
  )
  class TestCommand : Callable<Int> {
  
-@@ -122,6 +137,18 @@ class TestCommand : Callable<Int> {
++    @CommandLine.ArgGroup(exclusive = false, multiplicity = "0..1")
++    private var hapPreparation: HarmonyOsHapOptions? = null
++    private var preparedApp: PreparedHarmonyOsApp? = null
++
+     @CommandLine.Mixin
+     var disableANSIMixin: DisableAnsiMixin? = null
+ 
+@@ -122,6 +143,18 @@ class TestCommand : Callable<Int> {
      )
      private var shardAll: Int? = null
  
@@ -1060,7 +1269,7 @@ index 885ea92..c15131c 100644
      @Option(names = ["-c", "--continuous"])
      private var continuous: Boolean = false
  
-@@ -156,6 +183,20 @@ class TestCommand : Callable<Int> {
+@@ -156,6 +189,20 @@ class TestCommand : Callable<Int> {
      )
      private var testOutputDir: String? = null
  
@@ -1081,7 +1290,7 @@ index 885ea92..c15131c 100644
      @Option(
          names = ["--flatten-debug-output"],
          description = ["All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with --debug-output. Useful for CI."]
-@@ -220,7 +261,7 @@ class TestCommand : Callable<Int> {
+@@ -220,7 +267,7 @@ class TestCommand : Callable<Int> {
      )
      private var appleTeamId: String? = null
  
@@ -1090,10 +1299,18 @@ index 885ea92..c15131c 100644
      var platform: String? = null
  
      @Option(
-@@ -248,6 +289,138 @@ class TestCommand : Callable<Int> {
+@@ -248,6 +295,146 @@ class TestCommand : Callable<Int> {
      }
    
      override fun call(): Int {
++        if (hapPreparation != null) {
++            if (!isHarmonyOs() || (deviceId ?: parent?.deviceId).isNullOrBlank() || continuous || analyze) {
++                throw CliError("Preparing a HAP requires --platform harmonyos, explicit --device targets and a finite test.")
++            }
++            if (deviceId != null && parent?.deviceId != null && deviceId != parent?.deviceId) {
++                throw CliError("Conflicting --device options. Specify the target once.")
++            }
++        }
 +        // Even read-only HDC discovery must follow the complete offline check. Keep the real
 +        // execution planner's eager input validation for references deferred by inspection.
 +        val hasBatchOption = changedSince != null || shardHistory != null || shardAffinity != null || shardOutput != null
@@ -1215,7 +1432,7 @@ index 885ea92..c15131c 100644
 +        TestDebugReporter.updateTestOutputDir(resolveTestOutputDir(checkedPlan))
 +        val root = requested ?: TestDebugReporter.getDebugOutputPath().toAbsolutePath().normalize().resolve("batch-" + UUID.randomUUID())
 +        val reportFormat = if (destination != null && format == ReportFormat.NOOP) ReportFormat.JUNIT else format
-+        return HarmonyOsShardRunner(schedule, targets, root, env, reportFormat, testSuiteName, destination).run()
++        return HarmonyOsShardRunner(schedule, targets, root, env, reportFormat, testSuiteName, destination, hapPreparation).run()
 +    }
 +
 +    private fun executionPlan(): ExecutionPlan = WorkspaceExecutionPlanner.plan(
@@ -1229,7 +1446,7 @@ index 885ea92..c15131c 100644
          TestDebugReporter.install(
              debugOutputPathAsString = debugOutput,
              flattenDebugOutput = flattenDebugOutput,
-@@ -273,14 +446,9 @@ class TestCommand : Callable<Int> {
+@@ -273,14 +460,9 @@ class TestCommand : Callable<Int> {
          }
  
          val executionPlan = try {
@@ -1246,7 +1463,7 @@ index 885ea92..c15131c 100644
          }
  
          val resolvedTestOutputDir = resolveTestOutputDir(executionPlan)
-@@ -290,7 +458,7 @@ class TestCommand : Callable<Int> {
+@@ -290,7 +472,7 @@ class TestCommand : Callable<Int> {
          val debugOutputPath = TestDebugReporter.getDebugOutputPath()
  
          // Track test execution start
@@ -1255,7 +1472,7 @@ index 885ea92..c15131c 100644
          val platform = parent?.platform ?: "unknown"
          val deviceCount = getDeviceCount(executionPlan)
  
-@@ -332,6 +500,7 @@ class TestCommand : Callable<Int> {
+@@ -332,6 +514,7 @@ class TestCommand : Callable<Int> {
       * Get the list of device IDs that will be used for test execution
       */
      private fun getDeviceIds(plan: ExecutionPlan): List<String> {
@@ -1263,7 +1480,7 @@ index 885ea92..c15131c 100644
          val includeWeb = executionPlanIncludesWebFlow(plan)
          val connectedDevices = DeviceService.listConnectedDevices(
              includeWeb = includeWeb,
-@@ -345,6 +514,29 @@ class TestCommand : Callable<Int> {
+@@ -345,6 +528,29 @@ class TestCommand : Callable<Int> {
              .toList()
      }
  
@@ -1293,7 +1510,7 @@ index 885ea92..c15131c 100644
      private fun resolveTestOutputDir(plan: ExecutionPlan): Path? {
          // Command line flag takes precedence
          testOutputDir?.let { return File(it).toPath() }
-@@ -369,27 +561,31 @@ class TestCommand : Callable<Int> {
+@@ -369,27 +575,53 @@ class TestCommand : Callable<Int> {
            PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
          }
  
@@ -1310,7 +1527,36 @@ index 885ea92..c15131c 100644
 -                } else {
 -                    true
 +        val deviceIds = if (isHarmonyOs()) {
-+            getHarmonyOsDeviceIds(plan)
++            val selected = getHarmonyOsDeviceIds(plan)
++            hapPreparation?.let { options ->
++                val report = harmonyOsAgentReport
++                try {
++                    preparedApp = options.prepare(selected, plan.sequence.flows + plan.flowsToRun, env,
++                        checkStop = { report?.checkStop() })
++                } catch (cancelled: PreparationCancelled) {
++                    if (report == null) throw cancelled.original
++                    report.failed(cancelled.original)
++                    report.interactive?.markReleased()
++                    return@runBlocking 1
++                } catch (error: PreparationRejected) {
++                    if (!error.cleaned || report == null) throw CliError(error.message.orEmpty()).also { it.initCause(error) }
++                    // The installation has its own confirmed teardown. No test session was opened.
++                    report.failed(AgentProtocolException(if (error.invalidInput)
++                        AgentError("invalid_input", "HAP_INPUT_INVALID", error.message.orEmpty())
++                    else AgentError("environment", "HAP_PREPARATION_FAILED", error.message.orEmpty())))
++                    report.interactive?.markReleased()
++                    System.err.println(error.message)
++                    return@runBlocking 1
+                 }
+             }
+-            .ifEmpty {
+-                val platform = platform ?: parent?.platform
+-                connectedDevices
+-                    .filter { platform == null || it.platform == Platform.fromString(platform) }
+-                    .map { it.instanceId }.toSet()
+-            }
+-            .toList()
++            selected
 +        } else {
 +            val connectedDevices = DeviceService.listConnectedDevices(
 +                includeWeb = includeWeb,
@@ -1325,15 +1571,7 @@ index 885ea92..c15131c 100644
 +                    } else {
 +                        true
 +                    }
-                 }
--            }
--            .ifEmpty {
--                val platform = platform ?: parent?.platform
--                connectedDevices
--                    .filter { platform == null || it.platform == Platform.fromString(platform) }
--                    .map { it.instanceId }.toSet()
--            }
--            .toList()
++                }
 +                .ifEmpty {
 +                    val platform = platform ?: parent?.platform
 +                    connectedDevices
@@ -1345,7 +1583,7 @@ index 885ea92..c15131c 100644
  
          val missingDevices = requestedShards - deviceIds.size
          if (missingDevices > 0) {
-@@ -408,10 +604,11 @@ class TestCommand : Callable<Int> {
+@@ -408,10 +640,11 @@ class TestCommand : Callable<Int> {
              else -> 1
          }
  
@@ -1361,7 +1599,7 @@ index 885ea92..c15131c 100644
  
          val chunkPlans = makeChunkPlans(plan, effectiveShards, onlySequenceFlows)
  
-@@ -469,12 +666,14 @@ class TestCommand : Callable<Int> {
+@@ -469,12 +702,14 @@ class TestCommand : Callable<Int> {
          chunkPlans: List<ExecutionPlan>,
          debugOutputPath: Path,
      ): Triple<Int?, Int?, TestExecutionSummary?> {
@@ -1377,7 +1615,7 @@ index 885ea92..c15131c 100644
          return MaestroSessionManager.newSession(
              host = parent?.host,
              port = parent?.port,
-@@ -485,49 +684,84 @@ class TestCommand : Callable<Int> {
+@@ -485,49 +720,95 @@ class TestCommand : Callable<Int> {
              isHeadless = headless,
              screenSize = screenSize,
              reinstallDriver = reinstallDriver,
@@ -1401,13 +1639,15 @@ index 885ea92..c15131c 100644
 +            val report = harmonyOsAgentReport
 +            val driver = maestro.driver as? HarmonyOSDriver
 +            val interactive = report?.interactive
-+            if (interactive != null && driver != null) {
-+                driver.startFramePreview(interactive::wantsPreview, interactive::preview)
-+            }
-+            try {
-+                report?.checkStop()
-+                runOnSession(maestro, device, chunkPlans, shardIndex, debugOutputPath, deviceId, effectiveShards).also {
-+                    report?.checkStop()
++            preparedApp?.let { app ->
++                try {
++                    app.verify(deviceId, checkNotNull(driver))
++                } catch (error: Exception) {
++                    if (error is InterruptedException || Thread.currentThread().isInterrupted) throw error
++                    report?.failed(AgentProtocolException(AgentError("environment", "HAP_RECHECK_FAILED",
++                        "Unable to verify the prepared application. No Flow was started.")))
++                    System.err.println("HAP verification failed: ${error.message}")
++                    return@newSession Triple(0, 1, null)
                  }
 -                runBlocking {
 -                    runMultipleFlows(
@@ -1418,13 +1658,14 @@ index 885ea92..c15131c 100644
 -                        debugOutputPath,
 -                        deviceId,
 -                    )
-+            } catch (error: CancellationException) {
-+                if (interactive?.stopRequested != true) throw error
-+                report.failed(error)
-+                Triple(0, 1, null)
-+            } finally {
-+                if (interactive != null && driver != null) {
-+                    driver.stopFramePreview()
++            }
++            if (interactive != null && driver != null) {
++                driver.startFramePreview(interactive::wantsPreview, interactive::preview)
++            }
++            try {
++                report?.checkStop()
++                runOnSession(maestro, device, chunkPlans, shardIndex, debugOutputPath, deviceId, effectiveShards).also {
++                    report?.checkStop()
                  }
 -            } else {
 -                val flowFile = flowFiles.first()
@@ -1443,6 +1684,14 @@ index 885ea92..c15131c 100644
 -                    )
 -                } else {
 -                    runSingleFlow(maestro, device, flowFile, debugOutputPath, deviceId)
++            } catch (error: CancellationException) {
++                if (interactive?.stopRequested != true) throw error
++                report.failed(error)
++                Triple(0, 1, null)
++            } finally {
++                if (interactive != null && driver != null) {
++                    driver.stopFramePreview()
++                }
 +            }
 +        }.also {
 +            agentSession?.let { harmonyOsAgentReport?.sessionClosedNormally(it) }
@@ -1498,7 +1747,7 @@ index 885ea92..c15131c 100644
              }
          }
      }
-@@ -574,6 +808,7 @@ class TestCommand : Callable<Int> {
+@@ -574,6 +855,7 @@ class TestCommand : Callable<Int> {
              analyze = analyze,
              apiKey = authToken,
              deviceId = deviceId,
@@ -1506,7 +1755,7 @@ index 885ea92..c15131c 100644
          )
          val duration = System.currentTimeMillis() - startTime
  
-@@ -621,6 +856,7 @@ class TestCommand : Callable<Int> {
+@@ -621,6 +903,7 @@ class TestCommand : Callable<Int> {
              reporter = ReporterFactory.buildReporter(format, testSuiteName),
              captureSteps = format == ReportFormat.HTML_DETAILED,
              captureFullArtifacts = analyze,
@@ -6519,10 +6768,10 @@ index 0000000..49539fc
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
 new file mode 100644
-index 0000000..81669a3
+index 0000000..d1e8bf6
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,304 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -6533,6 +6782,9 @@ index 0000000..81669a3
 +import kotlin.coroutines.AbstractCoroutineContextElement
 +import kotlin.coroutines.CoroutineContext
 +import maestro.cli.CliError
++import maestro.cli.command.HarmonyOsHapOptions
++import maestro.cli.command.PreparationRejected
++import maestro.cli.command.PreparedHarmonyOsApp
 +import maestro.cli.model.TestExecutionSummary
 +import maestro.cli.report.ReportFormat
 +import maestro.cli.report.ReporterFactory
@@ -6625,7 +6877,9 @@ index 0000000..81669a3
 +    private val format: ReportFormat,
 +    private val suiteName: String?,
 +    private val output: Path?,
++    private val hapPreparation: HarmonyOsHapOptions? = null,
 +) {
++    private var preparedApp: PreparedHarmonyOsApp? = null
 +    private val json = jacksonObjectMapper()
 +    private val clock = System.nanoTime()
 +    private fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - clock)
@@ -6647,6 +6901,14 @@ index 0000000..81669a3
 +        Files.createDirectory(root)
 +        println("HarmonyOS batch: $root")
 +        HarmonyOsShardResults.write(root.resolve("plan.json"), plan, HarmonyOsShardPlanner.MAX_REPORT_BYTES / 2)
++        hapPreparation?.let { options ->
++            schedule.verifySources()
++            preparedApp = try {
++                options.prepare(devices, schedule.chunks.flatMap { it.sequence.flows + it.flowsToRun }, env)
++            } catch (error: PreparationRejected) {
++                throw CliError(error.message.orEmpty())
++            }
++        }
 +        val gate = ShardStartGate(devices.size) { schedule.verifySources() }
 +        val executor = Executors.newFixedThreadPool(devices.size)
 +        val workers = try {
@@ -6732,6 +6994,17 @@ index 0000000..81669a3
 +            attempt = root.relativize(report.directory).joinToString("/")
 +            val session = report.sessionStarted(device)
 +            HarmonyOsSessionSupport.withSession(device) { opened ->
++                preparedApp?.let { app ->
++                    try {
++                        app.verify(device, opened.maestro.driver as maestro.drivers.HarmonyOSDriver)
++                    } catch (error: Exception) {
++                        gate.abort()
++                        if (error is InterruptedException || Thread.currentThread().isInterrupted) throw error
++                        problem = "HAP_RECHECK_FAILED"
++                        report.failed(CliError("Unable to verify the prepared application. No Flow was started."))
++                        return@withSession
++                    }
++                }
 +                ready = elapsed()
 +                if (!gate.awaitReady()) {
 +                    problem = gate.reason
@@ -9989,6 +10262,183 @@ index 4b2ad93..3eb2f49 100644
          assertThat(out).contains(", 1 could not be read.")
      }
  
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/command/HarmonyOsHapOptionsTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/command/HarmonyOsHapOptionsTest.kt
+new file mode 100644
+index 0000000..a66ed4d
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/command/HarmonyOsHapOptionsTest.kt
+@@ -0,0 +1,171 @@
++package maestro.cli.command
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.harmonyos.driver.HarmonyOSBundleMetadata
++import org.junit.jupiter.api.Assertions.*
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.zip.ZipEntry
++import java.util.zip.ZipOutputStream
++
++class HarmonyOsHapOptionsTest {
++    @TempDir lateinit var root: Path
++
++    private fun settings(tag: String = "run") = HarmonyOsHapOptions().apply {
++        hap = Files.writeString(root.resolve("counter.hap"), "test")
++        receipts = root.resolve(tag)
++        bundle = "org.example.counter"
++        sha256 = "a".repeat(64)
++        versionCode = 27L
++    }
++
++    private fun flow(target: String = "org.example.counter", name: String = "flow.yaml") =
++        Files.writeString(root.resolve(name), "appId: $target\n---\n- launchApp\n")
++
++    private fun ok(input: HarmonyOsAppInput, device: String) = HarmonyOsInstallResult(0, mapOf(
++        "protocol" to "maestro.harmonyos.app-preparation", "schemaVersion" to 1,
++        "deviceIdSha256" to HarmonyOsAppInput.deviceHash(device), "bundleId" to input.bundle,
++        "status" to "installed", "cleanup" to "complete", "installationId" to "b".repeat(64),
++        "versionCode" to input.versionCode!!, "sha256" to input.sha256,
++    ))
++
++    @Test fun `resolve a pinned parameter, create separate receipts and recheck device and entry`() {
++        val options = settings()
++        val entry = flow("\${APP_ID}")
++        val seen = mutableListOf<String>()
++        val app = options.prepare(listOf("device1", "device2"), listOf(entry), mapOf("APP_ID" to options.bundle)) { input, id ->
++            assertFalse(input.replace)
++            seen += id
++            ok(input, id)
++        }
++        assertEquals(listOf("device1", "device2"), seen)
++        seen.forEachIndexed { index, id ->
++            val text = Files.readString(options.receipts.resolve("device-${index + 1}.json"))
++            assertFalse(text.contains(id))
++            val receipt = jacksonObjectMapper().readTree(text)
++            assertTrue(receipt["accepted"].booleanValue())
++            assertEquals(HarmonyOsAppInput.deviceHash(id), receipt["deviceIdSha256"].textValue())
++            app.verify(id) { bundle, version ->
++                assertEquals(options.bundle, bundle)
++                assertEquals(options.versionCode, version)
++                "b".repeat(64)
++            }
++        }
++        assertThrows(CliError::class.java) { app.verify("another") { _, _ -> fail("Tried an unrelated device") } }
++        assertThrows(CliError::class.java) { app.verify("device1") { _, _ -> "c".repeat(64) } }
++        Files.writeString(entry, "appId: org.other\n---\n- back\n")
++        assertThrows(CliError::class.java) { app.verify("device1") { _, _ -> "b".repeat(64) } }
++    }
++
++    @Test fun `reject incompatible entry and malformed bindings before a device can be modified`() {
++        val options = settings()
++        val entry = flow()
++        for (target in listOf("org.other.app", "\${APP_ID}", "\${foo.bar}")) {
++            assertThrows(IllegalArgumentException::class.java) {
++                options.prepare(listOf("one"), listOf(entry, flow(target, "other.yaml")), emptyMap()) { _, _ -> fail("install") }
++            }
++        }
++        assertFalse(Files.exists(options.receipts))
++        assertThrows(IllegalArgumentException::class.java) {
++            options.prepare(listOf("one", "one"), listOf(entry), emptyMap()) { _, _ -> fail("install") }
++        }
++        Files.createDirectory(options.receipts)
++        assertThrows(IllegalArgumentException::class.java) {
++            options.prepare(listOf("one"), listOf(entry), emptyMap()) { _, _ -> fail("install") }
++        }
++    }
++
++    @Test fun `do not hand off a partial batch or trust the exit code alone`() {
++        val entry = flow()
++        val mutations = listOf("deviceIdSha256" to "other", "cleanup" to "unknown", "sha256" to "forged",
++            "versionCode" to 28L, "installationId" to "", "bundleId" to "other", "status" to "failed",
++            "protocol" to "different", "schemaVersion" to 2, "error" to mapOf("message" to "private"))
++        for ((i, mutation) in mutations.withIndex()) {
++            val options = settings("rejected$i")
++            val seen = mutableListOf<String>()
++            val error = assertThrows(PreparationRejected::class.java) {
++                options.prepare(listOf("first", "second", "third"), listOf(entry), emptyMap()) { input, device ->
++                    seen += device
++                    val actual = ok(input, device)
++                    if (device == "first") actual else actual.copy(receipt = actual.receipt + mutation)
++                }
++            }
++            assertFalse(error.cleaned)
++            assertEquals(listOf("first", "second"), seen)
++            val text = Files.readString(options.receipts.resolve("device-2.json"))
++            assertFalse(text.contains("private"))
++            assertFalse(jacksonObjectMapper().readTree(text)["accepted"].booleanValue())
++        }
++        assertThrows(PreparationRejected::class.java) {
++            settings().prepare(listOf("device"), listOf(entry), emptyMap()) { input, id -> ok(input, id).copy(exitCode = 1) }
++        }
++    }
++
++    @Test fun `mismatched artifact version fails before the HDC client is used`() {
++        val target = root.resolve("staged.hap")
++        ZipOutputStream(Files.newOutputStream(target)).use { out ->
++            out.putNextEntry(ZipEntry("module.json"))
++            out.write("""{"app":{"bundleName":"org.example.counter","versionCode":3}}""".toByteArray())
++            out.closeEntry()
++        }
++        val input = HarmonyOsAppInput(target, "org.example.counter", HarmonyOsHapOptions.digest(Files.readAllBytes(target)), false, 4)
++        val result = input.install(true) { "dummy" }
++        assertEquals(1, result.exitCode)
++        assertEquals("notStarted", result.receipt["cleanup"])
++        assertTrue(result.receipt["error"].toString().contains("versionCode"))
++    }
++
++    @Test fun `only proven pre-session and confirmed cleanup failures allow retry`() {
++        val entry = flow()
++        val cases = listOf(
++            Triple("HAP_INPUT_INVALID", "notStarted", true),
++            Triple("DEVICE_SELECTION_FAILED", "notStarted", true),
++            Triple("SESSION_OPEN_FAILED", "notStarted", false),
++            Triple("SESSION_CLEANUP_FAILED", "unknown", false),
++            Triple("HAP_INSTALL_FAILED", "complete", true),
++        )
++        for ((i, test) in cases.withIndex()) {
++            val (code, cleanup, clean) = test
++            val error = assertThrows(PreparationRejected::class.java) {
++                settings("cleanup$i").prepare(listOf("one"), listOf(entry), emptyMap()) { input, id ->
++                    HarmonyOsInstallResult(1, ok(input, id).receipt + mapOf(
++                        "status" to "failed", "cleanup" to cleanup, "error" to mapOf("code" to code),
++                    ))
++                }
++            }
++            assertEquals(clean, error.cleaned)
++            assertEquals(code == "HAP_INPUT_INVALID", error.invalidInput)
++        }
++    }
++
++    @Test fun `honour cancellation before first install and between the last receipt and the Flow`() {
++        val entry = flow()
++        for (stop in 0..2) {
++            var calls = 0
++            assertThrows(PreparationCancelled::class.java) {
++                settings("stop$stop").prepare(listOf("one", "two"), listOf(entry), emptyMap(), checkStop = {
++                    if (calls == stop) throw java.util.concurrent.CancellationException("stop")
++                }) { input, id ->
++                    calls++
++                    ok(input, id)
++                }
++            }
++            assertEquals(stop, calls)
++        }
++    }
++
++    @Test fun `timestamp change invalidates a same-version reinstall and absent metadata fails closed`() {
++        val bundle = "org.example.counter"
++        fun stamp(metadata: String) = HarmonyOSBundleMetadata.installationId(metadata, bundle, 10)
++        val record = """{"name":"$bundle","versionCode":10,"installTime":100,"updateTime":200}"""
++        assertNotEquals(stamp(record), stamp(record.replace("200", "201")))
++        assertNotEquals(stamp(record), stamp(record.replace("100", "102")))
++        for (invalid in listOf(record.replace("100", "null"), record.replace("200", "0"),
++            record.replace(":10,", ":11,"), record.replace(bundle, "org.other"), record.replace("100", "\"100\""))) {
++            assertThrows(IllegalArgumentException::class.java) { stamp(invalid) }
++        }
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
 new file mode 100644
 index 0000000..605c006
@@ -18356,10 +18806,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..15073dd
+index 0000000..b7f39af
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,755 @@
+@@ -0,0 +1,763 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -18652,6 +19102,14 @@ index 0000000..15073dd
 +    fun installHap(hap: HarmonyOSHap, replace: Boolean) {
 +        requireOpen()
 +        query { device.installHap(hap, replace, config.commandTimeout) }
++    }
++
++    /** The HAP digest identifies the host file. Device bundle metadata identifies this installation. */
++    fun installedAppIdentity(bundle: String, version: Long): String {
++        requireOpen()
++        requireIdentifier(bundle, "Bundle name")
++        val raw = query { device.execute(listOf("bm", "dump", "-n", bundle), config.commandTimeout) }
++        return HarmonyOSBundleMetadata.installationId(raw, bundle, version)
 +    }
 +
 +    override fun scrollVertical() = swipe(SwipeDirection.UP, 400)
@@ -19731,10 +20189,10 @@ index 0000000..e277c62
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSLaunchTarget.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSLaunchTarget.kt
 new file mode 100644
-index 0000000..0d7c813
+index 0000000..0064141
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSLaunchTarget.kt
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,95 @@
 +package maestro.harmonyos.driver
 +
 +import com.fasterxml.jackson.core.JsonProcessingException
@@ -19758,6 +20216,20 @@ index 0000000..0d7c813
 +        val names = listOf(bundle.get("name"), bundle.get("bundleName"), bundle.path("appInfo").get("bundleName"),
 +            bundle.path("applicationInfo").get("bundleName")).mapNotNull { it?.textValue() }
 +        return bundle.takeIf { appId in names && names.all { it == appId } }
++    }
++
++    fun installationId(output: String, bundleId: String, version: Long): String {
++        val metadata = requireNotNull(parse(output, bundleId)) { "Could not confirm the installed application." }
++        fun positive(field: String): Long {
++            val value = metadata.path(field)
++            require(value.isIntegralNumber && value.canConvertToLong() && value.longValue() > 0) {
++                "Missing or invalid $field in installed bundle metadata."
++            }
++            return value.longValue()
++        }
++        require(positive("versionCode") == version) { "Installed versionCode does not match the prepared HAP." }
++        val stamp = listOf(bundleId, version, positive("installTime"), positive("updateTime")).joinToString("\n")
++        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(stamp.toByteArray()))
 +    }
 +
 +    private fun parseObject(output: String): JsonNode? {

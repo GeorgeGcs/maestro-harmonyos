@@ -55,7 +55,30 @@ node examples/frameworks/inspect.mjs --sample rnoh --bundle $bundle --layout bef
 
 本次在 HarmonyOS API 22 x86_64 模拟器的 ArkUI 对照页上通过上述 4 条原生 Flow，JUnit 合计 32.71 秒，HDC 与常驻 RPC 返回的候选和匹配数一致。普通布局未提供 `accessibilityText`，该镜像不接受 `-e accessibility`。此结果只说明该镜像、该对照页有效。
 
-Flutter 页面完成 Dart 语法解析，RNOH 页面运行了使用模拟宿主的 React 组件测试。两个 uni 页面完成 Vue 模板编译和与 JavaScript 兼容的方法检查。设备上各框架的引擎、UTS 生成代码及其控件导出仍需用相应 HAP 验证。Web 示例另需授权调试环境。
+RNOH 页面已在同一台 API 22 模拟器上独立构建和验证。Flutter 页面完成 Dart 语法解析。两个 uni 页面完成 Vue 模板编译和与 JavaScript 兼容的方法检查。UTS 生成代码、框架引擎和设备上的字段是否一致，仍须用对应 HAP 验证。Web 示例另需授权调试环境。
+
+### RNOH 的 ID 和文字
+
+本次使用 React 18.3.1、React Native 0.77.1、`@react-native-oh/react-native-harmony` 和对应 CLI 0.77.78。将仓内 [App.tsx](rnoh/App.tsx) 直接放入模板，通过 `AppRegistry.registerComponent('CounterRn', () => App)` 注册。宿主使用 C-API 和 `ResourceJSBundleProvider` 加载 `bundle.harmony.js`，无需连接开发服务器。
+
+本机编译 SDK 为 API 24。模板依赖的 `WebSocketTurboModule.ts` 引用了 API 26 才有的 `WebSocketOpenInfo`。本轮在隔离的测试工程中保留原有低版本 `headerReceive` 分支，去掉 API 26 的分支后才编译通过。计数器不用 WebSocket。首次用字节码包时应用启动失败，换成 `bundle-harmony --dev false --js-engine any` 生成的离线 JavaScript 资源后通过。不能据此推断未改动的模板、所有引擎或字节码版本都可用。
+
+| 页面元素 | 设备上实际读到的结果 | 录制选择 |
+| --- | --- | --- |
+| “增加一次”同时声明 `testID` 与 `nativeID` | `counter.add` 命中 1 个节点，文字命中 2 个 | 用 ID，切换到 “Add once” 仍命中同一按钮 |
+| “切换文案”只声明 `nativeID` | `counter.language` 命中 1 个，文字命中 2 个 | 用 ID |
+| 两行“选择” | 文字命中 4 个节点。`row.A`、`row.B` 分别命中 1 个 | 按 ID 选择，在交换顺序后断言“已选 B” |
+| 无文字图标 | 这次布局中没有 `accessibilityText` | 不把运行时生成的地址当成稳定 ID |
+
+文字用例通过，JUnit 34.800 秒。常驻 RPC 下，文案切换和列表重建两条合计 17.757 秒。另用打包插件的桥接模块记录 6 个动作和断言，将保存的 YAML 交给 CLI 回放，计数依次为 0、1、2，测试项用时 10.050 秒。三次运行的初始条件和步骤不同，耗时不能直接相减。
+
+## 系统主题和应用主题
+
+这是另一份独立的 ArkUI 对照页。在 API 20 及以上的空白 Stage 工程中用 [ThemeProbe.ets](reference/ThemeProbe.ets) 替换 `pages/Index.ets`。只用于初始跟随系统、未做额外主题设置的测试应用。用该应用的包名作为 `BUNDLE_ID`，运行 [theme.yaml](reference/theme.yaml)。不要和计数器入口混跑。
+
+页面分别读取[系统设置](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-uiappearance/)和本应用资源管理器的有效配置。点击按钮只调用[应用自己的 setColorMode](https://developer.huawei.com/consumer/en/doc/harmonyos-references/js-apis-inner-application-applicationcontext)，不修改系统设置。恢复按钮重新跟随系统，回读取值与初始值相符才显示成功。初始两项不同或无法读取时不切换。
+
+在 API 22 模拟器上，系统设置一直是浅色，应用资源依次为浅色、深色、浅色。三次截图和两次变化断言均通过，JUnit 48.003 秒。这里只验证测试应用自己报告的配置。没有可靠接口读取其他应用每个页面的有效主题，通用 `assertDarkMode` 和 `assertLightMode` 仍不支持。
 
 ## 对照源码
 

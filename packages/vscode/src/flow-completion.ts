@@ -1,6 +1,7 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify, type YAMLMap } from 'yaml';
 import schema from './flow-command-schema.json';
 import { hasFlowHeader } from './yaml-header';
+import { launchOption } from './flow-help';
 
 type Argument = {
   name: string;
@@ -18,7 +19,7 @@ type Command = {
   requiredOneOf?: { names: string[]; exclusive: boolean };
 };
 type Slot = 'command' | 'property' | 'value';
-type Choice = { name: string; text: string };
+type Choice = { name: string; text: string; helpKey?: string };
 type Match = { slot: Slot; choices: Choice[] };
 export type FlowCompletion = Match & { start: number };
 
@@ -116,7 +117,7 @@ function inCommands(node: unknown, offset: number): Match | undefined {
       const fields = commandFields(command, pair.value);
       const rule = command.requiredOneOf;
       const chosen = rule?.exclusive && pair.value.items.some(argument => rule.names.includes(scalar(argument.key) ?? ''));
-      const found = inArguments(pair.value, fields, offset, chosen ? rule.names : []);
+      const found = inArguments(pair.value, fields, offset, chosen ? rule.names : [], command.name);
       if (found) return found;
     }
   }
@@ -131,12 +132,13 @@ function commandFields(command: Command, node: YAMLMap): Argument[] {
   return [...new Map([...fields, ...schema.commonArguments].map(field => [field.name, field])).values()];
 }
 
-function inArguments(node: YAMLMap, fields: Argument[], offset: number, excluded: string[] = []): Match | undefined {
+function inArguments(node: YAMLMap, fields: Argument[], offset: number, excluded: string[] = [], owner?: string): Match | undefined {
   for (const pair of node.items) {
     if (atCursor(pair.key, offset)) {
       return { slot: 'property', choices: fields
         .filter(field => !excluded.includes(field.name) && ![field.name, ...field.aliases ?? []].some(name => node.has(name)))
-        .map(field => ({ name: field.name, text: field.name + ': ' })) };
+        .map(field => ({ name: field.name, text: field.name + ': ',
+          ...(owner === 'launchApp' ? { helpKey: launchOption(field.name) } : {}) })) };
     }
     const key = scalar(pair.key) ?? '';
     const field = fields.find(candidate => candidate.name === key || candidate.aliases?.includes(key));

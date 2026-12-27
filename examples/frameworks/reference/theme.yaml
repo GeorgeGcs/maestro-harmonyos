@@ -1,0 +1,16 @@
+appId: ${BUNDLE_ID}
+name: theme-system-and-app
+---
+- launchApp
+- assertVisible: "初始读数一致"
+- takeScreenshot: theme-start
+- tapOn:
+    id: 'theme\.change'
+    retryTapIfNoChange: false
+- assertVisible: "系统未变，应用已切换"
+- takeScreenshot: theme-different
+- tapOn:
+    id: 'theme\.restore'
+    retryTapIfNoChange: false
+- assertVisible: "已恢复初始读数"
+- takeScreenshot: theme-restored

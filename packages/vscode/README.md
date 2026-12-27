@@ -28,6 +28,30 @@
 
 首次接设备，或更换 CLI 后，可在命令面板执行 **HarmonyOS: 检查运行环境**，选择设备并填写应用包名。在 **HarmonyOS Recorder** 输出面板查看 CLI、应用 Ability、设备占用和 UITest 的只读检查结果。锁屏状态无法从当前接口确认时会显示 `unknown`，请观察设备屏幕后再运行。
 
+## 准备 HAP 后运行
+
+开发分支提供这条可选命令。先确认配套 CLI 的 `test --help` 列有 `--harmonyos-prepare-hap`。平常的录制和运行仍使用已安装应用。
+
+在 VS Code 的**用户设置**中填写下面的对象。路径指向本机已审核的 HAP，版本和摘要用该构建的实际值。插件忽略工作区中提供的安装路径和覆盖策略。
+
+```json
+{
+  "harmonyosRecorder.hapPreparation": {
+    "file": "D:/smoke/entry.hap",
+    "bundleId": "org.example.counter",
+    "versionCode": 1000000,
+    "sha256": "<64 位十六进制构建摘要>",
+    "replace": false
+  }
+}
+```
+
+执行 **HarmonyOS: 准备 HAP 后运行 YAML 或套件**，选择入口和设备。确认框列出目标设备、包名、版本、绝对路径、摘要和覆盖策略。选择取消不会申请安装。重跑也会重新确认。同名应用存在时默认停止，确需更新才将 `replace` 改为 `true`。
+
+入口 `appId` 可写包名，或通过 `harmonyosRecorder.flowEnvironment` 绑定，例如 `["BUNDLE_ID=org.example.counter"]`。测试目录下的 `hap-receipts/device-1.json` 用于核对安装。缺少匹配的成功回执时，插件不会仅凭 CLI 退出码确认通过。详见[准备签名 HAP](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/blob/main/docs/user-guide.md#准备签名-hap)。
+
+在 Flow 中输入命令或将鼠标移到命令名上，可查看实验功能的设备条件及限制。比如 `setPermissions` 会提示最低 API、调试签名和权限类别。悬停不连接设备，也不会把相同的选择器文字当成命令。实际执行仍由 CLI、应用和设备能力决定。
+
 ## 录制与回放
 
 1. 从命令面板执行 **HarmonyOS: 打开流程录制**，点击“连接设备”，选择 HDC 设备并填写应用和 Ability。

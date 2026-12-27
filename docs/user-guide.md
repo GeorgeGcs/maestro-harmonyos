@@ -389,7 +389,7 @@ node scripts/export-run-evidence.mjs --attempt $attempt --output ./run.json
 
 ## 准备签名 HAP
 
-包含以下命令的源码构建可以在运行 Flow 前安装并核验单个 HAP。填入设备标识、预期包名和构建流程给出的 SHA-256。
+v0.2.3 的 `harmonyos-prepare-app` 可以在运行 Flow 前安装并核验单个 HAP。填入设备标识、预期包名和构建流程给出的 SHA-256。正式设备请用它能接受的签名包。
 
 ```powershell
 $receipt = & $maestroCli --platform harmonyos --device $deviceId harmonyos-prepare-app `
@@ -405,6 +405,30 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 安装准备持有 Maestro 设备会话并在释放后输出回执。回执包含包名、版本号和 HAP 摘要。设备已有同名包时，需要明确传入 `--replace`。CI 可在同一个专用设备作业中执行这条命令并归档回执，再用同一个设备标识执行 Flow。现有提前安装的用法也可继续使用。
 
 准备命令返回非零时，先查回执中的 `error.code`、`error.message` 和 `cleanup`。例如摘要不符会返回 `HAP_INPUT_INVALID / notStarted`，表示校验阶段尚未申请设备。安装失败但会话已正常关闭时会返回 `HAP_INSTALL_FAILED / complete`。清理凭据缺失时保留 `unknown` 并停止本次作业。准备命令被外部终止或参数无法解析时，可能没有 JSON 回执，CI 也应停止。
+
+### 安装后直接运行（开发分支）
+
+先用 `test --help` 确认 CLI 列出了 `--harmonyos-prepare-hap`。这组参数由运行者明确提供，普通 `test`、录制、语法检查和 Flow 文件本身都不会触发安装。v0.2.3 请用上面的独立命令。
+
+以下命令在同一台测试设备上准备计数器并执行文字用例。将 `$hapPath` 设为本机 HAP 绝对路径，`$versionCode` 为包内整数版本号，`$expectedSha256` 是该构建的 64 位十六进制摘要。用例首页和文字见[样例](../examples/frameworks/README.md)。
+
+```powershell
+$receipts = Join-Path $PWD ("hap-receipts-" + [guid]::NewGuid())
+& $maestroCli --platform harmonyos --device $deviceId test `
+    --harmonyos-prepare-hap $hapPath --harmonyos-hap-bundle $bundleId `
+    --harmonyos-hap-version-code $versionCode --harmonyos-hap-sha256 $expectedSha256 `
+    --harmonyos-hap-receipts $receipts -e "BUNDLE_ID=$bundleId" `
+    -- examples/frameworks/flows/counter-text.yaml
+if ($LASTEXITCODE -ne 0) { throw "请核对安装回执、执行结果及清理状态" }
+```
+
+每个选中入口的 `appId` 须是同一个包名，或是通过 `-e` 明确传入的单个 `${变量名}`。入口自己的 `env` 不能同时定义它。运行前先检查语法、入口和安装文件。已有同名包会停止，需要更新测试包时才加 `--harmonyos-hap-replace`。这不会自动卸载，也不会把已安装的包回滚。
+
+两台设备各跑一遍时，使用 `--device "设备一,设备二"`，在 `test` 后加 `--shard-all 2 --shard-output 新目录`。安装按设备顺序进行。第二台失败时，第一台可能已经安装成功，两台都不开始执行 Flow。只有所有设备准备成功、再次取得测试会话并核对应用与入口后才开始执行。
+
+安装回执目录必须是新的本机绝对路径。`device-1.json`、`device-2.json` 按 `--device` 的顺序对应。每份回执独立核对设备摘要、包名、版本、文件摘要、安装标识、退出码、`status=installed`、`cleanup=complete` 和 `accepted=true`。安装标识来自设备包元数据中的包名、版本、安装和更新时间，用来发现两次会话之间发生的重装。文件摘要针对主机暂存的 HAP，不代表读回了整份设备安装包。缺少时间字段的设备不能用这条组合命令。
+
+安装申请前摘要或包名不符时，回执为 `notStarted`，没有打开安装会话。测试结果仍为阻断，已确认没有待清理会话时允许重新准备。若显示 `unknown`、回执缺失或设备仍在隔离中，先核查设备和上次运行。即使安装成功，仍要看本次 Flow 结果与测试会话释放情况。使用插件时见[准备 HAP 后运行](../packages/vscode/README.md#准备-hap-后运行)。
 
 ## 当前支持范围
 
@@ -423,14 +447,16 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 | retry 追踪、固定验证计划 | 独立 v2 trace 关联实际来源、步骤与尝试；已有开发场景验证 | 首次和最终通过分别统计，缺证据不算覆盖；不是正式稳定性结论 |
 | 通用 CI 入口 | v2 固定输入、真实静态解析及 JUnit 核对，已有本机真机冒烟 | GitHub Windows 主机构建已通过；通用模拟器流程已验证构建、安装、执行、归档和关停。具体运行范围见 CI 记录。 |
 | VS Code 操作录制 | 支持面板点选和设备触摸录制。API 22 模拟器上生成三条 ID 定位，保存并回放通过。 | 根据动作对应的树校验选择器。缺少证据时使用坐标并提示核对，旋转后重新连接。 |
-| `startRecording`、`stopRecording` | 实验性 Huawei 系统录屏后端，默认关闭；有阶段诊断、原件留存和受控恢复 | 依赖特定系统服务；历史短片尾部解码错误的根因未确定 |
+| `startRecording`、`stopRecording` | 实验性，默认关闭。可选主机采帧编码或系统录屏 | 主机端需 FFmpeg，系统端需独占录屏服务。录制后要核验成片 |
 | `openLink` | 已接入系统 URI 分发；API 22 模拟器验证自定义 URI 及查询参数 | `browser: true` 仅接受 HTTP(S)，由系统选择处理应用；`autoVerify` 不可用。 |
 | `addMedia` | 实验性；API 22 模拟器已验证 PNG 导入、回读 SHA-256 一致和同名拒绝 | 设备需提供 HDC 文件传输与 `mediatool`。允许 PNG、JPEG、GIF、WebP、HEIC、MP4、MOV，最多 32 个文件、合计 128 MiB。文件名使用 ASCII 字母、数字、点、下划线或连字符，并以字母或数字开头。已确认导入的文件会留在图库。 |
 | `setOrientation` | 实验性；API 26 手机用标准 YAML 完成竖屏 → 横屏 → 竖屏，截图尺寸随之变化 | 需已运行的 UITest RPC 后端和支持旋转的前台页面。Flow 可在结束前显式恢复原方向。 |
 | `clearState`、`launchApp.clearState` | 实验性；API 22 模拟器的普通 Stage 应用已验证清除文件和 Preferences | 仅执行包信息确认用户数据可清除的普通应用。原子化服务会被拒绝。请在测试应用重启后断言预期的初始状态。 |
 | `hideKeyboard` | [v0.1.4](releases/0.1.4.md) 起可用，[v0.1.5](releases/0.1.5.md) 已在 API 22 模拟器通过[收键盘用例](../examples/component-collection/flows/05-hide-keyboard.yaml) | 先启动目标应用。已隐藏时直接返回，未知窗口格式会报错。 |
-| HAP 安装 | 新增源码构建的准备入口见[签名 HAP](#准备签名-hap) | Flow 外执行。设备需接受 HAP 的签名和分发类型。 |
-| `setPermissions`、`launchApp.permissions` | 新增源码构建支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限。 |
+| HAP 安装 | v0.2.3 有独立准备命令。开发分支还支持[安装后直接运行](#安装后直接运行开发分支) | 不在 YAML 中添加 `installApp`。设备需接受 HAP 的签名和分发类型 |
+| `setPermissions`、`launchApp.permissions` | v0.2.3 支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限 |
+| `assertDarkMode`、`assertLightMode`、`setDarkMode`、`toggleDarkMode` | 暂不支持。可用[主题对照页](../examples/frameworks/README.md#系统主题和应用主题)验证应用自己的读数 | 应用资源可独立于系统设置，截图亮度也无法区分两者 |
+| `setAirplaneMode`、`toggleAirplaneMode`、`clearKeychain` | 暂不支持 | 不会改写设备网络或用清空应用数据代替清除钥匙串 |
 | 位置及代理设置 | 当前不支持 | 可按测试环境能力在独立准备步骤处理。 |
 | Studio、MCP、云端运行 | Agent 接入见鸿测；本仓提供 CLI 与 VS Code | 模拟器自动启停由通用 CI 作业管理 |
 
