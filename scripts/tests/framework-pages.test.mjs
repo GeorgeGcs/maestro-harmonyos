@@ -9,6 +9,7 @@ import test from 'node:test';
 import { inspectLayout } from '../../examples/frameworks/inspect.mjs';
 
 const base = new URL('../../examples/frameworks/', import.meta.url);
+const get = file => readFile(new URL(file,base),'utf8');
 const script = fileURLToPath(new URL('inspect.mjs', base));
 const bundle = 'example.app';
 const node = (attributes, children = []) => ({attributes, children});
@@ -59,7 +60,6 @@ test('before and after reports stay independent and a bad second file never prin
 });
 
 test('sample sources retain their comparison groups and Flows remain bound to a supplied bundle', async () => {
-  const get = file => readFile(new URL(file,base),'utf8');
   const flutter = await get('flutter/lib/main.dart');
   assert.match(flutter,/ValueKey\('counter.keyOnly'\)/);
   assert.match(flutter,/identifier: 'counter\.add'/);
@@ -71,11 +71,26 @@ test('sample sources retain their comparison groups and Flows remain bound to a 
     assert.match(template,/id="testButton" :disabled="!ready"/);
     assert.match(template,/id="loadingExample" :loading="true" :disabled="true"/);
   }
-  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','web/bound-document']) {
+  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','web/bound-document','web/bound-language']) {
     const flow = await get(file+'.yaml');
     assert.match(flow,/^appId: \$\{BUNDLE_ID\}/);
     assert.equal(flow.match(/- tapOn:/g)?.length, flow.match(/retryTapIfNoChange: false/g)?.length);
     assert.doesNotMatch(flow, /point:|clearState|replace:|sleep:/);
     if (file.startsWith('web/')) assert.doesNotMatch(flow, /launchApp/);
+  }
+});
+
+test('uni H5 counter labels belong to a nested element, click targets stay on the buttons', async () => {
+  const host = await get('web/Index.ets');
+  assert.match(host, /\.id\('probe-uni'\)/);
+  assert.match(host, /debugEnabled: boolean = false/);
+  const first = await get('web/bound-document.yaml');
+  const second = await get('web/bound-language.yaml');
+  assert.equal(first.split('[id="counter.value"] > *').length - 1, 2);
+  assert.match(second, /\[id="counter\.value"\] > \*[\s\S]+计数 2/);
+  for (const flow of [first, second]) {
+    for (const section of flow.split('- tapOn:').slice(1)) {
+      assert.match(section, /^\s*css: '\[id="counter\.(add|language)"\]'\s+text:/);
+    }
   }
 });

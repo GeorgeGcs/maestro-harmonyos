@@ -80,6 +80,17 @@ API 22 模拟器中，`counter.add` 在 UITest 的 `id` 和 `key` 上各命中 0
 
 文字用例通过，JUnit 34.800 秒。常驻 RPC 下，文案切换和列表重建两条合计 17.757 秒。另用打包插件的桥接模块记录 6 个动作和断言，将保存的 YAML 交给 CLI 回放，计数依次为 0、1、2，测试项用时 10.050 秒。三次运行的初始条件和步骤不同，耗时不能直接相减。
 
+### uni-app 与 uni-app x 分开验证
+
+- uni-app 用 Vue 3 工程编译出 `app-harmony` 资源和 H5 包。用本仓库的[独立 ArkWeb 测试页](web/README.md)加载 H5，API 22 模拟器上两条 CSS 用例依次通过。计数 0 → 1 用时 15.593 秒，文案切换和计数 1 → 2 用时 21.458 秒。两次均确认会话释放。没有把 DCloud 的 `app-harmony` 资源打成原生宿主 HAP。
+- uni-app x 使用 DCloud 5.38 编译器的 VDOM 模式和 Vue 3.4.21，编译本例 `index.uvue`，检查产物中的 7 个 ID、文案切换、加载和禁用状态。对禁用按钮直接调用事件处理函数，计数仍为 2，重新启用再调用变为 3。这验证了方法里的判断，设备侧仍需用 [button-state.yaml](flows/button-state.yaml) 检查真实控件树。
+
+要复核 uni-app x，使用自己的 uni-app x 工程编译本页，选择鸿蒙 VDOM 构建。在仓库根目录执行以下命令。脚本会加载项目中的 Vue 和编译出的 JavaScript，只应传入自己构建的可信产物。路径按本地输出替换。
+
+```sh
+node examples/frameworks/uni-app-x/check-vdom.mjs /path/to/app-harmony/assets/pages/index/index.js
+```
+
 ## 系统主题和应用主题
 
 这是另一份独立的 ArkUI 对照页。在 API 20 及以上的空白 Stage 工程中用 [ThemeProbe.ets](reference/ThemeProbe.ets) 替换 `pages/Index.ets`。只用于初始跟随系统、未做额外主题设置的测试应用。用该应用的包名作为 `BUNDLE_ID`，运行 [theme.yaml](reference/theme.yaml)。不要和计数器入口混跑。

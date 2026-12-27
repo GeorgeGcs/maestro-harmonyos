@@ -1,0 +1,14 @@
+appId: ${BUNDLE_ID}
+---
+- tapOn:
+    css: '[id="counter.language"]'
+    text: "切换文案"
+    retryTapIfNoChange: false
+- tapOn:
+    css: '[id="counter.add"]'
+    text: "Add once"
+    retryTapIfNoChange: false
+- assertVisible:
+    css: '[id="counter.value"] > *'
+    text: "计数 2"
+- takeScreenshot: language-changed
