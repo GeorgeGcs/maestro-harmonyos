@@ -55,7 +55,15 @@ node examples/frameworks/inspect.mjs --sample rnoh --bundle $bundle --layout bef
 
 本次在 HarmonyOS API 22 x86_64 模拟器的 ArkUI 对照页上通过上述 4 条原生 Flow，JUnit 合计 32.71 秒，HDC 与常驻 RPC 返回的候选和匹配数一致。普通布局未提供 `accessibilityText`，该镜像不接受 `-e accessibility`。此结果只说明该镜像、该对照页有效。
 
-RNOH 页面已在同一台 API 22 模拟器上独立构建和验证。Flutter 页面完成 Dart 语法解析。两个 uni 页面完成 Vue 模板编译和与 JavaScript 兼容的方法检查。UTS 生成代码、框架引擎和设备上的字段是否一致，仍须用对应 HAP 验证。Web 示例另需授权调试环境。
+### Flutter 的语义标识和系统控件 ID
+
+将 [控件测试](flutter/test/counter_test.dart) 和页面一并复制到 Flutter 工程，执行 `flutter test test/counter_test.dart`。测试在 Flutter 内部能找到 `Semantics.identifier = counter.add`，用 `ValueKey` 标记的按钮却没有同名语义标识。依次点击四种按钮，再切换文案并点击一次，计数应变成 5。
+
+用 [Flutter 鸿蒙适配](https://atomgit.com/openharmony-sig/flutter_flutter/tree/fda3a43c32421c5cba9bcd5488b82903575e448d) 的 3.44.9+ohos-1.0.0、Dart 3.12.2 构建 x86_64 调试包。在本机 API 24 SDK 上，宿主依赖 `OhosAutoFillHelper.ets` 引用了 API 26 的自动填充类型。隔离工程保留低版本不支持自动填充的处理，移除了高版本分支。未改动计数器、引擎和无障碍逻辑。该结果只覆盖这个调试包。
+
+API 22 模拟器中，`counter.add` 在 UITest 的 `id` 和 `key` 上各命中 0 次。“增加一次”命中 1 次，改文案后“Add once”命中 1 次。这里应选[文字用例](flows/counter-text.yaml)，直接运行耗时 44.775 秒。打包插件的桥接模块录制了 6 步，全部按唯一文字生成。CLI 经常驻 RPC 从冷启动回放，计数从 0 到 2，JUnit 测试项用时 10.221 秒。两次用例和取树方式不同。
+
+如页面静止但录制器一直等不稳，比较短时间内的两份布局。这页连续 4 帧共用相同的 56 个节点位置，其中 17 个虚拟节点每帧重发 `accessibilityId` 和 `hashcode`。录制器比对当前应用的 `XComponent(oh_flutter_数字) → root` 子树时忽略这两个字段。文字、位置、焦点、窗口、原生宿主或可用状态变化，仍须刷新后重新选取。
 
 ### RNOH 的 ID 和文字
 
