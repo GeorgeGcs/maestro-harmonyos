@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { freezeSuite, freezeVideoPolicy, loadSuite, checkJunit, verifySuite, inspectFlows } from '../ci/suite.mjs';
+import { SUITE_TOOL_FILES, freezeSuite, freezeVideoPolicy, loadSuite, checkJunit, verifySuite, inspectFlows } from '../ci/suite.mjs';
 import { gitIdentity, readMetadata } from '../ci/snapshot-build.mjs';
 import { hash, hashFile, sourceFiles } from '../validation/io.mjs';
 import { verifyFlowChecks } from '../validation/flow-check.mjs';
@@ -16,20 +16,12 @@ const windowsTest = process.platform === 'win32' ? test : test.skip;
 const powershell = process.platform !== 'win32' ? undefined : process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
 const json = async (file, value) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(value)); };
 const environment = { ...process.env, TEST_VALUE: 'fixture-value' };
-const toolNames = ['scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1', 'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs',
-  'scripts/ci/read-junit.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'scripts/ci/verify-videos.mjs',
-  'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
-  'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
-  'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
-  'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
-  'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
-  'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs'];
 
 async function setup(t) {
   const root = path.join(parent, 'case-' + randomUUID()), project = path.join(root, 'checkout with spaces'), flows = path.join(root, 'flows');
   await fs.mkdir(flows, { recursive: true });
   t.after(async () => { assert.equal(path.dirname(root), parent); assert.ok(path.basename(root).startsWith('case-')); await fs.rm(root, { recursive: true, force: true }); });
-  for (const name of toolNames) { const file = path.join(project, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.copyFile(path.join(repo, name), file); }
+  for (const name of SUITE_TOOL_FILES) { const file = path.join(project, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.copyFile(path.join(repo, name), file); }
   const fakeParser = path.join(root, 'fixture-parser.mjs'), fixtureCheck = path.join(root, 'fixture-check.json');
   await json(fixtureCheck, null);
   await fs.writeFile(fakeParser, `import fs from 'node:fs/promises';
@@ -109,10 +101,11 @@ windowsTest('CI refuses blocked results and assets outside the frozen root witho
   });
 });
 
-windowsTest('maintenance verifier dependencies are frozen before CI dispatch', async t => {
-  for (const name of ['verify-maintenance.mjs', 'windows-boot.mjs', 'verify-cleanup-fence.mjs', 'cleanup-fence-scripts.mjs']) await t.test(name, async t => {
+windowsTest('maintenance and stop tools are frozen before CI dispatch', async t => {
+  for (const name of ['recovery/verify-maintenance.mjs', 'recovery/windows-boot.mjs', 'recovery/verify-cleanup-fence.mjs',
+    'recovery/cleanup-fence-scripts.mjs', 'ci/request-device-stop.mjs']) await t.test(name, async t => {
     const context = await setup(t), frozen = await context.freeze();
-    const file = path.join(context.project, 'scripts/recovery', name);
+    const file = path.join(context.project, 'scripts', name);
     const snapshot = await loadSuite(frozen.snapshotPath, frozen.snapshotSha256, environment);
     assert.ok(snapshot.toolFiles.some(item => item.path === file));
     await fs.appendFile(file, '\n// changed after freeze');

@@ -17,6 +17,19 @@ const execute = promisify(execFile);
 const id = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const unique = (values, label) => requireValue(new Set(values).size === values.length, label + ' must be unique.');
 
+// The isolated checkout used by the tests needs the same tools as a real dispatch.
+export const SUITE_TOOL_FILES = Object.freeze([
+  'scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1', 'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs',
+  'scripts/ci/read-junit.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'scripts/ci/verify-videos.mjs',
+  'scripts/ci/request-device-stop.mjs',
+  'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
+  'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
+  'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
+  'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
+  'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
+  'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs',
+]);
+
 export async function freezeVideoPolicy(value, base, expectedFlows) {
   if (value === undefined) return null;
   requireValue(value && typeof value === 'object' && !Array.isArray(value) &&
@@ -85,15 +98,7 @@ export async function freezeSuite({ manifestPath, projectRoot, deviceId, outputD
   const toolFiles = [];
   const configurationPath = path.join(projectRoot, 'config.local.ps1');
   const configurationPresent = await fs.stat(configurationPath).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
-  for (const name of ['scripts/run-harmonyos.ps1', 'scripts/ci/run-device-suite.ps1', 'scripts/ci/suite.mjs', 'scripts/ci/snapshot-build.mjs',
-    'scripts/ci/read-junit.ps1', 'scripts/ci/verify-state.mjs', 'scripts/ci/device-reservation.ps1', 'scripts/ci/verify-videos.mjs',
-    'scripts/ci/request-device-stop.mjs',
-    'scripts/recovery/verify-maintenance.mjs', 'scripts/recovery/windows-boot.mjs',
-    'scripts/recovery/verify-cleanup-fence.mjs', 'scripts/recovery/cleanup-fence-scripts.mjs',
-    'scripts/verify-recording.ps1', 'scripts/is-main.mjs', 'scripts/validation/io.mjs',
-    'scripts/validation/plan.mjs', 'scripts/validation/runtime.mjs', 'scripts/validation/preparation.mjs',
-    'scripts/validation/static-flows.mjs', 'scripts/validation/static-plan.mjs', 'scripts/validation/flow-check.mjs',
-    'scripts/validation/retry-evidence.mjs', 'examples/agent-client/client.mjs', 'examples/agent-client/evidence.mjs',
+  for (const name of [...SUITE_TOOL_FILES,
     'upstream.lock.json', 'patches/maestro/0001-harmonyos-host.patch', 'config.local.ps1']) {
     const file = path.join(projectRoot, name);
     try { toolFiles.push({ path: file, sha256: await hashFile(file) }); } catch (error) { if (name !== 'config.local.ps1' || error.code !== 'ENOENT') throw error; }
