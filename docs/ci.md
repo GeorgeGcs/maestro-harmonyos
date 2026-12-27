@@ -107,7 +107,7 @@ Write-Output '已返回外层构建'
 
 ## 在 AtomGit Action 上运行
 
-工作流位于 [`.gitcode/workflows`](../.gitcode/workflows/)。需要仓库开通 Action，并在仓库的 Runner 列表确认所用 Windows 标签可调度。下面两份配置仍需用实际远端作业验证。
+在仓库的 Action 中查找“Windows 构建与主机回归”和“Windows 专用设备冒烟”。本地可以用 `git grep -l '^name: Windows ' -- '*/workflows/*.yml'` 列出配置文件，按首行的中文名称区分两份 AtomGit 配置。运行前确认仓库已开通 Action，并在 Runner 列表中检查对应的 Windows 标签。两份配置仍需用实际远端作业验证。
 
 **主机构建**在 Windows runner 上以 JDK 17 和 Node 22 执行。触发入口包括手动派发、`main` 和 `feat/ci-*` 的推送，以及目标为 `main` 的 PR。入口从新检出回放固定补丁，跑鸿蒙 JVM 测试，构建并启动 CLI，执行插件测试并打包 VSIX。AtomGit 将本次构建目录归档为 `windows-build`。若托管资源池没有 Windows，可为主机构建分配单独的 Windows runner。
 
@@ -310,7 +310,7 @@ JobTimeoutSeconds > DeviceWaitSeconds
 
 `run-device-job.ps1` 也用这个预算限制其启动的套件进程。到期仍未返回时，结束该进程树并报告设备释放未确认，保留持久占用记录供后续核对。套件 stdout 和 stderr 分别写入 runner 私有运行目录；设备池返回无效响应时，该目录也保存本次设备池的 stdout。
 
-标准 YAML CLI 目前没有跨进程协作取消入口。runner 超时后只终止自己启动且 PID、启动时间、可执行文件均匹配的 Java 进程，不按进程名结束其他 Java/HDC，不发送额外的设备录屏停止命令。
+想主动结束单设备作业，请提前按[停止单设备任务](#停止单设备任务)操作，留出当前命令结束和设备收尾的时间。普通 CLI 进程没有这个作业的停止标记。runner 达到执行超时后，只终止自己启动且 PID、启动时间、可执行文件均匹配的 Java 进程，不按进程名结束其他 Java/HDC，不发送额外的设备录屏停止命令。
 
 终止 Java 不证明手机端命令结束。失去可信终态或清理结果时保留 `unknown`，不写成 `cancelled`。bridge 的 `agent.cancel` 支持单步动作的协作取消；它不能控制另一个普通 YAML CLI 进程。
 

@@ -6,7 +6,7 @@
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
-**开发分支**新增[录制时核对选择器](packages/vscode/README.md#录制与回放)、[同机设备占用和停止](docs/ci.md)、[安装指定 HAP 后运行](docs/user-guide.md#安装后直接运行开发分支)。使用这些功能时请配套构建 CLI 和插件。已发布的 v0.2.3 仍按发行说明使用。
+**开发分支**新增[录制时核对选择器](packages/vscode/README.md#录制与回放)、[同机设备占用和停止](docs/ci.md#停止单设备任务)、[安装指定 HAP 后运行](docs/user-guide.md#安装后直接运行开发分支)。使用这些功能时请配套构建 CLI 和插件。已发布的 v0.2.3 仍按发行说明使用。[本轮验证范围与结果](docs/progress/2026-12-28-framework-and-hap.md)
 
 **从 v0.2.2 升级，请一起更新 CLI 和 VS Code 插件。** 修改公共登录步骤后，可按 Git 改动找出需要重跑的入口。在 VS Code 确认列表就能回放。手边有两台设备时，CLI 可以分担用例，也可以在每台上跑同一套，分别保留结果。
 
@@ -180,10 +180,12 @@ Flutter、React Native、uni-app 等框架做成鸿蒙应用后，可以共用 `
 
 | 页面 | 定位方式与验证情况 |
 | --- | --- |
-| Flutter | 在鸿蒙手机上用 v0.1.5 测试 My BMW 6.11.0 的「发现」页，标准 YAML 单条 Flow **1/1 通过，约 66 秒**。按文字切换「车型」和「热点」，检查「会员权益」在切换和上滑后的可见性，保存两张截图，并确认设备会话正常释放。这几个目标控件只有文字，Flutter 容器另有 ID `oh_flutter_1`。 |
+| Flutter 计数器 | API 22 模拟器上，`Semantics.identifier` 在 Flutter 内可读，系统树中同名 ID 命中 0 个节点。按唯一文字录制 3 次点击和 3 条断言，保存后经 HDC 和 RPC 分别回放通过。修正虚拟节点的稳定判断后，同一台模拟器上的 3 次点击每次取树从 9 次降到 5 次。[构建环境与耗时](examples/frameworks/README.md#flutter-的语义标识和系统控件-id) |
+| Flutter 商用应用 | 既往手机验证使用 v0.1.5 和 My BMW 6.11.0，标准 YAML 单条 Flow **1/1 通过，约 66 秒**。在「发现」页按文字切换「车型」和「热点」，检查「会员权益」在切换和上滑后的可见性，保存两张截图，并确认设备会话正常释放。这几个目标控件只有文字，Flutter 容器另有 ID `oh_flutter_1`。 |
 | React Native（RNOH） | API 22 模拟器上，文字、切换文案、同名列表重建 3 条用例通过。增加按钮的文字匹配 2 个节点，`counter.add` 仅匹配 1 个。插件录制后按 ID 回放，计数从 0 变为 2。[验证环境和构建调整](examples/frameworks/README.md#rnoh-的-id-和文字) |
-| uni-app x 原生页面 | 已有 UTS 示例和禁用态断言。源码中的 `testButton` 能否按 `id:` 使用，要核对实际布局。当前只做了模板和方法检查。 |
-| uni-app Vue 页面、其他 ArkWeb 混合页面 | 系统树能读取的节点可直接使用。测试包开启 ArkWeb 调试并完成设备转发后，也可按网页文字或 HTML ID 定位。从 v0.1.6 起，使用发行 CLI 时，可在已核验的 WebView 上直接用 YAML 的 `css:` 选择器定位。uni-app 应用尚未做专项实测。 [ArkWeb 样例与实测](examples/arkweb-probe/README.md) |
+| uni-app Vue 页面 | 用独立 ArkWeb 调试宿主加载编译后的 H5，在 API 22 模拟器上按 `css:` 点击、切换文案和断言，2 条 Flow 通过。DCloud 原生宿主尚未上机。[页面和运行步骤](examples/frameworks/web/README.md) |
+| uni-app x | 已在主机检查鸿蒙 VDOM 编译产物中的 7 个 ID、文案和禁用逻辑。上机后须再核对 `testButton` 是否进入系统树。[验证方法](examples/frameworks/README.md#uni-app-与-uni-app-x-分开验证) |
+| 其他 ArkWeb 混合页面 | 可直接选择系统树中可见的节点。使用 `css:` 时，需要测试包开启 ArkWeb 调试、完成设备转发并核验当前文档。多网页场景可在[录制面板核对目标](packages/vscode/README.md#核对混合页面)。[ArkWeb 样例与实测](examples/arkweb-probe/README.md) |
 | Canvas、自绘图表和 Cocos 等游戏画布 | 目标没有出现在控件树时，可按相对坐标点击或滑动、保存截图，并用后续页面中可读取的控件判断操作结果。画布里的文字需要有对应的可读取节点，才能用 `assertVisible` 断言。 |
 
 写 Flow 前，可先在 VS Code 查看控件树，或运行 `maestro --platform harmonyos hierarchy`。有唯一 ID 就用 `id:`，有稳定文字就用 `text:`。自有 Flutter 应用可给关键自绘控件补可访问性语义，再到真机确认系统树里的字段。 [控件树检查](docs/user-guide.md#跑通第一个-yaml-流程) · [Flutter 自绘语义](https://api.flutter.dev/flutter/rendering/CustomPainter/semanticsBuilder.html)

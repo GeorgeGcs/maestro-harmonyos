@@ -4,7 +4,7 @@
 
 本页记录 VS Code 插件使用的本地方法。智能体接口采用独立的 `agent.*` 方法名，见[智能体调用协议 v1](agent-protocol.md)。两套入口共用设备锁；不要向本页请求添加新协议的追踪字段，也不要在同一设备会话内混用两套动作入口。
 
-启动已构建 CLI 的 `--platform harmonyos harmonyos-bridge` 子命令。标准输入、输出使用 UTF-8 JSON Lines，每行一个请求或响应；诊断写入标准错误。请求串行处理，扩展一次只发送一个设备操作。正常 `disconnect`、输入 EOF 和进程退出时释放会话与已有设备文件锁。
+启动已构建 CLI 的 `--platform harmonyos harmonyos-bridge` 子命令。标准输入、输出使用 UTF-8 JSON Lines，每行一个请求或响应，诊断写入标准错误。请求串行处理，扩展一次只发送一个设备操作。断开时核对释放结果。进程退出后即使文件锁已经释放，未确认的命令或触摸录制仍可能阻止新会话。
 
 请求：`{"id":1,"method":"devices","params":{}}`。
 
@@ -17,11 +17,26 @@
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
 | `devices` | `{}` | `{devices:[{id:string}]}`，未连接时也可查询 |
+| `deviceStates` | `{}` | `{devices:[{id,status}]}`，在连接前观察在线、离线和占用状态 |
+| `touchAcquire` | `{deviceId}` | `{deviceId,token,previous}`，在未连接时申请直接触摸录制，`previous` 为原录制标记或 `null` |
+| `touchArm` | `{token}` | `{armed:true}`，确认旧录制处理完毕并登记本次录制 |
+| `touchRelease` | `{token}` | `{released:true}`，核对录制停止和标记归属后释放 |
 | `connect` | `{deviceId,appId,abilityName?,moduleName?,artifactsDir}` | `{deviceId,appId}`；显式选择设备。省略 Ability 时由启动动作自动解析。已有会话须先断开，产物目录须为绝对路径 |
 | `previewSelector` | `{snapshotId,nodeId}` | 当前编辑器快照中该节点的候选与命中数，只读取内存 |
+| `inspectWeb` | `{snapshotId}` | `{snapshotId,status}`，主动核对已绑定的网页和原生窗口 |
 | `snapshot` | `{}` | 下述截图和节点结构 |
 | `action` | 下述动作参数 | `{yaml:string,artifactsDir:string}`；只有执行成功才返回可追加的 YAML 步骤 |
 | `disconnect` | `{}` | `{disconnected:true}`；重复调用无副作用 |
+
+### 设备状态和触摸录制
+
+`deviceStates` 的 `status` 取值为 `available`、`busy`、`offline`、`recovery`、`touchRecovery` 或 `unknown`。观察结果只供选设备。只有收到 `connect` 或 `touchAcquire` 的成功响应后才能开始对应操作。旧 CLI 返回 `UNKNOWN_METHOD` 时，可用 `devices` 继续点选录制。直接触摸录制需要配套的 CLI。
+
+`touchAcquire` 成功后，同一连接只接受带本次 `token` 的 `touchArm` 和 `touchRelease`。若有 `previous`，插件先核实上次录制已停止、归档原文件。取得 `armed:true` 后才启动 UITest。停止后，插件取回文件并完成清理，再调用 `touchRelease`。中途断开时保留未核实的标记。重新选择原设备继续处理，不能手动删除占用文件。详见[触摸录制](../packages/vscode/README.md#在-vs-code-里录制真机触摸)。
+
+### 核对网页
+
+编辑器快照中的可选字段 `webContext` 含窗口数 `windows`、网页数 `views`、匹配数 `matches`、选中序号 `window` 和 `view`、`version` 和 `status`。`READY` 只表明原生树中有一个符合配置的目标。调用 `inspectWeb` 后，只有 `VERIFIED` 表明本次进程、转发和网页核验通过。更换页面或切换窗口后需重新获取快照。过期快照会返回 `STALE_SNAPSHOT`。端口、包名和页面条件取自 CLI 启动环境，不能通过请求临时改变。
 
 ### 在当前快照上预览
 
