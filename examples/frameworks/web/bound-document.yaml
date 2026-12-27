@@ -1,0 +1,14 @@
+appId: ${BUNDLE_ID}
+name: counter-in-bound-document
+---
+- assertVisible:
+    css: '[id="counter.value"]'
+    text: "计数 0"
+- tapOn:
+    css: '[id="counter.add"]'
+    text: "增加一次"
+    retryTapIfNoChange: false
+- assertVisible:
+    css: '[id="counter.value"]'
+    text: "计数 1"
+- takeScreenshot: bound-document

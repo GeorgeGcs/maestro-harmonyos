@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { inspectLayout } from '../../examples/frameworks/inspect.mjs';
+
+const base = new URL('../../examples/frameworks/', import.meta.url);
+const script = fileURLToPath(new URL('inspect.mjs', base));
+const bundle = 'example.app';
+const node = (attributes, children = []) => ({attributes, children});
+const screen = (...children) => node({bundleName:bundle}, children);
+const command = (...args) => promisify(execFile)(process.execPath, [script, '--sample', 'uni-app-x', '--bundle', bundle, ...args]);
+
+test('count id and key once per node and distinguish missing, empty and populated fields', () => {
+  const initial = screen(node({ id:'testButton', key:'testButton', text:'提交', enabled:false }),
+    node({ key:'testButton', text:'提交', enabled:'true' }));
+  const plain = inspectLayout(initial, bundle, 'uni-app-x');
+  assert.deepEqual(plain.ids.testButton, {id:1, key:2, nodes:2, disabled:1});
+  assert.equal(plain.labels['提交'].text, 2);
+  assert.deepEqual(plain.fields.accessibilityText, {present:0, populated:0});
+  const second = screen(node({accessibilityText:''}), node({accessibilityText:'增加一次'}));
+  const report = inspectLayout(second, bundle, 'flutter');
+  assert.deepEqual(report.fields.accessibilityText, {present:2, populated:1});
+  assert.equal(report.labels['增加一次'].accessibilityText, 1);
+  assert.equal(report.labels['增加一次'].text, 0);
+});
+
+test('exclude a foreign window, nested foreign owner and unrelated page content', () => {
+  const foreign = node({bundleName:'other.app'}, [node({id:'counter.add', text:'增加一次'})]);
+  const app = screen(node({key:'counter.add', text:'增加一次'}), foreign, node({id:'View(3)@0x12345678', text:'not-exported'}));
+  const record = inspectLayout([foreign, app], bundle, 'rnoh');
+  assert.equal(record.labels['增加一次'].text, 1);
+  assert.equal(record.ids['counter.add'].nodes, 1);
+  assert.doesNotMatch(JSON.stringify(record), /example\.app|other\.app|12345678|not-exported/);
+  for (const input of [foreign, null, {}, node({}), screen({attributes:1}), {attributes:{},children:1}]) {
+    assert.throws(() => inspectLayout(input, bundle, 'reference'));
+  }
+  assert.throws(() => inspectLayout(app, bundle, '__proto__'));
+});
+
+test('before and after reports stay independent and a bad second file never prints partial results', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'maestro-layout-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const before = join(dir,'before.json'), after = join(dir,'after.json');
+  await writeFile(before, JSON.stringify(screen(node({id:'testButton',enabled:'false'}))));
+  await writeFile(after, JSON.stringify(screen(node({id:'testButton',enabled:'true'}))));
+  const read = () => command('--layout',before,'--after',after);
+  const report = JSON.parse((await read()).stdout);
+  assert.equal(report.before.ids.testButton.disabled,1);
+  assert.equal(report.after.ids.testButton.disabled,0);
+  for (const bad of ['{"raw":"private', Buffer.alloc(8*1024*1024+1), Buffer.from([0xff])]) {
+    await writeFile(after, bad);
+    await assert.rejects(read(), e => !e.stdout && !e.stderr.includes(dir) && !e.stderr.includes('private'));
+  }
+});
+
+test('sample sources retain their comparison groups and Flows remain bound to a supplied bundle', async () => {
+  const get = file => readFile(new URL(file,base),'utf8');
+  const flutter = await get('flutter/lib/main.dart');
+  assert.match(flutter,/ValueKey\('counter.keyOnly'\)/);
+  assert.match(flutter,/identifier: 'counter\.add'/);
+  const rn = await get('rnoh/App.tsx');
+  assert.match(rn,/testID="counter.add" nativeID="counter.nativeFallback"/);
+  assert.match(rn,/testID=\{'row\.' \+ key\}/);
+  for (const file of ['uni-app/pages/index/index.vue','uni-app-x/pages/index/index.uvue']) {
+    const template = await get(file);
+    assert.match(template,/id="testButton" :disabled="!ready"/);
+    assert.match(template,/id="loadingExample" :loading="true" :disabled="true"/);
+  }
+  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','web/bound-document']) {
+    const flow = await get(file+'.yaml');
+    assert.match(flow,/^appId: \$\{BUNDLE_ID\}/);
+    assert.equal(flow.match(/- tapOn:/g)?.length, flow.match(/retryTapIfNoChange: false/g)?.length);
+    assert.doesNotMatch(flow, /point:|clearState|replace:|sleep:/);
+    if (file.startsWith('web/')) assert.doesNotMatch(flow, /launchApp/);
+  }
+});

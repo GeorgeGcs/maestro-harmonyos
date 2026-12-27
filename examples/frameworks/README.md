@@ -1,0 +1,64 @@
+# 在三方框架页面上验证 Maestro 选择器
+
+这几个页面回答同一个问题。源码里的按钮叫 `counter.add`，编译到鸿蒙后，自动化用例还能找到它吗？
+
+把页面放进自己的调试工程，用项目已配置的 SDK、引擎和签名构建，确保冷启动直接进入示例页。这里提供页面入口和标准 Flow，框架运行库、工程模板和签名由宿主提供。选择一个框架即可，四组页面不需要安装到同一个应用。
+
+| 框架 | 工程里替换的文件 | 值得核对的细节 |
+| --- | --- | --- |
+| Flutter | [lib/main.dart](flutter/lib/main.dart) | 四个按钮依次为仅 `ValueKey`、仅语义标签、`Semantics.identifier` 和标签、未标注图标。它们分别点击一次，计数应增加一次。最后一个是反例，产品中应补无障碍说明 |
+| React Native for OpenHarmony | [App.tsx](rnoh/App.tsx) | 入口沿用原来的 `AppRegistry`。对比同时提供 `testID/nativeID`、仅有 `nativeID`、无显式 ID、同名按钮、图标和无障碍分组。交换顺序会重建列表元素 |
+| uni-app | [pages/index/index.vue](uni-app/pages/index/index.vue) | 在 Vue 3 模板中保留原来的首页路由。对比普通、加载和禁用按钮，核对系统布局与实际网页 |
+| uni-app x | [pages/index/index.uvue](uni-app-x/pages/index/index.uvue) | 使用 UTS 工程。对比源码 `testButton` 和树中的 `id/key`，记录编译器及渲染模式 |
+| ArkUI 对照页 | [entry/src/main/ets/pages/Index.ets](reference/Index.ets) | 用基础 Stage 工程测试相同的四条原生 Flow。可用来分辨用例、设备和三方框架导出字段的问题 |
+
+## 先跑一条
+
+准备已安装的测试包和开机已解锁的测试设备。以下 PowerShell 示例从仓库根目录执行。把三个值换成当前 CLI、HDC 目标和包名。
+
+```powershell
+$cli = 'C:\tools\maestro\bin\maestro.bat'
+$device = '127.0.0.1:15555'
+$bundle = 'org.example.counter'
+& $cli --platform harmonyos --device $device test -e "BUNDLE_ID=$bundle" examples/frameworks/flows/counter-text.yaml
+```
+
+[按文字点击](flows/counter-text.yaml)从“计数 0”开始，点击“增加一次”，要求变为“计数 1”且不再显示“计数 0”。每次点击均关闭未变化时的重复派发，便于发现一次输入触发多次的情况。运行前确认界面语言和起始计数。页面没导出文字时先看下面的字段检查。
+
+| 下一步 | 需要具备的前提 | 成功时看到什么 |
+| --- | --- | --- |
+| [切换文案后按 ID 点击](flows/counter-id.yaml) | 界面导出 `counter.add` 和实际标题 | 文案从“增加一次”变成“Add once”，两次按同一 ID 点击后显示“计数 2” |
+| [交换同名按钮](flows/list-rebuild.yaml) | RNOH 或对照页导出 `row.A` 和 `row.B` | 先显示“已选 A”，顺序交换并重建后显示“已选 B” |
+| [核对禁用状态](flows/button-state.yaml) | uni-app、uni-app x 或对照页能读到 `testButton` 和 `enabled` | 禁用期间只断言状态。再次启用后点击，计数加一 |
+| [在指定网页上按 CSS 点击](web/bound-document.yaml) | 调试包确有网页，已按[绑定方式](../arkweb-probe/README.md)核对目标应用、进程、端口和页面，DOM 中确有指定 ID | 从计数 0 开始，计数变为 1。Flow 保持当前页面，避免重启后连接指向旧进程 |
+
+按页面条件逐条选用。不要对任意应用执行整个示例目录。若业务应用只能修改部分代码，先选可稳定识别的一条断言验证。设备只暴露图像时可以手动选择坐标，再加业务结果断言。禁止向真实账号、支付或删除操作发送探测点击。
+
+## 从布局里找证据
+
+在插件选中节点即可看匹配数。需要比较两次布局时，保留调试环境中同一页面的两个 UITest `dumpLayout` JSON 文件，例如应用重启前后各一份。布局可能包含个人信息，请保存在本机，避免上传。
+
+```powershell
+node examples/frameworks/inspect.mjs --sample rnoh --bundle $bundle --layout before.json --after after.json
+```
+
+`--sample` 可选 `flutter`、`rnoh`、`uni-app`、`uni-app-x`、`reference`。单帧可省略 `--after`。脚本按布局中的 `bundleName` 筛选目标子树，拒绝无法确认归属的布局，只输出预置标识、标签的计数和字段覆盖情况。
+
+- `present` 为带有该字段的节点数。`populated` 为值非空的节点数。两者都为零时只能说明这份布局没提供字段。
+- `ids` 逐项列出 `id` 与 `key` 的精确匹配数。同一节点的两个字段均匹配时，`nodes` 只计一次。
+- `labels` 分别统计 `text`、`hint` 和 `accessibilityText`。这些数字用于核对导出结果。实际选择器还要在完整树上执行 Maestro 匹配，并检查可见性和可用状态。
+- 仅在设备确实支持 `uitest dumpLayout -e accessibility` 时，才考虑启用 `MAESTRO_HARMONYOS_ACCESSIBILITY=true`。设置应同时传入插件进程和回放 CLI。设备拒绝该参数时取消设置。框架源码写了语义标签，系统仍可能不导出它。
+
+复制[记录模板](record.example.json)到本地，填写框架、引擎、编译器、系统与 API、HAP 摘要、取树方式、结果和释放状态。保留 JUnit 与截图。换设备、换 HAP 或换渲染模式后单独记录。
+
+## 当前验证边界
+
+本次在 HarmonyOS API 22 x86_64 模拟器的 ArkUI 对照页上通过上述 4 条原生 Flow，JUnit 合计 32.71 秒，HDC 与常驻 RPC 返回的候选和匹配数一致。普通布局未提供 `accessibilityText`，该镜像不接受 `-e accessibility`。此结果只说明该镜像、该对照页有效。
+
+Flutter 页面完成 Dart 语法解析，RNOH 页面运行了使用模拟宿主的 React 组件测试。两个 uni 页面完成 Vue 模板编译和与 JavaScript 兼容的方法检查。设备上各框架的引擎、UTS 生成代码及其控件导出仍需用相应 HAP 验证。Web 示例另需授权调试环境。
+
+## 对照源码
+
+- [鸿蒙 Flutter 自动化样例](https://atomgit.com/openharmony-sig/flutter_samples/blob/29b724e0e7224efd8119a82cf9f86a92b36c3dd4/ohos/automated_testing_demo/lib/main.dart)与 [Flutter 的 identifier 定义](https://api.flutter.dev/flutter/semantics/SemanticsProperties/identifier.html)。
+- [RNOH View 参考实现](https://atomgit.com/openharmony-sig/ohos_react_native/blob/db0a87240ddd7e8345dd3403d97c8372812cec55/packages/tester/harmony/react_native_openharmony/src/main/cpp/RNOH/CppComponentInstance.h#L1056)与[无障碍控件示例](https://atomgit.com/openharmony-sig/ohos_react_native/blob/db0a87240ddd7e8345dd3403d97c8372812cec55/packages/tester/tests/ViewTest/ViewAccessibilityTest.tsx)。
+- [uni-app 按钮页](https://atomgit.com/dcloud/hello-uniapp/blob/601470c7ddd11ba28aef4388e6c798072d7dfcc4/pages/component/button/button.vue)与 [uni-app x 按钮页](https://atomgit.com/dcloud/hello-uni-app-x/blob/6e12dbfb796a87b4bf90734d636048ef5a79c71e/pages/component/button/button.uvue)。

@@ -1,0 +1,25 @@
+appId: ${BUNDLE_ID}
+name: exposed-button-state
+---
+- launchApp
+- assertVisible:
+    id: "testButton"
+    enabled: true
+- tapOn:
+    text: "切换可用性"
+    retryTapIfNoChange: false
+- assertVisible:
+    id: "testButton"
+    enabled: false
+- assertVisible: "计数 0"
+- tapOn:
+    text: "切换可用性"
+    retryTapIfNoChange: false
+- assertVisible:
+    id: "testButton"
+    enabled: true
+- tapOn:
+    id: "testButton"
+    retryTapIfNoChange: false
+- assertVisible: "计数 1"
+- takeScreenshot: button-state

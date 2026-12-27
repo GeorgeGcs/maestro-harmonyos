@@ -1,0 +1,19 @@
+{
+  "sample": null,
+  "sampleSourceCommit": null,
+  "frameworkVersion": null,
+  "engineVersion": null,
+  "compilerVersion": null,
+  "renderingMode": null,
+  "deviceKind": null,
+  "osRelease": null,
+  "api": null,
+  "hapSha256": null,
+  "layoutSource": null,
+  "accessibilityExtension": "not-probed",
+  "layoutReport": null,
+  "flow": null,
+  "result": "not-run",
+  "observedEffect": null,
+  "cleanup": "not-checked"
+}

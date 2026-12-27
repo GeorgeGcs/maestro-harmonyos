@@ -1,0 +1,17 @@
+appId: ${BUNDLE_ID}
+name: repeated-labels-after-rebuild
+---
+- launchApp
+- assertVisible: "已选 无"
+- tapOn:
+    id: 'row\.A'
+    retryTapIfNoChange: false
+- assertVisible: "已选 A"
+- tapOn:
+    text: "交换顺序"
+    retryTapIfNoChange: false
+- tapOn:
+    id: 'row\.B'
+    retryTapIfNoChange: false
+- assertVisible: "已选 B"
+- takeScreenshot: rebuilt-row

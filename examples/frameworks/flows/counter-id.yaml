@@ -1,0 +1,18 @@
+appId: ${BUNDLE_ID}
+name: counter-by-exposed-id
+---
+- launchApp
+- assertVisible: "计数 0"
+- tapOn:
+    id: 'counter\.add'
+    retryTapIfNoChange: false
+- assertVisible: "计数 1"
+- tapOn:
+    text: "切换文案"
+    retryTapIfNoChange: false
+- assertVisible: "Add once"
+- tapOn:
+    id: 'counter\.add'
+    retryTapIfNoChange: false
+- assertVisible: "计数 2"
+- takeScreenshot: counter-id

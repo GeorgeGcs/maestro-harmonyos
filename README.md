@@ -170,6 +170,10 @@ Hypium、hmdriver2 等工具提供了代码式的鸿蒙 UI 测试能力。维护
 
 ## 测试 Flutter 和其他三方框架
 
+[四组最小页面与标准 Flow](examples/frameworks/README.md)可以放进现有调试工程。先用文字点击一次，再切换文案、重建列表或改变按钮的可用状态。用[布局检查脚本](examples/frameworks/inspect.mjs)对比重启前后导出的字段。控件树不含目标时，先检查语义和窗口，不能从框架名称推断可以用 CSS。
+
+在 API 22 模拟器的 ArkUI 对照页上，4 条原生 Flow 全部通过，耗时 32.71 秒。这组结果验证了用例和设备环境。各框架的实测范围见下表，样例源码和离线检查单独列在[验证说明](examples/frameworks/README.md#当前验证边界)。
+
 Flutter、React Native、uni-app 等框架做成鸿蒙应用后，可以共用 `HarmonyOSDriver`。启动、坐标点击、滑动和截图走鸿蒙的设备接口，无需为每种框架单独写驱动。能否按文字或 ID 定位，要看当前页面在鸿蒙控件树里暴露了哪些字段。
 
 | 页面 | 定位方式与验证情况 |
