@@ -164,9 +164,9 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ### 1. 安装扩展
 
-使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.3.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[AtomGit 发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.4.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[GitHub 附件](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.4) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
-需要体验 `main` 中尚未发布的插件改动时，在仓库根目录执行：
+从源码构建插件时，在仓库根目录执行以下命令。
 
 ```powershell
 Push-Location ./packages/vscode
@@ -326,7 +326,7 @@ step=4 layout=1 hdc=ok route=fallback
 
 单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。被 `runFlow` 引用的子文件仍要有完整的配置和命令段。
 
-v0.2.1 至 v0.2.3 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
+v0.2.1 至 v0.2.4 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
@@ -391,7 +391,7 @@ node scripts/export-run-evidence.mjs --attempt $attempt --output ./run.json
 
 ## 准备签名 HAP
 
-v0.2.3 的 `harmonyos-prepare-app` 可以在运行 Flow 前安装并核验单个 HAP。填入设备标识、预期包名和构建流程给出的 SHA-256。正式设备请用它能接受的签名包。
+单独使用 `harmonyos-prepare-app` 可以在运行 Flow 前安装并核验单个 HAP。填入设备标识、预期包名和构建流程给出的 SHA-256。正式设备请用它能接受的签名包。
 
 ```powershell
 $receipt = & $maestroCli --platform harmonyos --device $deviceId harmonyos-prepare-app `
@@ -408,9 +408,9 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 
 准备命令返回非零时，先查回执中的 `error.code`、`error.message` 和 `cleanup`。例如摘要不符会返回 `HAP_INPUT_INVALID / notStarted`，表示校验阶段尚未申请设备。安装失败但会话已正常关闭时会返回 `HAP_INSTALL_FAILED / complete`。清理凭据缺失时保留 `unknown` 并停止本次作业。准备命令被外部终止或参数无法解析时，可能没有 JSON 回执，CI 也应停止。
 
-### 安装后直接运行（开发分支）
+### 安装后直接运行
 
-先用 `test --help` 确认 CLI 列出了 `--harmonyos-prepare-hap`。这组参数由运行者明确提供，普通 `test`、录制、语法检查和 Flow 文件本身都不会触发安装。v0.2.3 请用上面的独立命令。
+使用 v0.2.4 时，先用 `test --help` 确认 CLI 列出了 `--harmonyos-prepare-hap`。这组参数由运行者明确提供，普通 `test`、录制、语法检查和 Flow 文件本身都不会触发安装。v0.2.3 请用上面的独立命令。
 
 以下命令在同一台测试设备上准备计数器并执行文字用例。将 `$hapPath` 设为本机 HAP 绝对路径，`$versionCode` 为包内整数版本号，`$expectedSha256` 是该构建的 64 位十六进制摘要。用例首页和文字见[样例](../examples/frameworks/README.md)。
 
@@ -455,8 +455,8 @@ if ($LASTEXITCODE -ne 0) { throw "请核对安装回执、执行结果及清理�
 | `setOrientation` | 实验性；API 26 手机用标准 YAML 完成竖屏 → 横屏 → 竖屏，截图尺寸随之变化 | 需已运行的 UITest RPC 后端和支持旋转的前台页面。Flow 可在结束前显式恢复原方向。 |
 | `clearState`、`launchApp.clearState` | 实验性；API 22 模拟器的普通 Stage 应用已验证清除文件和 Preferences | 仅执行包信息确认用户数据可清除的普通应用。原子化服务会被拒绝。请在测试应用重启后断言预期的初始状态。 |
 | `hideKeyboard` | [v0.1.4](releases/0.1.4.md) 起可用，[v0.1.5](releases/0.1.5.md) 已在 API 22 模拟器通过[收键盘用例](../examples/component-collection/flows/05-hide-keyboard.yaml) | 先启动目标应用。已隐藏时直接返回，未知窗口格式会报错。 |
-| HAP 安装 | v0.2.3 有独立准备命令。开发分支还支持[安装后直接运行](#安装后直接运行开发分支) | 不在 YAML 中添加 `installApp`。设备需接受 HAP 的签名和分发类型 |
-| `setPermissions`、`launchApp.permissions` | v0.2.3 支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限 |
+| HAP 安装 | 可单独准备应用，也可从 v0.2.4 起[安装后直接运行](#安装后直接运行) | 不在 YAML 中添加 `installApp`。设备需接受 HAP 的签名和分发类型 |
+| `setPermissions`、`launchApp.permissions` | 支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限 |
 | `assertDarkMode`、`assertLightMode`、`setDarkMode`、`toggleDarkMode` | 暂不支持。可用[主题对照页](../examples/frameworks/README.md#系统主题和应用主题)验证应用自己的读数 | 应用资源可独立于系统设置，截图亮度也无法区分两者 |
 | `setAirplaneMode`、`toggleAirplaneMode`、`clearKeychain` | 暂不支持 | 不会改写设备网络或用清空应用数据代替清除钥匙串 |
 | 位置及代理设置 | 当前不支持 | 可按测试环境能力在独立准备步骤处理。 |

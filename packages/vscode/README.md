@@ -10,7 +10,7 @@
 
 需要 VSCode 1.95 或以上版本、JDK 17，以及包含本项目补丁的 Maestro CLI。HDC 应能发现已授权的设备。可以使用本项目发布的 CLI 分发包，或按仓库 `docs/setup.md` 构建 `:maestro-cli:installDist`。
 
-在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.2.3 的附件名为 `maestro-harmonyos-recorder-0.2.3.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[发行附件](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+在 VS Code 扩展视图中选择“从 VSIX 安装”。v0.2.4 的附件名为 `maestro-harmonyos-recorder-0.2.4.vsix`。自行构建时选择 `packages/vscode/dist` 中生成的 VSIX。Java、HDC 和 Maestro CLI 需单独配置。[GitHub 附件](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.4) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 打开本地项目并信任工作区，在设置中配置：
 
@@ -30,7 +30,7 @@
 
 ## 准备 HAP 后运行
 
-开发分支提供这条可选命令。先确认配套 CLI 的 `test --help` 列有 `--harmonyos-prepare-hap`。平常的录制和运行仍使用已安装应用。
+v0.2.4 起可在命令面板选择 **HarmonyOS: 准备 HAP 后运行 YAML 或套件**。配套 CLI 的 `test --help` 应列出 `--harmonyos-prepare-hap`。普通录制和回放仍使用已安装应用。
 
 在 VS Code 的**用户设置**中填写下面的对象。路径指向本机已审核的 HAP，版本和摘要用该构建的实际值。插件忽略工作区中提供的安装路径和覆盖策略。
 
@@ -173,7 +173,7 @@
 
 视觉断言失败后，点击 **查看失败证据** 或对应的失败步骤。面板保留普通步骤截图，另行展示同一次断言的基准图、实际图及可用的差异图。差异图中的白色像素表示差异超出容差。尺寸不一致时仅显示前两张。预览会核对证据索引和文件摘要，每张图片上限为 4 MiB。较大图片可从 **打开本轮产物** 中查看。
 
-**校准视觉断言阈值** 可以在不连设备的情况下试算。选择同一设备、同一裁剪区域的基准图、正常样本和应该检出的图片。正常和变更两组各至少 1 张，合计最多 16 张。结果页可改阈值、展开差异图，查看误报和漏检。两组匹配率重叠时请先检查裁剪区域。试算不会写回 YAML 或覆盖图片。请使用 v0.2.3 配套的鸿蒙 CLI。
+**校准视觉断言阈值** 可以在不连设备的情况下试算。选择同一设备、同一裁剪区域的基准图、正常样本和应该检出的图片。正常和变更两组各至少 1 张，合计最多 16 张。结果页可改阈值、展开差异图，查看误报和漏检。两组匹配率重叠时请先检查裁剪区域。试算不会写回 YAML 或覆盖图片。请使用 v0.2.4 配套的鸿蒙 CLI。
 
 ## 产物与失败
 
