@@ -19024,10 +19024,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..42b126a
+index 0000000..14885a3
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,783 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -19101,7 +19101,7 @@ index 0000000..42b126a
 +    private val pendingFrame = AtomicReference<HarmonyOSScreenFrame?>()
 +    private val transport = ReentrantLock(true)
 +    @Volatile private var lastForegroundIo = 0L
-+    @Volatile private var queryFailure: HdcTimeoutException? = null
++    @Volatile private var queryFailure: HdcException? = null
 +    private var useDisplaySize = false
 +    private var lastDeviceInfo: DeviceInfo? = null
 +    private var connectedPixels: Pair<Int, Int>? = null
@@ -19633,9 +19633,8 @@ index 0000000..42b126a
 +                if (System.nanoTime() - lastForegroundIo < 350_000_000 && active?.sampleDue() != true) return
 +                val bytes = try {
 +                    device.previewFrame(frameTimeout())
-+                } catch (error: HdcTimeoutException) {
-+                    // Like an explicit screenshot, a timed-out command may still be running remotely.
-+                    queryFailure = error
++                } catch (error: Exception) {
++                    rememberUnconfirmedQuery(error)
 +                    throw error
 +                }
 +                if (!isFrame(bytes)) return
@@ -19722,14 +19721,21 @@ index 0000000..42b126a
 +        queryFailure?.let { throw it }
 +        try {
 +            action()
-+        } catch (error: HdcTimeoutException) {
-+            // Deleting a capture file does not prove the timed-out remote command ended.
-+            // Keep completion hooks, failure screenshots and external callers from
-+            // issuing more device work in this session. close() can still finish recordings.
-+            queryFailure = error
++        } catch (error: Exception) {
++            rememberUnconfirmedQuery(error)
 +            throw error
 +        } finally {
 +            lastForegroundIo = System.nanoTime()
++        }
++    }
++
++    // A disconnect can lose the completion proof even when HDC exits immediately.
++    // Suppress follow-up queries and failure screenshots, but still let close() finish recordings.
++    private fun rememberUnconfirmedQuery(error: Exception) {
++        if (error is HdcTimeoutException) {
++            queryFailure = error
++        } else if (device is HdcHarmonyOSDevice && device.hasUnconfirmedWork()) {
++            queryFailure = error as? HdcException ?: HdcException("Device command completion is unconfirmed", error)
 +        }
 +    }
 +
@@ -21388,10 +21394,10 @@ index 0000000..35a28d5
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..31f7e80
+index 0000000..a0ed828
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,725 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.Point
@@ -21447,6 +21453,8 @@ index 0000000..31f7e80
 +    private var rpcMissingAccessibility = false
 +    private var layoutChannel: LoopbackLayoutChannel? = null
 +    private var layoutReason = "not_connected"
++
++    internal fun hasUnconfirmedWork(): Boolean = hdc.hasUnconfirmedWork()
 +
 +    internal fun logLayoutBackend() {
 +        logger.info("HarmonyOS layout backend={} reason={}", if (layoutChannel == null) "hdc" else "rpc", layoutReason)
@@ -21637,8 +21645,9 @@ index 0000000..31f7e80
 +            execute(listOf("hidumper", "-s", "DisplayManagerService", "-a", "-a"), timeout)
 +        } catch (error: HdcTimeoutException) {
 +            throw error
-+        } catch (_: HdcException) {
++        } catch (error: HdcException) {
 +            checkInterrupted()
++            if (hasUnconfirmedWork()) throw error
 +            return null
 +        }
 +        return primaryDisplaySize(dump)
@@ -21954,6 +21963,8 @@ index 0000000..31f7e80
 +            if (readOnly) hdc.shellDiagnostic(deviceId, script, timeout, category)
 +            else hdc.shellFinite(deviceId, listOf("sh", "-c", script), timeout, HdcClient.finiteCommand(arguments), category)
 +        } catch (error: HdcCommandException) {
++            // An inner exit marker alone does not confirm the journal wrapper finished.
++            if (hasUnconfirmedWork()) throw error
 +            // HDC's text heuristic can identify a remote tool's [FAIL] output as a
 +            // transport error. Only this invocation's final status proves it ran.
 +            val confirmedStatus = remoteStatus(error.result.stdout, marker)
@@ -22007,6 +22018,7 @@ index 0000000..31f7e80
 +        } catch (error: HarmonyOSCommandException) {
 +            checkInterrupted()
 +            // Only a confirmed remote rejection permits the legacy capture backend.
++            if (hasUnconfirmedWork()) throw error
 +            scaledFramesAvailable = false
 +            logger.info("Scaled frame capture unavailable; using the original screenshot backend.")
 +            screenshot(remainingBudget(started + timeout.toNanos(), timeout))
@@ -22052,7 +22064,8 @@ index 0000000..31f7e80
 +            throw error
 +        } finally {
 +            val errors = mutableListOf<Throwable>()
-+            if (captureAttempted) {
++            // Keep the remote file registered until its writer's completion is confirmed.
++            if (captureAttempted && (failure == null || !hasUnconfirmedWork())) {
 +                if (Thread.currentThread().isInterrupted) {
 +                    errors += HdcException("Device cleanup skipped after interruption; temporary screenshot may remain at $remotePath")
 +                } else {
@@ -24366,10 +24379,10 @@ index 0000000..3f4e734
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
 new file mode 100644
-index 0000000..ae8108b
+index 0000000..83b8745
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,448 @@
 +package maestro.harmonyos.hdc
 +
 +import java.nio.file.Path
@@ -24408,6 +24421,12 @@ index 0000000..ae8108b
 +        HdcClient(executablePath, runner, commandTimeout, journal, resourceRecovery = true, diagnosticSink = diagnosticSink)
 +
 +    internal fun recordingResources(): HarmonyOSRecoveryJournal? = recoveryJournal
++
++    /** Check only on the error path, after the invocation has unwound. An active journal
++     * normally owns temporary files until the session is sealed and reconciled. */
++    internal fun hasUnconfirmedWork(): Boolean = recoveryJournal?.snapshot()?.issues?.any {
++        it.code != "SESSION_ACTIVE" && it.code != "OWNED_RESOURCES_REMAIN"
++    } == true
 +
 +    internal fun allocateTemporaryFile(kind: String, extension: String): String =
 +        recoveryJournal?.allocateTemporaryFile(kind, extension)
@@ -25479,10 +25498,10 @@ index 0000000..8bf8c21
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt
 new file mode 100644
-index 0000000..1701530
+index 0000000..333286e
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,196 @@
 +package maestro.harmonyos.layout
 +
 +import maestro.TreeNode
@@ -25549,7 +25568,7 @@ index 0000000..1701530
 +            val result = try {
 +                hdc.shell(deviceId, layoutDumpArgs(remotePath, accessibilityLayout), remainingBudget())
 +            } catch (error: HdcCommandException) {
-+                checkExtension(error.result, error)
++                if (!hdc.hasUnconfirmedWork()) checkExtension(error.result, error)
 +                throw error
 +            }
 +            // Some UITest versions print usage and still return zero for an unknown flag.
@@ -25574,7 +25593,9 @@ index 0000000..1701530
 +        } finally {
 +            val cleanupErrors = mutableListOf<Throwable>()
 +            var cleanupInterruption: InterruptedException? = null
-+            if (dumpAttempted) {
++            // A disconnected writer may still be running. Leave its registered file for
++            // sealed recovery instead of creating another unconfirmed command with rm.
++            if (dumpAttempted && (failure == null || !hdc.hasUnconfirmedWork())) {
 +                if (Thread.currentThread().isInterrupted) {
 +                    cleanupErrors += HierarchyReadException(
 +                        "Device cleanup skipped after interruption; temporary layout may remain at $remotePath",
@@ -27535,10 +27556,10 @@ index 0000000..db63669
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSQueryRecoveryTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSQueryRecoveryTest.kt
 new file mode 100644
-index 0000000..0505810
+index 0000000..1de35cd
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSQueryRecoveryTest.kt
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,175 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -27547,10 +27568,12 @@ index 0000000..0505810
 +import maestro.harmonyos.hdc.HdcClient
 +import maestro.harmonyos.hdc.HdcCommandResult
 +import maestro.harmonyos.hdc.HdcCommandRunner
++import maestro.harmonyos.hdc.HdcException
 +import maestro.harmonyos.hdc.HdcTimeoutException
 +import okio.Buffer
 +import org.junit.jupiter.api.Assertions.assertThrows
 +import org.junit.jupiter.params.ParameterizedTest
++import org.junit.jupiter.params.provider.CsvSource
 +import org.junit.jupiter.params.provider.ValueSource
 +import org.junit.jupiter.api.io.TempDir
 +import java.awt.image.BufferedImage
@@ -27566,13 +27589,14 @@ index 0000000..0505810
 +
 +    @ParameterizedTest
 +    @ValueSource(strings = ["dumpLayout", "screenCap"])
-+    fun `successful rm cannot hide an unconfirmed query`(query: String) {
++    fun `timeout leaves only the original query to recover`(query: String) {
 +        val runner = QueryRunner(query)
 +        HarmonyOSRecoveryJournal.create(directory.resolve("journal.json"), TARGET, UUID.randomUUID().toString()).use { journal ->
 +            val hdc = HdcClient("simulated-hdc", runner).withRecoveryJournal(journal)
 +            val driver = HarmonyOSDriver(TARGET, hdc)
 +            driver.open()
 +            assertThat(journal.snapshot().pendingOperations).isEqualTo(0)
++            val before = journal.snapshot().temporaryFiles
 +            runner.inject = true
 +
 +            val failure = assertThrows(HdcTimeoutException::class.java) {
@@ -27581,7 +27605,8 @@ index 0000000..0505810
 +            }
 +            assertThat(failure).isSameInstanceAs(runner.failure)
 +            assertThat(failure.suppressed).isEmpty()
-+            assertThat(runner.cleanupAcknowledgements).isEqualTo(1)
++            assertThat(runner.cleanupAcknowledgements).isEqualTo(0)
++            assertThat(journal.snapshot().temporaryFiles).isEqualTo(before + 1)
 +            assertThat(journal.snapshot().pendingOperations).isEqualTo(1)
 +            val dispatches = runner.calls
 +            assertThat(driver.isShutdown()).isTrue()
@@ -27596,7 +27621,75 @@ index 0000000..0505810
 +        }
 +    }
 +
-+    private class QueryRunner(private val query: String) : HdcCommandRunner {
++    @ParameterizedTest
++    @CsvSource("dumpLayout, DISCONNECT", "screenCap, DISCONNECT", "dumpLayout, EMPTY", "screenCap, EMPTY",
++        "screenCap, INNER_ONLY", "DisplayManagerService, DISCONNECT", "rm, DISCONNECT")
++    fun `lost receipt freezes the session without a second pending command`(query: String, response: Response) {
++        val runner = QueryRunner(query, response)
++        HarmonyOSRecoveryJournal.create(directory.resolve("journal.json"), TARGET, UUID.randomUUID().toString()).use { journal ->
++            val driver = HarmonyOSDriver(TARGET, HdcClient("simulated-hdc", runner).withRecoveryJournal(journal))
++            driver.open()
++            val before = journal.snapshot().temporaryFiles
++            runner.inject = true
++            val first = assertThrows(HdcException::class.java) {
++                when (query) {
++                    "dumpLayout" -> driver.contentDescriptor(false)
++                    "DisplayManagerService" -> driver.deviceInfo()
++                    else -> driver.takeScreenshot(Buffer(), false)
++                }
++            }
++            assertThat(first).isNotInstanceOf(HdcTimeoutException::class.java)
++            assertThat(runner.cleanupAcknowledgements).isEqualTo(0)
++            val dispatches = runner.calls
++            assertThat(driver.isShutdown()).isTrue()
++            assertThrows(HdcException::class.java) { driver.inputText("after failure") }
++            assertThrows(HdcException::class.java) { driver.takeScreenshot(Buffer(), false) }
++            driver.close()
++            assertThat(runner.calls).isEqualTo(dispatches)
++            journal.seal()
++            assertThat(journal.snapshot().pendingOperations).isEqualTo(1)
++            val createdFiles = if (query == "DisplayManagerService") 0 else 1
++            assertThat(journal.snapshot().temporaryFiles).isEqualTo(before + createdFiles)
++        }
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = ["dumpLayout", "screenCap"])
++    fun `acknowledged rejection dispatches cleanup and allows the next query`(query: String) {
++        val runner = QueryRunner(query, Response.REJECT)
++        HarmonyOSRecoveryJournal.create(directory.resolve("journal.json"), TARGET, UUID.randomUUID().toString()).use { journal ->
++            val driver = HarmonyOSDriver(TARGET, HdcClient("simulated-hdc", runner).withRecoveryJournal(journal))
++            driver.open()
++            val before = journal.snapshot().temporaryFiles
++            runner.inject = true
++            assertThrows(HdcException::class.java) {
++                if (query == "dumpLayout") driver.contentDescriptor(false) else driver.takeScreenshot(Buffer(), false)
++            }
++            assertThat(runner.cleanupAcknowledgements).isEqualTo(1)
++            assertThat(journal.snapshot().pendingOperations).isEqualTo(0)
++            // The journal keeps the reservation until sealing even when rm succeeds.
++            assertThat(journal.snapshot().temporaryFiles).isEqualTo(before + 1)
++            runner.inject = false
++            driver.contentDescriptor(false)
++            driver.close()
++        }
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = ["snapshot_display", "DisplayManagerService"])
++    fun `lost preview receipt cannot dispatch an unscaled fallback`(query: String) {
++        val runner = QueryRunner(query, Response.DISCONNECT).apply { inject = true }
++        HarmonyOSRecoveryJournal.create(directory.resolve("journal.json"), TARGET, UUID.randomUUID().toString()).use { journal ->
++            val device = HdcHarmonyOSDevice(TARGET, HdcClient("simulated-hdc", runner).withRecoveryJournal(journal))
++            assertThrows(HdcException::class.java) { device.previewFrame(Duration.ofSeconds(3)) }
++            assertThat(runner.calls).isEqualTo(if (query == "snapshot_display") 2 else 1)
++            assertThat(journal.snapshot().pendingOperations).isEqualTo(1)
++        }
++    }
++
++    enum class Response { TIMEOUT, DISCONNECT, EMPTY, INNER_ONLY, REJECT }
++
++    private class QueryRunner(private val query: String, private val response: Response = Response.TIMEOUT) : HdcCommandRunner {
 +        var inject = false
 +        var calls = 0
 +        var cleanupAcknowledgements = 0
@@ -27617,17 +27710,26 @@ index 0000000..0505810
 +            check(command.size == 5 && command[3] == "shell") { "Unexpected simulated HDC call" }
 +            val wrapper = command[4]
 +            val outer = checkNotNull(Regex("MAESTRO_RECOVERY_[0-9a-f]{32}=").find(wrapper)).value
++            val inner = Regex("MAESTRO_EXIT_[0-9a-f]{32}=").find(wrapper)?.value
 +            if (inject && wrapper.contains(query)) {
 +                // Preserve the real journal entry; only the transport response is injected.
++                when (response) {
++                    Response.DISCONNECT -> return HdcCommandResult(0, "[Fail][E001005] Device not found or connected\r\n", "")
++                    Response.EMPTY -> return HdcCommandResult(0, "", "")
++                    Response.INNER_ONLY -> return HdcCommandResult(0, "[Fail] disconnected\n${checkNotNull(inner)}0\n", "")
++                    Response.REJECT -> return HdcCommandResult(0, (inner?.let { "\n${it}1\n" } ?: "") + "\n${outer}1\n", "")
++                    Response.TIMEOUT -> Unit
++                }
 +                check(timeout > Duration.ofSeconds(10)) { "Wait window must not truncate the query budget" }
 +                val error = HdcTimeoutException(timeout)
 +                failure = error
 +                throw error
 +            }
 +            check(listOf("dumpLayout", "screenCap", "DisplayManagerService", "rm").any(wrapper::contains))
-+            if (failure != null && wrapper.contains("rm")) cleanupAcknowledgements++
-+            val inner = Regex("MAESTRO_EXIT_[0-9a-f]{32}=").find(wrapper)?.value
-+            return HdcCommandResult(0, (inner?.let { "\n${it}0\n" } ?: "") + "\n${outer}0\n", "")
++            if (inject && wrapper.contains("rm")) cleanupAcknowledgements++
++            val out = if ("DisplayManagerService" in wrapper)
++                "[SCREEN SESSION]\nDisplayId: 0\nactiveModes<id, W, H, RS>: 512, 2, 2, 60\nRotation: 0" else ""
++            return HdcCommandResult(0, out + (inner?.let { "\n${it}0\n" } ?: "") + "\n${outer}0\n", "")
 +        }
 +    }
 +
