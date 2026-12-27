@@ -65,6 +65,8 @@ API 22 模拟器中，`counter.add` 在 UITest 的 `id` 和 `key` 上各命中 0
 
 如页面静止但录制器一直等不稳，比较短时间内的两份布局。这页连续 4 帧共用相同的 56 个节点位置，其中 17 个虚拟节点每帧重发 `accessibilityId` 和 `hashcode`。录制器比对当前应用的 `XComponent(oh_flutter_数字) → root` 子树时忽略这两个字段。文字、位置、焦点、窗口、原生宿主或可用状态变化，仍须刷新后重新选取。
 
+录制器和驱动现在共用这条稳定判断规则。在同一台 API 22 模拟器上，固定调试包、HDC 取树和操作顺序，各录制一遍。两份 6 步 YAML 完全相同。按录制动作统计，3 次点击各自的布局导出次数从 9 次降到 5 次，截图保持 2 张，点击耗时中位数从 14.806 秒降到 9.432 秒。该组数据只覆盖这 3 次点击。新录制的用例另经 HDC 冷启动回放，JUnit 测试项用时 33.112 秒，断言全部通过。
+
 ### RNOH 的 ID 和文字
 
 本次使用 React 18.3.1、React Native 0.77.1、`@react-native-oh/react-native-harmony` 和对应 CLI 0.77.78。将仓内 [App.tsx](rnoh/App.tsx) 直接放入模板，通过 `AppRegistry.registerComponent('CounterRn', () => App)` 注册。宿主使用 C-API 和 `ResourceJSBundleProvider` 加载 `bundle.harmony.js`，无需连接开发服务器。

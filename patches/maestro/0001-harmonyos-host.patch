@@ -5351,10 +5351,10 @@ index 0000000..f97a260
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..47c3998
+index 0000000..35cc7f2
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,646 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -5384,6 +5384,7 @@ index 0000000..47c3998
 +import maestro.drivers.HarmonyOSDriver
 +import maestro.filterOutOfBounds
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
++import maestro.harmonyos.layout.HarmonyOSLayoutStability
 +import maestro.harmonyos.hdc.HdcClient
 +import maestro.orchestra.MaestroCommand
 +import maestro.orchestra.Orchestra
@@ -5424,7 +5425,7 @@ index 0000000..47c3998
 +        val selected = HarmonyOsSessionSupport.selectDevice(config.deviceId, hdc)
 +        Files.createDirectories(config.artifactsDir)
 +        val driverConfig = HarmonyOsSessionSupport.withLayoutRpc(
-+            HarmonyOSDriverConfig(abilityName = config.abilityName, moduleName = config.moduleName),
++            HarmonyOSDriverConfig(abilityName = config.abilityName, moduleName = config.moduleName, layoutAppId = config.appId),
 +        )
 +        HarmonyOsSessionSupport.withSession(
 +            selected, hdc, driverConfig,
@@ -5914,14 +5915,6 @@ index 0000000..47c3998
 +        return root
 +    }
 +
-+    private val flutterSurface = Regex("oh_flutter_[0-9]+")
-+
-+    private fun virtualRoot(parent: TreeNode?, type: String?): Boolean = when (parent?.attributes?.get("class")) {
-+        "Web" -> type == "rootWebArea"
-+        "XComponent" -> type == "root" && flutterSurface.matches(parent.attributes["resource-id"].orEmpty())
-+        else -> false
-+    }
-+
 +    /**
 +     * UITest merges the app with the system status bar. Its clock/network text can
 +     * change during capture. Exclude only a recognized, non-overlapping status
@@ -5936,7 +5929,7 @@ index 0000000..47c3998
 +        val excludedBounds = mutableListOf<Bounds>()
 +        fun overlaps(a: Bounds, b: Bounds): Boolean =
 +            a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-+        fun visit(node: TreeNode, id: String, parentBundle: String?, parent: TreeNode?, virtualParent: Boolean): TreeNode {
++        fun visit(node: TreeNode, id: String): TreeNode {
 +            val bounds = node.toUiElementOrNull()?.bounds
 +            if (appBounds.isNotEmpty() && bounds != null && bounds.width > 0 && bounds.height > 0 &&
 +                node.attributes["bundleName"] == "com.ohos.sceneboard" &&
@@ -5947,20 +5940,12 @@ index 0000000..47c3998
 +                excludedBounds += bounds
 +                return node.copy(children = emptyList())
 +            }
-+            val bundle = node.attributes["bundleName"]?.takeIf { it.isNotBlank() } ?: parentBundle
-+            val type = node.attributes["class"]
-+            val virtual = bundle == config.appId && parentBundle == config.appId &&
-+                (virtualParent || virtualRoot(parent, type))
-+            // UITest can reissue these handles on every read of an ArkWeb or Flutter subtree.
-+            // Only the comparison copy changes. The host, hit-test data and raw snapshot stay intact.
-+            val attributes = if (virtual && ("accessibilityId" in node.attributes || "hashcode" in node.attributes)) {
-+                node.attributes.toMutableMap().apply { remove("accessibilityId"); remove("hashcode") }
-+            } else node.attributes
-+            return node.copy(attributes = attributes, children = node.children.mapIndexed { index, child ->
-+                visit(child, "$id.$index", bundle, node, virtual)
++            return node.copy(children = node.children.mapIndexed { index, child ->
++                visit(child, "$id.$index")
 +            })
 +        }
-+        return ScopedHierarchy(visit(root, "0", null, null, false), excludedIds, excludedBounds)
++        val comparison = HarmonyOSLayoutStability.comparison(visit(root, "0"), config.appId)
++        return ScopedHierarchy(comparison, excludedIds, excludedBounds)
 +    }
 +
 +    private data class Candidate(val field: String, val source: String, val pattern: String)
@@ -19039,10 +19024,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..71ec177
+index 0000000..42b126a
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,769 @@
+@@ -0,0 +1,777 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -19065,6 +19050,7 @@ index 0000000..71ec177
 +import maestro.harmonyos.driver.HarmonyOSDevice
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
 +import maestro.harmonyos.driver.HarmonyOSFlowFaults
++import maestro.harmonyos.layout.HarmonyOSLayoutStability
 +import maestro.harmonyos.driver.HarmonyOSHap
 +import maestro.harmonyos.driver.HarmonyOSHostFrameRecording
 +import maestro.harmonyos.driver.HarmonyOSScreenFrame
@@ -19460,6 +19446,7 @@ index 0000000..71ec177
 +    override fun waitForAppToSettle(initialHierarchy: ViewHierarchy?, appId: String?, timeoutMs: Int?): ViewHierarchy? {
 +        requireOpen()
 +        val deadline = deadline(timeoutMs?.toLong() ?: config.settleTimeout.toMillis())
++        val owner = appId ?: activeAppId ?: config.layoutAppId
 +        var previous = recentHierarchyMatching(initialHierarchy)
 +        lastHierarchy = null
 +        var previousSampleNanos = 0L
@@ -19472,6 +19459,12 @@ index 0000000..71ec177
 +            previousSampleNanos = System.nanoTime() - started
 +            if (System.nanoTime() >= deadline) return null
 +            if (previous == current) return ViewHierarchy(current)
++            if (previous != null && owner != null) {
++                val before = HarmonyOSLayoutStability.comparison(previous, owner)
++                if (before == HarmonyOSLayoutStability.comparison(current, owner)) {
++                    return ViewHierarchy(current)
++                }
++            }
 +            previous = current
 +            if (!pause(deadline)) return null
 +        }
@@ -20025,10 +20018,10 @@ index 0000000..821d3c2
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
 new file mode 100644
-index 0000000..7b06841
+index 0000000..4f57b15
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,72 @@
 +package maestro.harmonyos.driver
 +
 +import java.time.Duration
@@ -20056,6 +20049,8 @@ index 0000000..7b06841
 +    val hostRecordingDeduplicateFrames: Boolean = false,
 +    val requireLayoutRpc: Boolean = false,
 +    val accessibilityLayout: Boolean = false,
++    // A recorder can attach to an already running app, without calling launchApp.
++    val layoutAppId: String? = null,
 +) {
 +    init {
 +        require((layoutRpcPort == null) == (layoutRpcDevice == null)) { "Set both layout RPC port and target device" }
@@ -20082,6 +20077,7 @@ index 0000000..7b06841
 +            "Host recording requires an absolute FFmpeg path and is mutually exclusive with system recording."
 +        }
 +        abilityName?.let { requireIdentifier(it, "Ability name") }
++        layoutAppId?.let { requireIdentifier(it, "Layout application") }
 +        moduleName?.let { requireIdentifier(it, "Module name") }
 +    }
 +}
@@ -25432,6 +25428,55 @@ index 0000000..cacec4e
 +        }
 +    }
 +}
+diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/HarmonyOSLayoutStability.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/HarmonyOSLayoutStability.kt
+new file mode 100644
+index 0000000..8bf8c21
+--- /dev/null
++++ b/maestro-client/src/main/java/maestro/harmonyos/layout/HarmonyOSLayoutStability.kt
+@@ -0,0 +1,43 @@
++package maestro.harmonyos.layout
++
++import maestro.TreeNode
++
++/** A comparison view only. Never use it for selectors, coordinates, or evidence. */
++object HarmonyOSLayoutStability {
++    private val flutterSurface = Regex("oh_flutter_[0-9]+")
++
++    private fun virtualRoot(parent: TreeNode?, type: String?): Boolean = when (parent?.attributes?.get("class")) {
++        "Web" -> type == "rootWebArea"
++        "XComponent" -> type == "root" && flutterSurface.matches(parent.attributes["resource-id"].orEmpty())
++        else -> false
++    }
++
++    fun comparison(root: TreeNode, appId: String): TreeNode {
++        if (appId.isBlank()) return root
++
++        fun visit(node: TreeNode, parent: TreeNode?, parentBundle: String?, virtualParent: Boolean): TreeNode {
++            val original = node.attributes
++            val bundle = original["bundleName"]?.takeIf { it.isNotBlank() } ?: parentBundle
++            val virtual = bundle == appId && parentBundle == appId &&
++                (virtualParent || virtualRoot(parent, original["class"]))
++
++            // UITest reissues these handles in some virtual trees even when all user-visible
++            // properties stay identical. Retain the native host, owner and every hit-test field.
++            val attributes = if (virtual && ("accessibilityId" in original || "hashcode" in original)) {
++                original.toMutableMap().apply { remove("accessibilityId"); remove("hashcode") }
++            } else original
++
++            var children: MutableList<TreeNode>? = null
++            node.children.forEachIndexed { index, child ->
++                val next = visit(child, node, bundle, virtual)
++                if (next !== child) {
++                    val changed = children ?: node.children.toMutableList().also { children = it }
++                    changed[index] = next
++                }
++            }
++            if (children == null && attributes === original) return node
++            return node.copy(attributes = attributes, children = children ?: node.children)
++        }
++        return visit(root, null, null, false)
++    }
++}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt
 new file mode 100644
 index 0000000..1701530
@@ -26208,10 +26253,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..025055b
+index 0000000..342afed
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1094 @@
+@@ -0,0 +1,1138 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -27004,6 +27049,50 @@ index 0000000..025055b
 +        val afterTap = device.layoutReads
 +        assertThat(driver.waitForAppToSettle(beforeTap, null, 1000)).isNotNull()
 +        assertThat(device.layoutReads - afterTap).isEqualTo(2)
++    }
++
++    @Test
++    fun `settling ignores reissued virtual handles only for the selected app and returns the latest raw tree`() {
++        for (flutter in listOf(true, false)) {
++            val device = Device()
++            val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(
++                layoutAppId = "org.app", pollInterval = Duration.ofMillis(1)))
++            driver.open()
++            val first = virtualLayout(1, "Add", flutter)
++            val latest = virtualLayout(2, "Add", flutter)
++            val samples = ArrayDeque(listOf(first, latest))
++            device.layout = { samples.removeFirst() }
++            val start = device.layoutReads
++            val settled = driver.waitForAppToSettle(null, null, 1000)
++            assertThat(device.layoutReads - start).isEqualTo(2)
++            assertThat(settled?.root).isSameInstanceAs(latest)
++            assertThat(first.aggregate().last().attributes["hashcode"]).isEqualTo("39:1")
++            assertThat(settled?.root?.aggregate()?.last()?.attributes?.get("accessibilityId")).isEqualTo("2")
++        }
++    }
++
++    @Test
++    fun `settling waits for the new label and compares other apps strictly`() {
++        for (target in listOf("org.app", "other.bundle", null)) {
++            val device = Device()
++            val driver = driver(device)
++            driver.open()
++            val visible = virtualLayout(3, "Next")
++            val samples = ArrayDeque(listOf(virtualLayout(1, "Add"), virtualLayout(2, "Next"), visible, visible))
++            device.layout = { samples.removeFirst() }
++            val start = device.layoutReads
++            val settled = driver.waitForAppToSettle(null, target, 1000)
++            assertThat(settled?.root).isSameInstanceAs(visible)
++            assertThat(device.layoutReads - start).isEqualTo(if (target == "org.app") 3 else 4)
++        }
++    }
++
++    private fun virtualLayout(handle: Int, label: String, flutter: Boolean = true): TreeNode {
++        val virtual = TreeNode(mutableMapOf("class" to if (flutter) "root" else "rootWebArea",
++            "hashcode" to "39:$handle", "accessibilityId" to handle.toString(), "text" to label))
++        val host = TreeNode(mutableMapOf("class" to if (flutter) "XComponent" else "Web",
++            "resource-id" to if (flutter) "oh_flutter_1" else "page"), listOf(virtual))
++        return TreeNode(mutableMapOf("bundleName" to "org.app"), listOf(host))
 +    }
 +
 +    @Test
