@@ -19,6 +19,7 @@
   function label(node) { return node.text || node.hintText || node.resourceId || node.accessibilityText || node.className || node.nodeId; }
   function buttons() {
     const ready = state.connected && !state.busy;
+    element('inspectWeb').disabled = !ready || !state.web?.inspect;
     element('connect').disabled = state.busy || state.connected;
     for (const id of ['disconnect', 'refresh', 'launch', 'back', 'inputAction', 'assertTextAction', 'swipe', 'screenshot']) element(id).disabled = !ready;
     const canSelect = ready && selectedNode && state.snapshot &&
@@ -162,6 +163,9 @@
   }
   element('tap').addEventListener('click', () => useSelection('tapOn'));
   element('assertNode').addEventListener('click', () => useSelection('assertVisible'));
+  element('inspectWeb').addEventListener('click', () => {
+    if (!state.busy && state.web?.inspect && state.snapshot) send('inspectWeb', { snapshotId: state.snapshot.snapshotId });
+  });
   element('coordinate').addEventListener('click', () => { if (selectedPoint && state.snapshot) action({ type: 'tapOn', snapshotId: state.snapshot.snapshotId, point: selectedPoint }); });
   element('inputAction').addEventListener('click', () => action({ type: 'inputText', text: element('input').value }));
   element('assertTextAction').addEventListener('click', () => action({ type: 'assertVisible', text: element('assertText').value }));
@@ -247,6 +251,10 @@
     }
     if (!event.data || event.data.type !== 'state') return;
     state = event.data;
+    element('webContext').hidden = !state.web;
+    element('webTitle').textContent = state.web?.title ?? '';
+    element('webDetail').textContent = state.checkingWeb ? '正在核对当前页面…' : state.web?.detail ?? '';
+    element('inspectWeb').hidden = !state.web?.inspect;
     element('status').textContent = state.message;
     element('touchStatus').textContent = state.touch?.status ?? '';
     element('status').classList.toggle('busy', state.busy);

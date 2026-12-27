@@ -17,6 +17,7 @@ import { sourceSnapshot, StepSource } from './live-trace';
 import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
 import { previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
+import { webHint } from './web-context';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
@@ -129,6 +130,8 @@ class Recorder implements vscode.Disposable {
   private touchStatus = '在测试设备上打开目标应用，然后开始录制。';
   private touchFlow?: RunRequest;
   private preparingRun = false;
+  private checkingWeb = false;
+  private webCheck: unknown;
   private preparationCancelled = false;
   private preparingInputs?: AbortController;
   readonly impact = new ImpactView(uri => this.settings(uri), uris => this.checkSelected(uris));
@@ -176,7 +179,7 @@ class Recorder implements vscode.Disposable {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   status() { return { panelOpen: !!this.panel, connected: this.session.state.connected, busy: this.busy, steps: this.session.state.steps.length }; }
-  private get busy(): boolean { return this.session.state.busy || this.connecting || this.preparingRun || !!this.run?.active || !!this.touch; }
+  private get busy(): boolean { return this.session.state.busy || this.connecting || this.preparingRun || this.checkingWeb || !!this.run?.active || !!this.touch; }
   private trusted(): void { if (!vscode.workspace.isTrusted) throw new Error('请先信任当前工作区，再运行本地设备工具。'); }
   async handle<T>(action: () => T | Promise<T>): Promise<T | undefined> {
     try { this.trusted(); return await action(); }
@@ -1018,6 +1021,21 @@ class Recorder implements vscode.Disposable {
       case 'connect': await this.connect(); return;
       case 'disconnect': await this.session.disconnect(); return;
       case 'refresh': await this.session.refresh(); return;
+      case 'inspectWeb': {
+        const snapshot = this.session.state.snapshot;
+        if (this.busy || !this.bridge || snapshot?.webContext?.status !== 'READY' || snapshot.snapshotId !== message.snapshotId) return;
+        this.checkingWeb = true;
+        this.webCheck = undefined;
+        this.render();
+        try {
+          const result = await this.bridge.request('inspectWeb', { snapshotId: snapshot.snapshotId });
+          if (this.session.state.snapshot === snapshot) this.webCheck = result;
+        } finally {
+          this.checkingWeb = false;
+          this.render();
+        }
+        return;
+      }
       case 'action': await this.session.action(message.action); return;
       case 'previewSelector':
       case 'copySelector': {
@@ -1087,9 +1105,12 @@ class Recorder implements vscode.Disposable {
     const panel = this.panel;
     if (!panel) return;
     const { replayFailure, steps, ...state } = this.session.state;
+    if (!state.snapshot || (object(this.webCheck) && this.webCheck.snapshotId !== state.snapshot.snapshotId)) this.webCheck = undefined;
+    const web = webHint(state.snapshot?.webContext, state.snapshot?.snapshotId, this.webCheck);
     const recording = this.displayedRecording;
     const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length || recording.steps !== steps;
     const sent = panel.webview.postMessage({ type: 'state', ...state, hasReplayFailure: !!replayFailure,
+      web, checkingWeb: this.checkingWeb,
       busy: this.busy, stepCount: steps.length, yaml: recordingChanged ? this.session.yaml() : undefined,
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
@@ -1114,6 +1135,7 @@ class Recorder implements vscode.Disposable {
     return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><title>鸿蒙流程录制</title></head><body>
 <header><h1>鸿蒙流程录制</h1><p>在画面中选择控件，再执行操作。成功步骤会写入标准 YAML。</p></header>
 <nav aria-label="会话"><button id="connect">连接设备</button><button id="disconnect">断开</button><button id="refresh">刷新画面</button><button id="launch">启动应用</button><button id="back">返回</button><button id="stop" class="secondary">停止任务</button></nav>
+<section id="webContext" hidden><strong id="webTitle"></strong><div id="webDetail" role="status"></div><button id="inspectWeb" class="secondary" hidden>核对网页</button></section>
 <section class="flow"><h2>真机触摸录制</h2><div class="row"><button id="startTouch">开始录制</button><button id="stopTouch">停止并生成 YAML</button><button id="checkTouchSyntax">检查录制 YAML</button><button id="replayTouch">回放触摸流程</button></div>
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">

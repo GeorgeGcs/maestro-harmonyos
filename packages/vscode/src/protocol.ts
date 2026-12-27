@@ -1,3 +1,5 @@
+import { webContext, type WebContext } from './web-context';
+
 export interface Bounds { left: number; top: number; right: number; bottom: number }
 export interface UiNode {
   nodeId: string; parentId: string | null; text: string; hintText: string;
@@ -8,6 +10,7 @@ export interface UiNode {
 export interface Snapshot {
   snapshotId: string; width: number; height: number;
   selectorPreviewVersion?: number;
+  webContext?: WebContext;
   screenshot: { mimeType: 'image/png'; base64: string }; nodes: UiNode[];
 }
 export interface Connection {
@@ -57,6 +60,7 @@ export function parseSnapshot(value: unknown): Snapshot {
         ![true, false, null].includes(node.clickable as boolean | null)) throw new Error('桥接返回的控件树格式无效。');
     ids.add(node.nodeId);
   }
+  if (value.webContext !== undefined) return { ...value, webContext: webContext(value.webContext) } as unknown as Snapshot;
   return value as unknown as Snapshot;
 }
 export function parseDevices(value: unknown): { id: string }[] {

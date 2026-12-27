@@ -71,6 +71,14 @@
 
 插件提供 `maestro-flow`、`maestro-tap` 和 `maestro-assert` 三个 YAML 片段，使用 VSCode 的 YAML 高亮。生成的文件可以继续手工编辑，再从面板运行。点击“回放流程”执行当前面板中的步骤。
 
+### 核对混合页面
+
+录制面板会列出当前应用的窗口和原生 Web 控件数量。比如页面上有两个网页，先在应用里给目标 Web 设置唯一 ID，在对应 HTML 中加上同值的 `<meta name="maestro-webview-id" content="probe-secondary">`。
+
+在测试应用中打开 ArkWeb 调试，为该应用进程建立 HDC 转发。启动 VS Code 的进程需继承 `MAESTRO_HARMONYOS_ARKWEB_PORT`、`MAESTRO_HARMONYOS_ARKWEB_BUNDLE`、`MAESTRO_HARMONYOS_ARKWEB_WEBVIEW_ID` 和 `MAESTRO_HARMONYOS_ARKWEB_PAGE_URL`。后两项分别填控件 ID 和调试页面的完整 URL。
+
+刷新截图后，指定控件唯一且能确认所属窗口时，点「核对网页」。面板会分别提示转发失效和页面不匹配。核对只对当前截图有效，换页后要刷新，CLI 回放会重新检查。普通原生录制无需打开调试或配置转发。
+
 ## 在 VS Code 里录制真机触摸
 
 使用本分支配套的插件和 CLI，设备列表显示可用、忙碌、离线或待核查。选择设备时只查看状态，开始录制或运行时才取得会话。同一电脑上的 CI、鸿测和编辑器应共用一个已创建的本地状态目录。可在 VS Code 用户设置中指定 `harmonyosRecorder.deviceStateDirectory`，或继承 `MAESTRO_HARMONYOS_SHARED_DEVICE_STATE`。两者同时存在时必须指向同一目录。
