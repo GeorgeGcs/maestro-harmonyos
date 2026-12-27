@@ -44,6 +44,21 @@
 
 ## 首次接入的核对步骤
 
+在本分支的源码目录可以先生成一份不带设备序列号和窗口内容的探测结果。把 `--image-ref` 换成设备来源能核对到的公开镜像标识或摘要。这个参数由测试人员提供，工具不会据此猜系统。
+
+```powershell
+node scripts/probe-harmonyos-platform.mjs --hdc $hdcPath --device $targetId --expect openharmony --image-ref $imageRef
+```
+
+`$hdcPath` 为 HDC 可执行文件的本机绝对路径。测 HarmonyOS 时使用 `--expect harmonyos`。脚本只读四个系统字段、命令帮助和系统服务列表，不拉取布局、输入文字或截图。`inspected` 表示发现了预期发行标识和必要的命令线索。`distribution-mismatch` 与 `incomplete` 都返回 2。发行标识取 `const.product.os.dist.name`，软件版本里包含 OpenHarmony 字样不能据此判断发行版。`uiExecution` 始终为 `not-run`。
+
+| 独立 OpenHarmony 实机记录 | 要保存的材料 | 当前状态 |
+| --- | --- | --- |
+| 环境 | 设备类型、镜像来源及摘要、发行名称、软件版本、API、HDC 版本 | 待验证 |
+| 原生交互 | 签名 HAP 摘要、入口、布局、前台焦点、点击、中文输入、滑动、断言与截图 | 待验证 |
+| 收尾与可重用 | 退出码、JUnit、清理回执和再次获取会话 | 待验证 |
+| 选配功能 | RPC 组件与端口、布局字段、录屏启动、导出和解码分别记录 | 待验证 |
+
 先执行以下只读查询，记录工具、系统和设备信息。示例在 Windows PowerShell 中执行；将 `YOUR_DEVICE_ID` 换成 `list targets` 的目标值，不在公开报告中保留完整设备标识。
 
 ```powershell

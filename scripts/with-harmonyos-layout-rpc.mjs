@@ -187,6 +187,17 @@ async function main() {
   }
 }
 
+// HDC may report exit 0 even when sha256sum printed an error on the device.
+export function verifyAgentDigest(output, expected) {
+  const record = output.trim();
+  if (/^sha256sum:\s*\/data\/local\/tmp\/agent\.so:\s*No such file or directory$/i.test(record)) {
+    throw new Error('UITest agent.so is missing on the selected device. Prepare the matching official test component or run without the RPC wrapper.');
+  }
+  const digest = /^([0-9a-f]{64})[ \t]+\*?\/data\/local\/tmp\/agent\.so$/.exec(record);
+  if (!digest) throw new Error('Could not read the UITest agent checksum. Check HDC, sha256sum and component access.');
+  if (digest[1] !== expected) throw new Error('The installed UITest agent hash differs from the expected official agent hash.');
+}
+
 async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, recovery, inspect }, proceed) {
   const preflight = () => observe(deviceId);
 
@@ -296,9 +307,7 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
     if (daemonRows().length || hasListener()) {
       throw new Error('Starting a test agent requires an available device with no existing UITest daemon or listener.');
     }
-    if (shell('sha256sum', '/data/local/tmp/agent.so').trim().split(/\s+/, 1)[0] !== sha) {
-      throw new Error('The installed UITest agent hash differs from the expected official agent hash.');
-    }
+    verifyAgentDigest(shell('sha256sum', '/data/local/tmp/agent.so'), sha);
     const local = /^127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(deviceId) && Number(deviceId.slice(10)) <= 65535;
     const emulator = local && shell('uname', '-m').trim() === 'x86_64';
     const hasEmulatorListener = () => emulator && emulatorListening(shell('netstat', '-ltn'));

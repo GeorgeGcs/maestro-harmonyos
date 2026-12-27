@@ -4,9 +4,32 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { checkFlowSyntax, replayFlow, runFlow } from '../src/launcher';
+import { checkFlowSyntax, javaLaunch, replayFlow, runFlow } from '../src/launcher';
 const fs = require('node:fs/promises') as typeof import('node:fs/promises');
 const processes = require('node:child_process') as typeof import('node:child_process');
+
+test('device state is machine-local and cannot silently override an existing CI directory', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shared-state-'));
+  const key = 'MAESTRO_HARMONYOS_SHARED_DEVICE_STATE';
+  const before = process.env[key];
+  t.after(async () => {
+    if (before === undefined) delete process.env[key]; else process.env[key] = before;
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const lib = path.join(root, 'lib');
+  await fs.mkdir(lib);
+  await fs.writeFile(path.join(lib, 'test.jar'), '');
+  const launch = (deviceStateDirectory?: string) =>
+    javaLaunch(root, { cliDirectory: root, javaPath: '', hdcPath: '', deviceStateDirectory }, []);
+  delete process.env[key];
+  await assert.rejects(launch('relative'), /deviceStateDirectory/);
+  await assert.rejects(launch(path.join(lib, 'missing')), /deviceStateDirectory/);
+  await assert.rejects(launch(path.join(lib, 'test.jar')), /deviceStateDirectory/);
+  assert.equal((await launch(root)).env[key], root);
+  process.env[key] = root;
+  assert.equal((await launch()).env[key], root);
+  await assert.rejects(launch(lib), /不一致/);
+});
 
 test('Windows quotes Unicode paths and literal parameters throughout checking and replay', { skip: process.platform !== 'win32' }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-args-'));

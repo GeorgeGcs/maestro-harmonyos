@@ -2355,7 +2355,7 @@ index 0000000..96fbd3c
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt
 new file mode 100644
-index 0000000..f4433ac
+index 0000000..ab6db02
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt
 @@ -0,0 +1,294 @@
@@ -2381,7 +2381,7 @@ index 0000000..f4433ac
 +internal class HdcAgentEnvironmentProbe(private val hdc: HdcClient = HdcClient()) : AgentEnvironmentProbe {
 +    override fun devices(): List<String> = hdc.listDevices()
 +    override fun layoutRpcListener(deviceId: String) = hdc.probeUitestLayoutListener(deviceId, Duration.ofSeconds(2))
-+    override fun lockStatus(deviceId: String) = HarmonyOsSessionSupport.probeDeviceLock(deviceId)
++    override fun lockStatus(deviceId: String) = HarmonyOsSessionSupport.observeDevice(deviceId).status
 +    override fun execute(deviceId: String, arguments: List<String>): String =
 +        HdcHarmonyOSDevice(deviceId, hdc).execute(arguments, Duration.ofSeconds(5))
 +}
@@ -3373,10 +3373,10 @@ index 0000000..1dfabc7
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
 new file mode 100644
-index 0000000..fc73e4e
+index 0000000..2a2439b
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,341 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -3391,6 +3391,8 @@ index 0000000..fc73e4e
 +import java.nio.ByteBuffer
 +import java.nio.charset.CodingErrorAction
 +import java.nio.file.Path
++import maestro.cli.session.HarmonyOsDevicePool
++import maestro.cli.session.HarmonyOsTouchReservation
 +
 +/** Claimed before logging, dependency initialization or analytics can write to stdout. */
 +internal object HarmonyOsBridgeStdout {
@@ -3424,6 +3426,9 @@ index 0000000..fc73e4e
 +
 +internal interface RecorderBackend {
 +    fun devices(): List<String>
++    fun deviceStates(): List<Map<String, String>> = devices().map { mapOf("id" to it, "status" to "unknown") }
++    fun withTouchReservation(deviceId: String, block: (HarmonyOsTouchReservation) -> Unit): Unit =
++        throw RecorderError("UNKNOWN_METHOD", "This backend does not support direct touch reservations.")
 +    fun withSession(config: RecorderConfig, block: (RecorderConnection) -> Unit)
 +    fun recover(deviceId: String, sessionId: String): Map<String, Any?> =
 +        throw AgentProtocolException(AgentError("unsupported", "UNSUPPORTED_COMMAND", "This backend cannot prove resource recovery."))
@@ -3463,6 +3468,12 @@ index 0000000..fc73e4e
 +                    if (agent.hasUnreleasedSession()) throw RecorderError("DEVICE_BUSY", "Release the agent session before using legacy bridge methods.")
 +                    when (request.method) {
 +                        "devices" -> devices(request)
++                        "deviceStates" -> {
++                            request.params.onlyFields()
++                            success(request, mapOf("devices" to backend.deviceStates()))
++                        }
++                        "touchAcquire" -> touch(request)
++                        "touchArm", "touchRelease" -> throw RecorderError("NOT_CONNECTED", "Acquire a touch reservation first.")
 +                        "connect" -> connect(request)
 +                        "disconnect" -> {
 +                            request.params.onlyFields()
@@ -3487,6 +3498,50 @@ index 0000000..fc73e4e
 +    private fun dispatchAgent(request: Request) {
 +        agent.dispatch(request.method, request.params,
 +            { result -> success(request, result) }, { error -> failure(request.id, error, true) })
++    }
++
++    private fun touch(request: Request) {
++        request.params.onlyFields("deviceId")
++        val device = request.params.requiredText("deviceId")
++        if (!HarmonyOsDevicePool.validDeviceId(device)) throw RecorderError("INVALID_PARAMS", "Invalid device ID.")
++        var acknowledged = false
++        var release: Request? = null
++        try {
++            backend.withTouchReservation(device) { reservation ->
++                success(request, mapOf("deviceId" to device, "token" to reservation.token, "previous" to reservation.previous))
++                acknowledged = true
++                while (!eof) {
++                    val next = nextRequest() ?: continue
++                    try {
++                        if (next.method != "touchArm" && next.method != "touchRelease") {
++                            throw RecorderError("DEVICE_BUSY", "Release the touch recorder before issuing another request.")
++                        }
++                        next.params.onlyFields("token")
++                        if (next.params.requiredText("token") != reservation.token) {
++                            throw RecorderError("INVALID_PARAMS", "The token does not own this touch reservation.")
++                        }
++                        if (next.method == "touchArm") {
++                            reservation.arm()
++                            success(next, mapOf("armed" to true))
++                        } else {
++                            release = next
++                            reservation.finish()
++                            break
++                        }
++                    } catch (error: Exception) {
++                        if (release != null || outputFailed) throw error
++                        failure(next.id, error, next.method.startsWith("agent."))
++                    }
++                }
++            }
++        } catch (error: Exception) {
++            if (!acknowledged) throw error
++            val pending = release
++            if (pending != null) failure(pending.id, error) else diagnostics.println(error.stackTraceToString())
++            return
++        }
++        // The reply is a handoff receipt. Both the JVM lock and the optional CI gate have closed.
++        release?.let { success(it, mapOf("released" to true)) }
 +    }
 +
 +    private fun connect(request: Request) {
@@ -3602,7 +3657,8 @@ index 0000000..fc73e4e
 +
 +    private fun failure(id: Long?, error: Exception, agentRequest: Boolean = false) {
 +        diagnostics.println(error.stackTraceToString())
-+        val code = (error as? RecorderError)?.code ?: "DEVICE_ERROR"
++        val code = (error as? RecorderError)?.code ?: (error as? AgentProtocolException)?.error?.code
++            ?: (error.cause as? AgentProtocolException)?.error?.code ?: "DEVICE_ERROR"
 +        val message = (error.message ?: error.javaClass.simpleName).take(4096)
 +        val body = if (agentRequest) HarmonyOsAgentProtocol.error(error).toMap() else mapOf("code" to code, "message" to message)
 +        write(mapper.writeValueAsBytes(mapOf("id" to id, "error" to body)))
@@ -5040,10 +5096,10 @@ index 0000000..f97a260
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..ef5e61b
+index 0000000..720c74e
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,609 @@
+@@ -0,0 +1,633 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -5057,6 +5113,8 @@ index 0000000..ef5e61b
 +import java.util.UUID
 +import java.util.concurrent.TimeUnit
 +import java.util.regex.Pattern
++import maestro.cli.session.HarmonyOsSessionSupport.DeviceLockStatus
++import maestro.cli.session.HarmonyOsTouchReservation
 +import kotlinx.coroutines.CancellationException
 +import kotlinx.coroutines.currentCoroutineContext
 +import kotlinx.coroutines.job
@@ -5084,6 +5142,28 @@ index 0000000..ef5e61b
 +
 +internal class HarmonyOsRecorderBackend(private val hdc: HdcClient = HdcClient()) : RecorderBackend {
 +    override fun devices(): List<String> = hdc.listDevices()
++
++    override fun deviceStates(): List<Map<String, String>> {
++        val online = devices()
++        val offline = hdc.offlineDevices()
++        return (online + offline).distinct().map { device ->
++            val state = if (device in offline) "offline" else {
++                val observation = HarmonyOsSessionSupport.observeDevice(device)
++                when (observation.status) {
++                    DeviceLockStatus.AVAILABLE -> "available"
++                    DeviceLockStatus.BUSY -> "busy"
++                    DeviceLockStatus.RECOVERY_REQUIRED -> if (observation.touchRecovery) "touchRecovery" else "recovery"
++                    DeviceLockStatus.UNKNOWN -> "unknown"
++                }
++            }
++            mapOf("id" to device, "status" to state)
++        }
++    }
++
++    override fun withTouchReservation(deviceId: String, block: (HarmonyOsTouchReservation) -> Unit) {
++        val selected = HarmonyOsSessionSupport.selectDevice(deviceId, hdc)
++        HarmonyOsTouchReservation.withReservation(selected, hdc, block = block)
++    }
 +
 +    override fun withSession(config: RecorderConfig, block: (RecorderConnection) -> Unit) {
 +        val selected = HarmonyOsSessionSupport.selectDevice(config.deviceId, hdc)
@@ -7634,10 +7714,10 @@ index 0000000..9126e95
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt
 new file mode 100644
-index 0000000..e29077d
+index 0000000..108df8b
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsDevicePool.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,223 @@
 +package maestro.cli.session
 +
 +import com.fasterxml.jackson.core.JsonParser
@@ -7745,6 +7825,21 @@ index 0000000..e29077d
 +     * hold it for the session, including while the lower-level driver writes its cleanup receipt.
 +     */
 +    fun <T> withAllocationGate(deviceId: String, directory: Path, attempt: CiAttempt? = null, block: () -> T): T {
++        return allocationGate(deviceId, directory, attempt, create = true, block)
++    }
++
++    /** A picker must not create reservations or report an inaccessible state directory as free. */
++    fun probeAllocationGate(deviceId: String, directory: Path): HarmonyOsSessionSupport.DeviceLockStatus = try {
++        allocationGate(deviceId, directory, null, create = false) { HarmonyOsSessionSupport.DeviceLockStatus.AVAILABLE }
++    } catch (failure: AgentProtocolException) {
++        when (failure.error.code) {
++            "DEVICE_BUSY" -> HarmonyOsSessionSupport.DeviceLockStatus.BUSY
++            "DEVICE_RECOVERY_REQUIRED" -> HarmonyOsSessionSupport.DeviceLockStatus.RECOVERY_REQUIRED
++            else -> HarmonyOsSessionSupport.DeviceLockStatus.UNKNOWN
++        }
++    }
++
++    private fun <T> allocationGate(deviceId: String, directory: Path, attempt: CiAttempt?, create: Boolean, block: () -> T): T {
 +        if (ciOwnsGate(deviceId, directory, attempt)) return block()
 +        val path = directory.toAbsolutePath().normalize().resolve("${HarmonyOsSessionSupport.lockName(deviceId)}.ci.lock")
 +        try {
@@ -7752,7 +7847,9 @@ index 0000000..e29077d
 +        } catch (_: Exception) {
 +            throw unavailable("DEVICE_STATE_UNKNOWN", "Shared device reservation lock path could not be verified.")
 +        }
-+        val options = mutableSetOf<OpenOption>(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
++        if (!create && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return block()
++        val options = mutableSetOf<OpenOption>(StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
++        if (create) options.add(StandardOpenOption.CREATE)
 +        if (File.separatorChar == '\\') {
 +            options += setOf(ExtendedOpenOption.NOSHARE_READ, ExtendedOpenOption.NOSHARE_WRITE, ExtendedOpenOption.NOSHARE_DELETE)
 +        }
@@ -9348,10 +9445,10 @@ index 0000000..0d0dcc6
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
 new file mode 100644
-index 0000000..3e851de
+index 0000000..e676974
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,300 @@
 +package maestro.cli.session
 +
 +import maestro.Maestro
@@ -9376,6 +9473,30 @@ index 0000000..3e851de
 +
 +internal object HarmonyOsSessionSupport {
 +    enum class DeviceLockStatus { AVAILABLE, BUSY, RECOVERY_REQUIRED, UNKNOWN }
++    data class Observation(val status: DeviceLockStatus, val touchRecovery: Boolean = false)
++
++    /** One read-only view for editor selection and agent preflight. The real reservation checks again. */
++    fun observeDevice(
++        deviceId: String,
++        directory: Path = defaultLockDirectory(),
++        shared: String? = System.getenv(HarmonyOsDevicePool.STATE_DIRECTORY_ENV),
++    ): Observation = try {
++        val allocation = shared?.takeIf(String::isNotBlank)?.let { HarmonyOsDevicePool.probeAllocationGate(deviceId, Path.of(it)) }
++        val local = probeDeviceLock(deviceId, directory)
++        when {
++            allocation == DeviceLockStatus.BUSY || local == DeviceLockStatus.BUSY -> Observation(DeviceLockStatus.BUSY)
++            allocation == DeviceLockStatus.UNKNOWN || local == DeviceLockStatus.UNKNOWN -> Observation(DeviceLockStatus.UNKNOWN)
++            allocation == DeviceLockStatus.RECOVERY_REQUIRED -> Observation(DeviceLockStatus.RECOVERY_REQUIRED)
++            local == DeviceLockStatus.RECOVERY_REQUIRED -> Observation(local,
++                !HarmonyOsSessionLease.requiresRecovery(deviceId, directory) &&
++                    HarmonyOsTouchReservation.pendingOwner(deviceId, directory) != null)
++            else -> Observation(DeviceLockStatus.AVAILABLE)
++        }
++    } catch (error: Exception) {
++        if (error is InterruptedException || Thread.currentThread().isInterrupted) throw error
++        Observation(DeviceLockStatus.UNKNOWN)
++    }
++
 +    fun validateOptions(
 +        host: String? = null,
 +        port: Int? = null,
@@ -9513,6 +9634,7 @@ index 0000000..3e851de
 +    ): T {
 +        val run = {
 +            withDeviceLock(deviceId, lockDirectory) {
++                HarmonyOsTouchReservation.requireReleased(deviceId, lockDirectory)
 +                runDeviceSession(deviceId, hdc, config, lockDirectory, ownerId, block)
 +            }
 +        }
@@ -9602,13 +9724,15 @@ index 0000000..3e851de
 +        val path = directory.resolve("${lockName(deviceId)}.lock")
 +        return try {
 +            if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(path)) return DeviceLockStatus.UNKNOWN
-+            if (Files.notExists(path)) return if (HarmonyOsSessionLease.requiresRecovery(deviceId, directory))
++            fun recoveryRequired() = HarmonyOsSessionLease.requiresRecovery(deviceId, directory) ||
++                HarmonyOsTouchReservation.pendingOwner(deviceId, directory) != null
++            if (Files.notExists(path)) return if (recoveryRequired())
 +                DeviceLockStatus.RECOVERY_REQUIRED else DeviceLockStatus.AVAILABLE
 +            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return DeviceLockStatus.UNKNOWN
 +            FileChannel.open(path, StandardOpenOption.WRITE).use { channel ->
 +                val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
 +                if (lock == null) DeviceLockStatus.BUSY else lock.use {
-+                    if (HarmonyOsSessionLease.requiresRecovery(deviceId, directory)) DeviceLockStatus.RECOVERY_REQUIRED
++                    if (recoveryRequired()) DeviceLockStatus.RECOVERY_REQUIRED
 +                    else DeviceLockStatus.AVAILABLE
 +                }
 +            }
@@ -9624,6 +9748,127 @@ index 0000000..3e851de
 +
 +    internal fun defaultLockDirectory(): Path =
 +        Path.of(System.getProperty("user.home"), ".maestro", "harmonyos-sessions")
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsTouchReservation.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsTouchReservation.kt
+new file mode 100644
+index 0000000..91a4716
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsTouchReservation.kt
+@@ -0,0 +1,115 @@
++package maestro.cli.session
++
++import maestro.cli.harmonyos.AgentError
++import maestro.cli.harmonyos.AgentProtocolException
++import maestro.harmonyos.hdc.HdcClient
++import java.nio.ByteBuffer
++import java.nio.channels.FileChannel
++import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
++import java.nio.file.Path
++import java.nio.file.StandardOpenOption
++import java.time.Duration
++import java.util.UUID
++
++/**
++ * VS Code owns the HDC child. Its bridge owns both host locks for the child's lifetime.
++ * A dropped pipe after arm must not make an unobserved device-side recording reusable.
++ */
++internal class HarmonyOsTouchReservation private constructor(
++    private val deviceId: String,
++    private val directory: Path,
++    private val checkIdle: () -> Unit,
++) {
++    val token = UUID.randomUUID().toString()
++    val previous = pendingOwner(deviceId, directory)
++    private var armed = false
++    private var released = false
++
++    private fun clearAfterVerification(owner: String) {
++        checkIdle()
++        check(pendingOwner(deviceId, directory) == owner) { "The touch reservation changed. Verify the device before reusing it." }
++        Files.delete(marker(directory, deviceId))
++    }
++
++    fun arm() {
++        check(!armed && !released) { "Touch recording already armed or released." }
++        // The plugin archives the old owner's files before it requests a new recording.
++        if (previous != null) clearAfterVerification(previous) else checkIdle()
++        val bytes = ByteBuffer.wrap(contents(deviceId, token))
++        FileChannel.open(marker(directory, deviceId), StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW, NOFOLLOW_LINKS).use {
++            while (bytes.hasRemaining()) it.write(bytes)
++            it.force(true)
++        }
++        armed = true
++    }
++
++    fun finish() {
++        check(!released)
++        val owner = if (armed) token else previous
++        if (owner != null) clearAfterVerification(owner)
++        released = true
++    }
++
++    companion object {
++        private fun marker(directory: Path, deviceId: String): Path =
++            directory.resolve("${HarmonyOsSessionSupport.lockName(deviceId)}.touch.pending")
++
++        private fun contents(deviceId: String, token: String): ByteArray =
++            "touch-v1\n${HarmonyOsSessionSupport.lockName(deviceId)}\n$token\n".toByteArray(Charsets.US_ASCII)
++
++        fun pendingOwner(deviceId: String, directory: Path): String? {
++            val path = marker(directory, deviceId)
++            if (Files.notExists(path, NOFOLLOW_LINKS)) return null
++            require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Invalid touch marker." }
++            val data = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(128) }
++            val token = data.toString(Charsets.US_ASCII).lines().getOrNull(2)
++            require(token != null && UUID.fromString(token).toString() == token && contents(deviceId, token).contentEquals(data)) {
++                "Touch ownership could not be verified."
++            }
++            return token
++        }
++
++        fun requireReleased(deviceId: String, directory: Path) {
++            if (pendingOwner(deviceId, directory) != null) {
++                throw AgentProtocolException(AgentError("environment", "DEVICE_RECOVERY_REQUIRED",
++                    "The previous touch recording has not been released. Recover it in VS Code before starting another session."))
++            }
++        }
++
++        private const val GUARD = "/data/local/tmp/maestro-touch"
++
++        private fun verifyDevice(hdc: HdcClient, deviceId: String) {
++            // Read only. A process listing failure, detached target or dangling guard is not an idle device.
++            val script = """
++                test ! -e $GUARD && test ! -L $GUARD || exit 1
++                processes=${'$'}(ps -eo args) || exit 1
++                printf '%s\n' "${'$'}processes" | grep -Eq '^([^[:space:]]*/)?(timeout -s INT -k 2s 120s )?uitest uiRecord record([[:space:]]|${'$'})'
++                test "${'$'}?" = 1 || exit 1
++                echo MAESTRO_TOUCH_IDLE
++            """.trimIndent()
++            val result = hdc.shell(deviceId, listOf("sh", "-c", script), Duration.ofSeconds(6))
++            check(result.stdout.trim() == "MAESTRO_TOUCH_IDLE" && result.stderr.isBlank()) { "Could not verify touch recorder cleanup." }
++        }
++
++        fun withReservation(
++            deviceId: String,
++            hdc: HdcClient,
++            directory: Path = HarmonyOsSessionSupport.defaultLockDirectory(),
++            shared: Path? = System.getenv(HarmonyOsDevicePool.STATE_DIRECTORY_ENV)?.takeIf(String::isNotBlank)?.let(Path::of),
++            block: (HarmonyOsTouchReservation) -> Unit,
++        ) {
++            require(HarmonyOsDevicePool.validDeviceId(deviceId))
++            val run = {
++                HarmonyOsSessionSupport.withDeviceLock(deviceId, directory) {
++                    if (HarmonyOsSessionLease.requiresRecovery(deviceId, directory)) {
++                        throw AgentProtocolException(AgentError("environment", "DEVICE_RECOVERY_REQUIRED",
++                            "Resolve the previous HarmonyOS session before recording touch events."))
++                    }
++                    block(HarmonyOsTouchReservation(deviceId, directory) { verifyDevice(hdc, deviceId) })
++                }
++            }
++            if (shared == null) run() else HarmonyOsDevicePool.withAllocationGate(deviceId, shared, block = run)
++        }
++    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt b/maestro-cli/src/main/java/maestro/cli/session/MaestroSessionManager.kt
 index 37c5fdc..f084006 100644
@@ -17405,6 +17650,123 @@ index 0000000..e54096b
 +            "failureFingerprint" to "bad")))).isNull()
 +    }
 +}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsTouchReservationTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsTouchReservationTest.kt
+new file mode 100644
+index 0000000..5552b8f
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/session/HarmonyOsTouchReservationTest.kt
+@@ -0,0 +1,111 @@
++package maestro.cli.session
++
++import maestro.cli.harmonyos.AgentProtocolException
++import maestro.cli.session.HarmonyOsSessionSupport.DeviceLockStatus
++import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.hdc.HdcCommandResult
++import maestro.harmonyos.hdc.HdcCommandRunner
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsTouchReservationTest {
++    @TempDir lateinit var locks: Path
++    @TempDir lateinit var shared: Path
++    private val id = "emulator-9221"
++    private val name = HarmonyOsSessionSupport.lockName(id)
++    private var idle = true
++    private var checks = 0
++    private val hdc = HdcClient("hdc", HdcCommandRunner { args, _ ->
++        check(args.contains("shell") && args.last().contains("MAESTRO_TOUCH_IDLE"))
++        checks++
++        HdcCommandResult(0, if (idle) "MAESTRO_TOUCH_IDLE\n" else "unexpected", "")
++    })
++    private fun hold(block: (HarmonyOsTouchReservation) -> Unit) =
++        HarmonyOsTouchReservation.withReservation(id, hdc, locks, shared, block)
++
++    @Test
++    fun `preflight distinguishes reservation alone from local touch recovery`() {
++        fun observe() = HarmonyOsSessionSupport.observeDevice(id, locks, shared.toString())
++        assertEquals(DeviceLockStatus.AVAILABLE, observe().status)
++        HarmonyOsDevicePool.withAllocationGate(id, shared) {
++            assertEquals(DeviceLockStatus.BUSY, observe().status)
++        }
++        hold { it.arm() }
++        assertEquals(HarmonyOsSessionSupport.Observation(DeviceLockStatus.RECOVERY_REQUIRED, true), observe())
++        Files.writeString(shared.resolve("$name.json"), "{}")
++        assertEquals(HarmonyOsSessionSupport.Observation(DeviceLockStatus.UNKNOWN), observe())
++    }
++
++    @Test
++    fun `picking is read only and an active reservation blocks both gates`() {
++        assertEquals(DeviceLockStatus.AVAILABLE, HarmonyOsDevicePool.probeAllocationGate(id, shared))
++        Files.list(shared).use { assertEquals(0L, it.count()) }
++        hold { current ->
++            assertEquals(DeviceLockStatus.BUSY, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++            assertEquals(DeviceLockStatus.BUSY, HarmonyOsDevicePool.probeAllocationGate(id, shared))
++            assertThrows(AgentProtocolException::class.java) { hold { error("double grant") } }
++            current.arm()
++            assertThrows(IllegalStateException::class.java) { current.arm() }
++            current.finish()
++            assertEquals(DeviceLockStatus.BUSY, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++        }
++        assertEquals(DeviceLockStatus.AVAILABLE, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++        assertEquals(DeviceLockStatus.AVAILABLE, HarmonyOsDevicePool.probeAllocationGate(id, shared))
++        assertEquals(2, checks)
++    }
++
++    @Test
++    fun `unarmed cancellation is harmless and interrupted recording needs proof before reacquisition`() {
++        hold { }
++        assertEquals(0, checks)
++        var owner = ""
++        hold { it.arm(); owner = it.token }
++        assertEquals(DeviceLockStatus.RECOVERY_REQUIRED, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++        val error = assertThrows(AgentProtocolException::class.java) {
++            HarmonyOsSessionSupport.withSession(id, hdc, lockDirectory = locks) { error("should not open") }
++        }
++        assertEquals("DEVICE_RECOVERY_REQUIRED", error.error.code)
++        idle = false
++        assertThrows(IllegalStateException::class.java) { hold { it.finish() } }
++        assertEquals(owner, HarmonyOsTouchReservation.pendingOwner(id, locks))
++        idle = true
++        hold { assertEquals(owner, it.previous); it.finish() }
++        assertEquals(DeviceLockStatus.AVAILABLE, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++    }
++
++    @Test
++    fun `failure at stop or mismatched ownership retains marker`() {
++        hold {
++            it.arm()
++            idle = false
++            assertThrows(IllegalStateException::class.java) { it.finish() }
++        }
++        idle = true
++        hold {
++            it.arm()
++            val path = locks.resolve("$name.touch.pending")
++            Files.writeString(path, Files.readString(path).replace(it.token, java.util.UUID.randomUUID().toString()))
++            assertThrows(IllegalStateException::class.java) { it.finish() }
++        }
++        assertEquals(DeviceLockStatus.RECOVERY_REQUIRED, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++        Files.writeString(locks.resolve("$name.touch.pending"), "invalid")
++        assertEquals(DeviceLockStatus.UNKNOWN, HarmonyOsSessionSupport.probeDeviceLock(id, locks))
++        assertThrows(IllegalArgumentException::class.java) { hold { error("invalid marker") } }
++    }
++
++    @Test
++    fun `malformed CI state or an unresolved native session forbids touch before HDC`() {
++        val state = shared.resolve("$name.json")
++        Files.writeString(state, "{}")
++        assertEquals(DeviceLockStatus.UNKNOWN, HarmonyOsDevicePool.probeAllocationGate(id, shared))
++        assertThrows(AgentProtocolException::class.java) { hold { it.arm() } }
++        Files.delete(state)
++        Files.writeString(locks.resolve("$name.owner.json"), "{}")
++        assertThrows(Exception::class.java) { hold { it.arm() } }
++        assertEquals(0, checks)
++    }
++}
 diff --git a/maestro-client/src/main/java/maestro/Filters.kt b/maestro-client/src/main/java/maestro/Filters.kt
 index 9638f75..a9e245c 100644
 --- a/maestro-client/src/main/java/maestro/Filters.kt
@@ -23250,10 +23612,10 @@ index 0000000..3f4e734
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
 new file mode 100644
-index 0000000..80bcaad
+index 0000000..ae8108b
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,442 @@
 +package maestro.harmonyos.hdc
 +
 +import java.nio.file.Path
@@ -23307,6 +23669,23 @@ index 0000000..80bcaad
 +            throw HdcException("HDC device listing returned diagnostics: ${result.stderr.trim().take(2048)}")
 +        }
 +        return parseDeviceList(result.stdout)
++    }
++
++    /** Additional picker information only. Never add a selectable device based on verbose output. */
++    fun offlineDevices(): Set<String> {
++        val result = try {
++            execute(listOf("list", "targets", "-v"), minOf(Duration.ofSeconds(4), commandTimeout),
++                category = HdcCommandCategory.LIST_TARGETS)
++        } catch (_: HdcCommandException) {
++            return emptySet() // Older host tools may not implement verbose listings.
++        }
++        if (result.stderr.isNotBlank()) return emptySet()
++        return result.stdout.lineSequence().mapNotNull { line ->
++            val parts = line.trim().split(Regex("\\s+"), limit = 4)
++            if (parts.size >= 3 && parts[1].uppercase() in setOf("USB", "TCP", "UART") &&
++                parts[2].equals("offline", ignoreCase = true) &&
++                deviceIdPattern.matches(parts[0]) && parts[0].lowercase() !in diagnosticTokens) parts[0] else null
++        }.toSet()
 +    }
 +
 +    fun selectDevice(requestedId: String? = null): String {
@@ -31337,10 +31716,10 @@ index 0000000..5a25c0b
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HdcClientTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HdcClientTest.kt
 new file mode 100644
-index 0000000..267dbab
+index 0000000..6faec6b
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HdcClientTest.kt
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,146 @@
 +package maestro.harmonyos.hdc
 +
 +import com.google.common.truth.Truth.assertThat
@@ -31350,6 +31729,19 @@ index 0000000..267dbab
 +import java.time.Duration
 +
 +class HdcClientTest {
++    @Test
++    fun `verbose devices are diagnostic only and never make an offline target selectable`() {
++        val hdc = HdcClient("hdc", HdcCommandRunner { args, _ ->
++            val result = if (args.last() == "-v")
++                "USB-1 USB Offline info\nerror USB Offline\nUSB-1 USB Offline\nA TCP Connected name\n192.0.2.1:8710 TCP Offline\n"
++            else "A\n"
++            HdcCommandResult(0, result, "")
++        })
++        assertThat(hdc.offlineDevices()).containsExactly("USB-1", "192.0.2.1:8710")
++        assertThat(hdc.listDevices()).containsExactly("A")
++        assertThat(HdcClient("hdc", HdcCommandRunner { _, _ -> HdcCommandResult(1, "", "unsupported") }).offlineDevices()).isEmpty()
++    }
++
 +    @Test
 +    fun `empty device output is an empty list`() {
 +        listOf("", "  \r\n", "[Empty]\r\n").forEach { output ->

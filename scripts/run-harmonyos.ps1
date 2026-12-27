@@ -383,6 +383,10 @@ try {
     }
     $runProcess.StartInfo.WorkingDirectory = $projectRoot
     $runProcess.StartInfo.UseShellExecute = $false
+    # Only the child of a supervised single-device job listens for per-attempt stop requests.
+    if ($SharedDeviceState -and $ControlRecordPath) {
+        $runProcess.StartInfo.EnvironmentVariables['MAESTRO_HARMONYOS_INTERACTIVE'] = '1'
+    }
     $runProcess.StartInfo.RedirectStandardOutput = $true
     $runProcess.StartInfo.RedirectStandardError = $true
     $runProcess.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8

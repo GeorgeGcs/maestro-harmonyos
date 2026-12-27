@@ -270,6 +270,18 @@ CI 和鸿测 Worker 在同一主机账号下运行时，指向同一个已创建
 
 使用 `scripts/ci/run-device-job.ps1` 时，可以通过 `MAESTRO_CI_DEVICE_INVENTORY` 和对应的 `MAESTRO_CI_DEVICE_KIND`、`MAESTRO_CI_DEVICE_SYSTEM`、`MAESTRO_CI_MIN_DEVICE_API`、`MAESTRO_CI_MAX_DEVICE_API`、`MAESTRO_CI_DEVICE_WAIT_SECONDS` 设定同样的条件。
 
+## 停止单设备任务
+
+本分支的 `run-device-suite.ps1` 在启动时打印 `CI launch ID`。通过 `run-device-job.ps1` 调用时，这一行写入本机该作业的 `device-suite.log`。从另一个终端请求停止时，请使用这次作业的 ID 和实际选中的设备。保留执行器，等待它写完结果。
+
+```powershell
+node scripts/ci/request-device-stop.mjs --state-directory $stateDirectory --device $deviceId --launch-id $launchId
+```
+
+命令核对预约、执行进程记录和当前尝试。CLI 已开始执行时才接受请求。脚本只向当前尝试写入停止标记，返回 `requested`。重复请求会带 `alreadyRequested`。任务已结束、ID 不一致、清理待核查、不可识别的旧版 CLI 或多设备分片都不能通过此入口停止。
+
+执行器在命令边界检查请求。正在执行的命令可能还需要时间。停止生效后，作业返回非零，`device-job.json` 中 `execution` 为 `cancelled`。取消与自然结束同时发生时，按最终结果记录。只有 `deviceRelease=released` 才可以从 CI 重新预约。读取到 `result.json` 或 `.released` 文件不能单独证明作业结束。没有终态的作业按下节的处理方法继续核查。
+
 ## 时间上限和硬终止
 
 通用入口要求 `-RunTimeoutSeconds`。可选参数：

@@ -255,6 +255,7 @@ try {
         if ($profile.moduleName) { $arguments.Module = $profile.moduleName }
         $state.state = 'running'
         Write-DeviceReservationState $reservation $state
+        Write-Output ('CI launch ID: ' + $launchId)
         Write-Output ('CI artifacts: ' + $directory)
         $log = [IO.StreamWriter]::new((Join-Path $directory 'runner.log'), $false, $utf8)
         try {

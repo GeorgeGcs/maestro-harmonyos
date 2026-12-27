@@ -4,8 +4,9 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
+import { queryDeviceChoices, requireSelectable, reserveTouch } from './device-reservation';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, replayInputs, suiteInputs, ToolSettings } from './launcher';
-import { Connection, object, parseDevices, string } from './protocol';
+import { Connection, object, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
 import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
 import { saveBaseline } from './visual-baseline';
@@ -203,8 +204,24 @@ class Recorder implements vscode.Disposable {
   private settings(uri?: vscode.Uri): ToolSettings {
     const config = vscode.workspace.getConfiguration('harmonyosRecorder', uri);
     return { cliDirectory: config.get<string>('cliDirectory', ''), javaPath: config.get<string>('javaPath', ''),
+      deviceStateDirectory: config.get<string>('deviceStateDirectory', '').trim(),
       hdcPath: config.get<string>('hdcPath', ''), hostRecordingFfmpeg: config.get<string>('hostRecordingFfmpeg', ''),
       hostRecordingDeduplicateFrames: config.get<boolean | null>('hostRecordingDeduplicateFrames') ?? undefined };
+  }
+  private async chooseDevice(bridge: BridgeClient, placeHolder: string, requested?: string, inspect = false): Promise<string | undefined> {
+    const devices = await queryDeviceChoices(bridge);
+    if (!devices.length) throw new Error('未找到设备，请检查 HDC、USB 调试和设备授权。');
+    const own = this.session.state.connected ? this.session.replayConnection?.deviceId : undefined;
+    if (own) {
+      const active = devices.find(d => d.label === own && d.status === 'busy');
+      if (active) active.description = '当前面板已连接 · 开始录制前会先断开';
+    }
+    const chosen = requested ? devices.find(d => d.label === requested) : await vscode.window.showQuickPick(devices, { placeHolder });
+    if (!chosen) {
+      if (requested) throw new Error('原设备未连接，已取消复测。');
+      return;
+    }
+    return inspect ? chosen.label : requireSelectable(chosen, own);
   }
   async startTouch(): Promise<void> {
     if (this.busy) return;
@@ -213,8 +230,7 @@ class Recorder implements vscode.Disposable {
       const discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
       let deviceId: string | undefined;
       try {
-        const devices = parseDevices(await discovery.request('devices'));
-        deviceId = await vscode.window.showQuickPick(devices.map(device => device.id), { placeHolder: '选择录制用的鸿蒙测试设备' });
+        deviceId = await this.chooseDevice(discovery, '选择录制用的鸿蒙测试设备');
       } finally { await discovery.dispose(); }
       if (!deviceId || this.preparationCancelled || this.disposed) return;
       if (this.run?.request.connection.deviceId === deviceId && !await this.run.canReuseDevice()) {
@@ -232,8 +248,6 @@ class Recorder implements vscode.Disposable {
       this.bridge = undefined;
       await bridge?.dispose();
       if (this.preparationCancelled || this.disposed) return;
-      await this.recoverTouch(root, tools, deviceId);
-      if (this.preparationCancelled || this.disposed) return;
       const artifactsDir = await createRunDirectory(root, 'touch');
       if (this.preparationCancelled || this.disposed) return;
       const connection = { deviceId, appId, artifactsDir,
@@ -241,17 +255,35 @@ class Recorder implements vscode.Disposable {
       this.touchStopped = false;
       this.touchFlow = undefined;
       this.touchStatus = '正在启动录制，请等面板提示。';
-      const recorder = new TouchRecording(this.hdc(tools), deviceId, appId,
-        () => { if (!this.touchStopped) { this.touchStatus = '正在录制，请在测试应用内点击或滑动。'; this.render(); } },
-        count => { if (!this.touchStopped) { this.touchStatus = `正在录制 · 已识别 ${count} 次点击或滑动`; this.render(); } },
-        error => this.output.appendLine(errorMessage(error)),
-        (events, layouts) => this.archiveTouch(artifactsDir, events, layouts));
+      const guard = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
+      let reservation, recorder: TouchRecording;
+      try {
+        reservation = await reserveTouch(guard, deviceId, true,
+          owner => this.recoverTouch(root, tools, connection.deviceId, owner),
+          () => { void this.stopTouch().catch(error => this.output.appendLine(errorMessage(error))); });
+        if (!reservation) throw new Error('未取得设备占用。');
+        if (this.preparationCancelled || this.disposed) {
+          try { await reservation.release(); } finally { await guard.dispose(); }
+          return;
+        }
+        recorder = new TouchRecording(this.hdc(tools), deviceId, appId,
+          () => { if (!this.touchStopped) { this.touchStatus = '正在录制，请在测试应用内点击或滑动。'; this.render(); } },
+          count => { if (!this.touchStopped) { this.touchStatus = `正在录制 · 已识别 ${count} 次点击或滑动`; this.render(); } },
+          error => this.output.appendLine(errorMessage(error)),
+          (events, layouts) => this.archiveTouch(artifactsDir, events, layouts), reservation.token);
+      } catch (error) {
+        reservation?.abandon();
+        await guard.dispose();
+        throw error;
+      }
+      const owner = reservation;
       this.touch = recorder;
       this.touchTask = (async () => {
         try {
           const result = await recorder.result;
           if (result.busy) throw new Error('设备已有录制或遗留录制文件，请检查归属后重试。');
           if (!result.released) throw new Error(result.detail ? `设备释放未确认。 ${result.detail}` : '录制进程或文件未确认清理，请检查设备后再试。');
+          await owner.release();
           if (result.retainedPath) {
             this.touchStatus = this.reportRetainedTouch(result.retainedPath);
             return;
@@ -275,6 +307,8 @@ class Recorder implements vscode.Disposable {
         } catch (error) {
           this.touchStatus = errorMessage(error);
         } finally {
+          owner.abandon();
+          await guard.dispose();
           this.touch = undefined;
           this.render();
         }
@@ -335,14 +369,20 @@ class Recorder implements vscode.Disposable {
     void vscode.window.showInformationMessage(message);
     return message;
   }
-  private async recoverTouch(root: string, tools: ToolSettings, deviceId: string): Promise<void> {
+  private async verifyBeforeUse(root: string, tools: ToolSettings, deviceId: string, connected?: BridgeClient): Promise<void> {
+    const bridge = connected ?? new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
+    try {
+      await reserveTouch(bridge, deviceId, false, owner => this.recoverTouch(root, tools, deviceId, owner));
+    } finally { if (!connected) await bridge.dispose(); }
+  }
+  private async recoverTouch(root: string, tools: ToolSettings, deviceId: string, owner?: string): Promise<void> {
     let savedFile: string | undefined;
     const result = await verifyTouchIdle(this.hdc(tools), deviceId, async (events, layouts) => {
       const directory = await createRunDirectory(root, 'touch-recovery');
       savedFile = path.join(directory, 'uitest-record.log');
       await this.archiveTouch(directory, events, layouts);
       this.output.appendLine(`恢复的 UITest 记录：${savedFile}`);
-    });
+    }, owner);
     if (!result.recovered) return;
     this.touchStatus = result.retainedPath ? this.reportRetainedTouch(result.retainedPath)
       : savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
@@ -532,9 +572,7 @@ class Recorder implements vscode.Disposable {
     const bridge = new BridgeClient(launch, text => this.output.append(text), 20_000);
     try {
       await bridge.request('agent.describe');
-      const devices = parseDevices(await bridge.request('devices'));
-      if (!devices.length) throw new Error('HDC 没有发现设备。请核对 USB 连接、调试开关及设备端授权。');
-      const selected = await vscode.window.showQuickPick(devices.map(device => device.id), { placeHolder: '选择要检查的设备' });
+      const selected = await this.chooseDevice(bridge, '选择要检查的设备', undefined, true);
       if (!selected) return;
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const app = await vscode.window.showInputBox({ title: '测试应用 bundle 名称', value: config.get<string>('appId', ''),
@@ -571,13 +609,10 @@ class Recorder implements vscode.Disposable {
       const launch = await javaLaunch(root, this.settings(), ['harmonyos-bridge']);
       check();
       this.bridge = new BridgeClient(launch, text => this.output.append(text));
-      const devices = parseDevices(await this.bridge.request('devices'));
-      check();
-      if (!devices.length) throw new Error('未找到设备，请检查 HDC、USB 调试与手机授权。');
-      const chosen = await vscode.window.showQuickPick(devices.map(device => ({ label: device.id })), { placeHolder: '选择本次操作的鸿蒙设备' });
+      const chosen = await this.chooseDevice(this.bridge, '选择本次操作的鸿蒙设备');
       check();
       if (!chosen) return;
-      await this.recoverTouch(root, this.settings(), chosen.label);
+      await this.verifyBeforeUse(root, this.settings(), chosen, this.bridge);
       check();
       const config = vscode.workspace.getConfiguration('harmonyosRecorder');
       const appId = await vscode.window.showInputBox({ title: '测试应用 bundle 名称', value: this.session.state.appId || config.get<string>('appId', ''), ignoreFocusOut: true,
@@ -593,7 +628,7 @@ class Recorder implements vscode.Disposable {
       if (moduleName && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(moduleName)) throw new Error('moduleName 配置无效。');
       const artifactsDir = await createRunDirectory(root, 'capture');
       check();
-      await this.session.connect(this.bridge, { deviceId: chosen.label, appId, abilityName: abilityName.trim() || undefined, moduleName, artifactsDir });
+      await this.session.connect(this.bridge, { deviceId: chosen, appId, abilityName: abilityName.trim() || undefined, moduleName, artifactsDir });
     } finally {
       if (attempt === this.connectionAttempt) {
         this.connecting = false;
@@ -640,10 +675,7 @@ class Recorder implements vscode.Disposable {
     if (!deviceId) {
       const discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
       try {
-        const devices = parseDevices(await discovery.request('devices'));
-        if (!devices.length) throw new Error('未找到设备，请检查 HDC 和 USB 调试授权。');
-        if (device && !devices.some(item => item.id === device)) throw new Error('原设备未连接，已取消复测。');
-        deviceId = device ?? await vscode.window.showQuickPick(devices.map(item => item.id), { placeHolder: '选择运行设备' });
+        deviceId = await this.chooseDevice(discovery, '选择运行设备', device);
       } finally { await discovery.dispose(); }
     }
     if (!deviceId) return;
@@ -727,11 +759,12 @@ class Recorder implements vscode.Disposable {
     try {
       const request = await makeRequest(preferredRoot ?? await this.workspaceRoot());
       if (!request || this.preparationCancelled || this.disposed) return;
-      await this.recoverTouch(request.root, request.tools, request.connection.deviceId);
       await this.session.disconnect();
       const bridge = this.bridge;
       this.bridge = undefined;
       await bridge?.dispose();
+      if (this.preparationCancelled || this.disposed) return;
+      await this.verifyBeforeUse(request.root, request.tools, request.connection.deviceId);
       if (this.preparationCancelled || this.disposed) return;
       const run = new InteractiveRun(request, () => { this.render(); this.decorate(); }, text => this.output.append(text),
         () => this.panel?.visible === true);

@@ -18,6 +18,7 @@ export interface ToolSettings {
   cliDirectory: string;
   javaPath: string;
   hdcPath: string;
+  deviceStateDirectory?: string;
   hostRecordingFfmpeg?: string;
   hostRecordingDeduplicateFrames?: boolean;
 }
@@ -33,6 +34,18 @@ export async function javaLaunch(root: string, settings: ToolSettings, args: str
   const env: NodeJS.ProcessEnv = { ...process.env, MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true' };
   delete env.MAESTRO_HARMONYOS_INTERACTIVE;
   if (settings.hdcPath) env.MAESTRO_HARMONYOS_HDC = settings.hdcPath;
+  if (settings.deviceStateDirectory) {
+    const state = settings.deviceStateDirectory;
+    if (!path.isAbsolute(state) || /^[\\/]{2}/.test(state) || state.includes('\0') ||
+        !(await fs.lstat(state).catch(() => undefined))?.isDirectory()) {
+      throw new Error('请将 deviceStateDirectory 设为已创建的本机设备状态目录绝对路径。');
+    }
+    const inherited = env.MAESTRO_HARMONYOS_SHARED_DEVICE_STATE?.trim();
+    if (inherited && path.relative(inherited, state) !== '') {
+      throw new Error('deviceStateDirectory 与 MAESTRO_HARMONYOS_SHARED_DEVICE_STATE 不一致，请统一设备状态目录。');
+    }
+    env.MAESTRO_HARMONYOS_SHARED_DEVICE_STATE = path.normalize(state);
+  }
   if (connection) {
     if (connection.abilityName) env.MAESTRO_HARMONYOS_ABILITY = connection.abilityName;
     else delete env.MAESTRO_HARMONYOS_ABILITY;

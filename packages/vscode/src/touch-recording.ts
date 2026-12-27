@@ -9,7 +9,7 @@ const limit = 4 * 1024 * 1024;
 const layoutTotalLimit = 8 * 1024 * 1024;
 const directory = '/data/local/tmp/maestro-touch';
 const recordFile = '/data/local/tmp/record.csv';
-const deviceSerial = /^[A-Za-z0-9_.:-]{1,128}$/;
+const deviceSerial = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
 const ownerPattern = '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const layoutPattern = 'layout_[0-9]{10,20}_[0-9]{1,6}[.]json';
 const processCheck = `active() {
@@ -226,14 +226,16 @@ if ! mkdir "$dir"; then echo MAESTRO_BUSY; exit 1; fi
 }
 
 export class TouchRecording {
-  private readonly token = randomUUID();
+  private readonly token: string;
   private readonly args: string[];
   private stopping?: Promise<void>;
   readonly result: Promise<{ events: string; layouts?: TouchLayouts; released: boolean; started: boolean; busy: boolean; detail?: string; retainedPath?: string }>;
 
   constructor(private readonly hdc: string, serial: string, app: string,
     onRecording: () => void, onCount: (count: number) => void, onProblem: (error: unknown) => void,
-    archive: ArchiveRecording) {
+    archive: ArchiveRecording, token: string = randomUUID()) {
+    if (!new RegExp(`^${ownerPattern}$`).test(token)) throw new Error('录制归属无效。');
+    this.token = token;
     if (!deviceSerial.test(serial)) throw new Error('设备序列号无效。');
     if (/\.(bat|cmd)$/i.test(hdc)) throw new Error('请配置原生 HDC 可执行文件。');
     this.args = ['-t', serial, 'shell'];

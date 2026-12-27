@@ -7,7 +7,17 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { emulatorListening, rpcTargets, runLayoutCommand } from '../with-harmonyos-layout-rpc.mjs';
+import { emulatorListening, rpcTargets, runLayoutCommand, verifyAgentDigest } from '../with-harmonyos-layout-rpc.mjs';
+
+test('distinguish missing, unreadable and mismatching RPC agents even on a successful HDC exit', () => {
+  const sha = 'a'.repeat(64), file = '/data/local/tmp/agent.so';
+  assert.doesNotThrow(() => verifyAgentDigest(sha + '  ' + file + ' \r\n', sha));
+  assert.throws(() => verifyAgentDigest('sha256sum: ' + file + ': No such file or directory', sha), /missing/);
+  assert.throws(() => verifyAgentDigest('Permission denied', sha), /Could not read/);
+  assert.throws(() => verifyAgentDigest(sha + '  /another/file', sha), /Could not read/);
+  assert.throws(() => verifyAgentDigest(sha + '  ' + file + '\nwarning', sha), /Could not read/);
+  assert.throws(() => verifyAgentDigest(sha + '  ' + file, 'b'.repeat(64)), /differs/);
+});
 
 test('only a single loopback listener on a known emulator is accepted', () => {
   const header = 'Active Internet connections (only servers)\r\nProto Recv-Q Send-Q Local Address Foreign Address State\r\n';

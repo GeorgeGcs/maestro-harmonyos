@@ -216,6 +216,12 @@
           "default": "",
           "description": "HDC native executable. Empty uses MAESTRO_HARMONYOS_HDC or PATH."
         },
+        "harmonyosRecorder.deviceStateDirectory": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to the existing local device state directory shared with CI or the worker. Empty inherits MAESTRO_HARMONYOS_SHARED_DEVICE_STATE."
+        },
         "harmonyosRecorder.hostRecordingFfmpeg": {
           "type": "string",
           "scope": "machine",
