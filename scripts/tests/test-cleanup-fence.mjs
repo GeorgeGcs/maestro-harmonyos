@@ -28,7 +28,11 @@ test('split inventory accepts only exact finite registered layout export and bou
   for (const action of ['claim', 'clean', 'verify-root', 'verify']) {
     assert.ok(Buffer.byteLength(fenceArguments(scope, `MAESTRO_CLEANUP_FENCE_V1:${'0'.repeat(64)}`, action, randomUUID())[2]) < 24 * 1024);
   }
-  for (const args of [['uitest', 'dumpLayout', '-p', files[0], '--extra'], ['uitest', 'dumpLayout', '-p', `${root}/files/layout-${randomUUID()}.json`], ['rm', '-rf', files[0]]]) {
+  operations[0].sha256 = hash(JSON.stringify(['uitest', 'dumpLayout', '-e', 'accessibility', '-p', files[0]]));
+  assert.equal(fenceScope(journal).target, files[0]);
+  for (const args of [['uitest', 'dumpLayout', '-e', 'unknown', '-p', files[0]],
+    ['uitest', 'dumpLayout', '-e', 'accessibility', '-p', files[0], '--extra'],
+    ['uitest', 'dumpLayout', '-p', files[0], '--extra'], ['uitest', 'dumpLayout', '-p', `${root}/files/layout-${randomUUID()}.json`], ['rm', '-rf', files[0]]]) {
     operations[0].sha256 = hash(JSON.stringify(args));
     assert.throws(() => fenceScope(journal), /not one exact/);
   }

@@ -3373,10 +3373,10 @@ index 0000000..1dfabc7
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
 new file mode 100644
-index 0000000..8878c10
+index 0000000..fc73e4e
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsBridgeServer.kt
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,285 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -3417,6 +3417,8 @@ index 0000000..8878c10
 +internal interface RecorderConnection {
 +    fun snapshot(stopRequested: () -> Boolean = { false }): Any
 +    fun previewSnapshot(): Any = snapshot()
++    fun previewSelector(snapshotId: String, nodeId: String): Any =
++        throw RecorderError("UNKNOWN_METHOD", "This recorder does not support selector previews.")
 +    fun action(parameters: JsonNode): Any
 +}
 +
@@ -3466,7 +3468,7 @@ index 0000000..8878c10
 +                            request.params.onlyFields()
 +                            success(request, mapOf("disconnected" to true))
 +                        }
-+                        "snapshot", "action" -> throw RecorderError("NOT_CONNECTED", "Connect to a device first.")
++                        "snapshot", "previewSelector", "action" -> throw RecorderError("NOT_CONNECTED", "Connect to a device first.")
 +                        else -> throw RecorderError("UNKNOWN_METHOD", "Unknown bridge method: ${request.method}")
 +                    }
 +                } catch (error: Exception) {
@@ -3525,6 +3527,12 @@ index 0000000..8878c10
 +                    "snapshot" -> {
 +                        request.params.onlyFields()
 +                        success(request, connection.previewSnapshot())
++                    }
++                    "previewSelector" -> {
++                        request.params.onlyFields("snapshotId", "nodeId")
++                        success(request, connection.previewSelector(
++                            request.params.requiredText("snapshotId"), request.params.requiredText("nodeId"),
++                        ))
 +                    }
 +                    "action" -> success(request, connection.action(request.params))
 +                    "connect" -> throw RecorderError("ALREADY_CONNECTED", "Disconnect the current device before connecting again.")
@@ -5032,10 +5040,10 @@ index 0000000..f97a260
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..323cbe5
+index 0000000..ef5e61b
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,609 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -5124,7 +5132,7 @@ index 0000000..323cbe5
 +    }
 +    private val mapper = jacksonObjectMapper()
 +    private data class Snapshot(val id: String, val root: TreeNode, val comparison: TreeNode,
-+        val width: Int, val height: Int, val nodes: Map<String, TreeNode>, val excludedBounds: List<Bounds>)
++        val width: Int, val height: Int, val nodes: Map<String, TreeNode>, val excludedBounds: List<Bounds>, val editor: Boolean)
 +    private data class ScopedHierarchy(val comparison: TreeNode, val excludedIds: Set<String>, val excludedBounds: List<Bounds>)
 +    private var current: Snapshot? = null
 +
@@ -5246,11 +5254,35 @@ index 0000000..323cbe5
 +        val id = UUID.randomUUID().toString()
 +        val screenshot = Base64.getEncoder().encodeToString(screen.png)
 +        budget.remaining()
-+        current = Snapshot(id, before, scoped.comparison, screen.width, screen.height, nodes, scoped.excludedBounds)
-+        return mapOf(
++        current = Snapshot(id, before, scoped.comparison, screen.width, screen.height, nodes, scoped.excludedBounds, preview)
++        return mutableMapOf<String, Any>(
 +            "snapshotId" to id, "width" to screen.width, "height" to screen.height,
 +            "screenshot" to mapOf("mimeType" to "image/png", "base64" to screenshot),
 +            "nodes" to output,
++        ).apply { if (preview) put("selectorPreviewVersion", 1) }
++    }
++
++    // Inspect the exact same snapshot as an action, including non-selectable nodes that
++    // might also match. Never ask the device for a second layout to populate the panel.
++    override fun previewSelector(snapshotId: String, nodeId: String): Any {
++        val snapshot = requireSnapshot(snapshotId)
++        if (!snapshot.editor) throw RecorderError("INVALID_PARAMS", "Only editor snapshots support selector previews.")
++        val target = snapshot.nodes[nodeId] ?: throw RecorderError("INVALID_PARAMS", "Unknown node in this snapshot.")
++        val nodes = snapshot.root.aggregate()
++        val ids = java.util.IdentityHashMap<TreeNode, String>()
++        snapshot.nodes.forEach { (id, node) -> ids[node] = id }
++        val choices = candidates(target).map { choice ->
++            val matches = matching(choice.field, choice.pattern, nodes)
++            mapOf(
++                "source" to choice.source, "count" to matches.size,
++                "unique" to (matches.singleOrNull() === target),
++                "matches" to matches.asSequence().mapNotNull(ids::get).take(200).toList(),
++                "yaml" to "${choice.field}: ${literal(choice.pattern)}",
++            )
++        }
++        return mapOf(
++            "snapshotId" to snapshotId, "nodeId" to nodeId, "candidates" to choices,
++            "accessibility" to driver.accessibilityLayout,
 +        )
 +    }
 +
@@ -5495,12 +5527,13 @@ index 0000000..323cbe5
 +                "tapOn:\n  point: ${literal("$x,$y")}\n  retryTapIfNoChange: false"
 +            }
 +        }
-+        p.onlyFields("type", "snapshotId", "nodeId")
 +        val nodeId = p.requiredText("nodeId")
 +        val snapshot = requireSnapshot(snapshotId)
++        if (snapshot.editor) p.onlyFields("type", "snapshotId", "nodeId", "selectorSource")
++        else p.onlyFields("type", "snapshotId", "nodeId")
 +        val node = snapshot.nodes[nodeId] ?: throw RecorderError("INVALID_PARAMS", "Unknown node in this snapshot.")
 +        if (type == "tapOn" && node.enabled == false) throw RecorderError("INVALID_PARAMS", "The selected node is disabled.")
-+        val selector = selector(node, snapshot.root.aggregate())
++        val selector = selector(node, snapshot.root.aggregate(), p.optionalText("selectorSource"))
 +        return {
 +            val refreshed = checkFresh(snapshot)
 +            // Use the same Maestro filter as the generated YAML, including hint matching.
@@ -5567,16 +5600,33 @@ index 0000000..323cbe5
 +        return ScopedHierarchy(visit(root, "0", null, null, false), excludedIds, excludedBounds)
 +    }
 +
-+    private fun selector(node: TreeNode, nodes: List<TreeNode>): Pair<String, String> {
-+        val candidates = listOf("id" to node.attributes["resource-id"], "text" to node.attributes["text"], "text" to node.attributes["hintText"])
-+        for ((field, value) in candidates) {
-+            if (value.isNullOrBlank()) continue
++    private data class Candidate(val field: String, val source: String, val pattern: String)
++
++    private fun candidates(node: TreeNode): List<Candidate> = buildList {
++        fun offer(field: String, source: String) {
++            val value = node.attributes[source] ?: return
++            if (value.isBlank() || value.length > 1024 || value.any { it < ' ' || it == '\u007f' } ||
++                value.contains("\${") || (field == "id" && generatedId.matches(value))) return
 +            val pattern = Pattern.quote(value)
-+            val matches = matching(field, pattern, nodes)
-+            if (matches.size == 1 && matches.single() == node) return field to pattern
++            if (none { it.field == field && it.pattern == pattern }) add(Candidate(field, source, pattern))
++        }
++        offer("id", "resource-id")
++        offer("text", "text")
++        offer("text", "hintText")
++        if (driver.accessibilityLayout) offer("text", "accessibilityText")
++    }
++
++    private fun selector(node: TreeNode, nodes: List<TreeNode>, source: String?): Pair<String, String> {
++        for (candidate in candidates(node)) {
++            if (source != null && source != candidate.source) continue
++            val matches = matching(candidate.field, candidate.pattern, nodes)
++            if (matches.singleOrNull() === node) return candidate.field to candidate.pattern
 +        }
 +        throw RecorderError("AMBIGUOUS_SELECTOR", "No unique ID or text identifies this control. Select another node or explicitly choose a coordinate tap.")
 +    }
++
++    // RNOH's fallback is ComponentName(tag)@address. Numeric and qualified IDs remain valid.
++    private val generatedId = Regex("""[A-Za-z_][A-Za-z0-9_.]*\([0-9]+\)@(?:0[xX])?[0-9A-Fa-f]{6,16}""")
 +
 +    private fun matching(field: String, pattern: String, nodes: List<TreeNode>): List<TreeNode> {
 +        val matcher = Regex(pattern, Orchestra.REGEX_OPTIONS)
@@ -9298,10 +9348,10 @@ index 0000000..0d0dcc6
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
 new file mode 100644
-index 0000000..d54f452
+index 0000000..3e851de
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,273 @@
 +package maestro.cli.session
 +
 +import maestro.Maestro
@@ -9444,6 +9494,11 @@ index 0000000..d54f452
 +                null, "", "false" -> false
 +                "true" -> true
 +                else -> throw CliError("MAESTRO_HARMONYOS_LAYOUT_RPC_REQUIRED must be true or false.")
++            },
++            accessibilityLayout = when (environment["MAESTRO_HARMONYOS_ACCESSIBILITY"]?.trim()) {
++                null, "", "false" -> false
++                "true" -> true
++                else -> throw CliError("MAESTRO_HARMONYOS_ACCESSIBILITY must be true or false.")
 +            },
 +        )
 +
@@ -11386,10 +11441,10 @@ index 0000000..87ecc05
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt
 new file mode 100644
-index 0000000..631ef52
+index 0000000..ff9030d
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsBridgeServerTest.kt
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,154 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -11404,6 +11459,20 @@ index 0000000..631ef52
 +class HarmonyOsBridgeServerTest {
 +    @TempDir lateinit var directory: Path
 +    private val mapper = jacksonObjectMapper()
++
++    @Test
++    fun `selector previews are connected read only requests with exact parameters`() {
++        val backend = Backend()
++        val params = mapOf("snapshotId" to "s", "nodeId" to "0")
++        val result = run(backend, listOf(request(1, "previewSelector", params), connect(2),
++            request(3, "previewSelector", params), request(4, "previewSelector", params + ("other" to "x")),
++            request(5, "disconnect")))
++        assertThat(result[0]["error"]["code"].asText()).isEqualTo("NOT_CONNECTED")
++        assertThat(result[2]["result"]["nodeId"].asText()).isEqualTo("0")
++        assertThat(result[3].has("error")).isTrue()
++        assertThat(backend.snapshots).isEqualTo(0)
++        assertThat(backend.actions).isEqualTo(0)
++    }
 +
 +    @Test
 +    fun `discovery works without a connection and explicit disconnect is acknowledged after release`() {
@@ -11514,6 +11583,8 @@ index 0000000..631ef52
 +            closed = false
 +            try {
 +                block(object : RecorderConnection {
++                    override fun previewSelector(snapshotId: String, nodeId: String): Any =
++                        mapOf("nodeId" to nodeId, "snapshotId" to snapshotId)
 +                    override fun snapshot(stopRequested: () -> Boolean): Any { snapshots++; return mapOf("snapshotId" to "fixture") }
 +                    override fun action(parameters: JsonNode): Any {
 +                        actions++
@@ -13861,10 +13932,10 @@ index 0000000..4dd886f
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
 new file mode 100644
-index 0000000..8bdcff1
+index 0000000..3f452a1
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
-@@ -0,0 +1,460 @@
+@@ -0,0 +1,530 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -13929,6 +14000,76 @@ index 0000000..8bdcff1
 +        assertThat(assertThrows<RecorderError> { recorder.action(nodeAction("tapOn", snapshot, "0.0")) }.code)
 +            .isEqualTo("AMBIGUOUS_SELECTOR")
 +        assertThat(device.commands).isEmpty()
++    }
++
++    @Test
++    fun `preview and action agree on durable ID priority and explicit selection without another layout read`() = fixture { recorder, device, _ ->
++        device.queryTree = {
++            TreeNode(mutableMapOf("bounds" to "[5,5][75,30]", "resource-id" to "Button(3)@0x1234abcd",
++                "text" to "Save", "hintText" to "Keep changes"))
++        }
++        val frame = json(recorder.previewSnapshot())
++        assertThat(frame["selectorPreviewVersion"].asInt()).isEqualTo(1)
++        val before = device.reads
++        val choices = json(recorder.previewSelector(frame["snapshotId"].asText(), "0"))["candidates"]
++        assertThat(choices.map { it["source"].asText() }).containsExactly("text", "hintText").inOrder()
++        assertThat(choices[0]["matches"].single().asText()).isEqualTo("0")
++        assertThat(choices[0]["unique"].asBoolean()).isTrue()
++        assertThat(device.reads).isEqualTo(before)
++        val input = nodeAction("tapOn", frame, "0").deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
++        input.put("selectorSource", "hintText")
++        val action = json(recorder.action(input))
++        assertThat(action["yaml"].asText()).contains(choices[1]["yaml"].asText())
++        assertThat(action["yaml"].asText()).doesNotContain("1234abcd")
++        assertThat(device.commands.count { it.take(3) == listOf("uitest", "uiInput", "click") }).isEqualTo(1)
++        assertThat(assertThrows<RecorderError> { recorder.previewSelector(frame["snapshotId"].asText(), "0") }.code)
++            .isEqualTo("STALE_SNAPSHOT")
++    }
++
++    @Test
++    fun `unbounded parent match is counted and ambiguous source cannot select another field`() = fixture { recorder, device, _ ->
++        device.queryTree = {
++            TreeNode(mutableMapOf("bounds" to "[0,0][80,120]"), listOf(
++                TreeNode(mutableMapOf("bounds" to "[5,5][75,30]", "text" to "Save", "resource-id" to "id(123)")),
++                // ViewHierarchy drops unbounded leaves but retains parents of on-screen nodes.
++                TreeNode(mutableMapOf("text" to "Save"), listOf(TreeNode(mutableMapOf("bounds" to "[2,45][30,65]")))),
++                TreeNode(mutableMapOf("text" to "Save")),
++            ))
++        }
++        val frame = json(recorder.previewSnapshot())
++        val choices = json(recorder.previewSelector(frame["snapshotId"].asText(), "0.0"))["candidates"]
++        assertThat(choices[0]["source"].asText()).isEqualTo("resource-id")
++        assertThat(choices[0]["unique"].asBoolean()).isTrue()
++        assertThat(choices[1]["count"].asInt()).isEqualTo(2)
++        assertThat(choices[1]["matches"].size()).isEqualTo(1)
++        assertThat(choices[1]["unique"].asBoolean()).isFalse()
++        val input = nodeAction("tapOn", frame, "0.0").deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
++        input.put("selectorSource", "text")
++        assertThat(assertThrows<RecorderError> { recorder.action(input) }.code).isEqualTo("AMBIGUOUS_SELECTOR")
++        assertThat(device.commands).isEmpty()
++    }
++
++    @Test
++    fun `accessibility candidates require the same extended layout profile for replay`() {
++        for (extended in listOf(false, true)) fixture(accessibility = extended) { recorder, device, _ ->
++            device.queryTree = {
++                TreeNode(mutableMapOf("bounds" to "[5,5][75,30]", "description" to "ignored",
++                    "accessibilityText" to "Save", "accessibilityId" to "777"))
++            }
++            val frame = json(recorder.previewSnapshot())
++            val preview = json(recorder.previewSelector(frame["snapshotId"].asText(), "0"))
++            assertThat(preview["accessibility"].asBoolean()).isEqualTo(extended)
++            if (extended) {
++                assertThat(preview["candidates"].single()["source"].asText()).isEqualTo("accessibilityText")
++                val response = json(recorder.action(nodeAction("assertVisible", frame, "0")))
++                assertThat(response["yaml"].asText()).contains("Save")
++            } else {
++                assertThat(preview["candidates"].size()).isEqualTo(0)
++                assertThat(assertThrows<RecorderError> { recorder.action(nodeAction("tapOn", frame, "0")) }.code)
++                    .isEqualTo("AMBIGUOUS_SELECTOR")
++                assertThat(device.commands).isEmpty()
++            }
++        }
 +    }
 +
 +    @Test
@@ -14247,9 +14388,9 @@ index 0000000..8bdcff1
 +        "type" to type, "snapshotId" to snapshot["snapshotId"].asText(), "nodeId" to nodeId))
 +    private fun json(value: Any): JsonNode = mapper.valueToTree(value)
 +
-+    private fun fixture(nanoTime: () -> Long = System::nanoTime, block: (HarmonyOsRecorder, Device, Maestro) -> Unit) {
++    private fun fixture(nanoTime: () -> Long = System::nanoTime, accessibility: Boolean = false, block: (HarmonyOsRecorder, Device, Maestro) -> Unit) {
 +        val device = Device()
-+        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(abilityName = "EntryAbility",
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(abilityName = "EntryAbility", accessibilityLayout = accessibility,
 +            commandTimeout = Duration.ofSeconds(2), settleTimeout = Duration.ofMillis(100), pollInterval = Duration.ofMillis(1)))
 +        driver.open()
 +        Maestro(driver).use { maestro -> block(HarmonyOsRecorder(maestro,
@@ -17853,10 +17994,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..348f2ee
+index 0000000..15073dd
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,755 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -17915,7 +18056,8 @@ index 0000000..348f2ee
 +        config: HarmonyOSDriverConfig = HarmonyOSDriverConfig(),
 +    ) : this(HdcHarmonyOSDevice(deviceId, hdc, config.layoutRpcPort.also {
 +        require(it == null || deviceId == config.layoutRpcDevice) { "Layout RPC target differs from the selected device" }
-+    }, config.arkWebPort, config.arkWebBundle, config.arkWebTarget, config.automaticLayoutRpc, config.requireLayoutRpc), config)
++    }, config.arkWebPort, config.arkWebBundle, config.arkWebTarget, config.automaticLayoutRpc, config.requireLayoutRpc,
++        config.accessibilityLayout), config)
 +
 +    @Volatile private var opened = false
 +    private var recording: ScreenRecording? = null
@@ -17939,6 +18081,7 @@ index 0000000..348f2ee
 +    override fun name(): String = "HarmonyOS"
 +
 +    val strictFaultDiagnostics: Boolean get() = config.strictFaultDiagnostics
++    val accessibilityLayout: Boolean get() = config.accessibilityLayout
 +
 +    fun flowFaults(appId: String, startMs: Long, endMs: Long): HarmonyOSFlowFaults? = transport.withLock {
 +        if (!opened || queryFailure != null) null else
@@ -18822,10 +18965,10 @@ index 0000000..9e6f7af
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
 new file mode 100644
-index 0000000..b174642
+index 0000000..7b06841
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,69 @@
 +package maestro.harmonyos.driver
 +
 +import java.time.Duration
@@ -18852,6 +18995,7 @@ index 0000000..b174642
 +    val hostRecordingFfmpeg: Path? = null,
 +    val hostRecordingDeduplicateFrames: Boolean = false,
 +    val requireLayoutRpc: Boolean = false,
++    val accessibilityLayout: Boolean = false,
 +) {
 +    init {
 +        require((layoutRpcPort == null) == (layoutRpcDevice == null)) { "Set both layout RPC port and target device" }
@@ -20139,10 +20283,10 @@ index 0000000..35a28d5
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..9b2fa11
+index 0000000..dce09fd
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
-@@ -0,0 +1,690 @@
+@@ -0,0 +1,707 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.Point
@@ -20155,6 +20299,7 @@ index 0000000..9b2fa11
 +import maestro.harmonyos.hdc.HdcException
 +import maestro.harmonyos.hdc.HdcTimeoutException
 +import maestro.harmonyos.layout.HierarchyReader
++import maestro.harmonyos.layout.hasAccessibilityField
 +import maestro.harmonyos.layout.ArkWebLoopback
 +import maestro.harmonyos.layout.LoopbackLayoutChannel
 +import maestro.harmonyos.layout.UitestLayoutException
@@ -20192,7 +20337,9 @@ index 0000000..9b2fa11
 +    private val arkWebTarget: HarmonyOSArkWebTarget? = null,
 +    private val automaticLayoutRpc: Boolean = false,
 +    private val requireLayoutRpc: Boolean = false,
++    private val accessibilityLayout: Boolean = false,
 +) : HarmonyOSDevice {
++    private var rpcMissingAccessibility = false
 +    private var layoutChannel: LoopbackLayoutChannel? = null
 +    private var layoutReason = "not_connected"
 +
@@ -20206,6 +20353,7 @@ index 0000000..9b2fa11
 +    private var verifiedArkWebLayout: VerifiedArkWebLayout? = null
 +
 +    override fun disconnect() {
++        rpcMissingAccessibility = false
 +        layoutChannel?.close()
 +        layoutChannel = null
 +        displayRpcUnsupported = false
@@ -20522,12 +20670,23 @@ index 0000000..9b2fa11
 +    private fun nativeHierarchy(deadline: Long, timeout: Duration): TreeNode {
 +        val trace = StepTransport.active()
 +        val query = trace?.query()
-+        var route = "direct"
-+        layoutChannel?.let { channel ->
++        var route = if (rpcMissingAccessibility) "rpc_missing_accessibility" else "direct"
++        layoutChannel?.takeUnless { rpcMissingAccessibility }?.let { channel ->
 +            val rpcBudget = minOf(timeout.dividedBy(2), Duration.ofSeconds(2))
 +            if (rpcBudget >= Duration.ofMillis(1)) {
 +                try {
-+                    return channel.snapshot(rpcBudget).also { trace?.record("layout=$query rpc=ok") }
++                    val tree = channel.snapshot(rpcBudget)
++                    if (!accessibilityLayout || tree.hasAccessibilityField()) {
++                        trace?.record("layout=$query rpc=ok")
++                        return tree
++                    }
++                    // Remember a missing extension only for this connection. Other RPC APIs
++                    // (rotation and display size) are still usable.
++                    rpcMissingAccessibility = true
++                    route = "rpc_missing_accessibility"
++                    logger.info("HarmonyOS layout RPC lacks accessibilityText, requiredRPC={}", requireLayoutRpc)
++                    trace?.record("layout=$query rpc=missing_accessibility")
++                    return@let
 +                } catch (error: HdcException) {
 +                    disableLayoutRpc(channel, error)
 +                } catch (error: UitestLayoutException) {
@@ -20538,6 +20697,7 @@ index 0000000..9b2fa11
 +                    if (requireLayoutRpc) "required" else "fallback")
 +            } else route = "rpc_budget_too_small"
 +        }
++        if (requireLayoutRpc && rpcMissingAccessibility) throw HdcException("Required UITest layout RPC lacks accessibilityText.")
 +        if (requireLayoutRpc) throw HdcException("Required UITest layout RPC could not read the hierarchy: $layoutReason")
 +        val budget = remainingBudget(deadline, timeout)
 +        return try {
@@ -20546,6 +20706,7 @@ index 0000000..9b2fa11
 +                commandTimeout = budget,
 +                cleanupTimeout = Duration.ofSeconds(2),
 +                totalTimeout = budget,
++                accessibilityLayout = accessibilityLayout,
 +            ).read().also { trace?.record("layout=$query hdc=ok route=$route") }
 +        } catch (error: Exception) {
 +            trace?.record("layout=$query hdc=failed route=$route")
@@ -21171,14 +21332,15 @@ index 0000000..b0f1b5e
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSCleanupFenceTransport.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSCleanupFenceTransport.kt
 new file mode 100644
-index 0000000..35e974b
+index 0000000..63359d2
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSCleanupFenceTransport.kt
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,229 @@
 +package maestro.harmonyos.hdc
 +
 +import com.fasterxml.jackson.databind.JsonNode
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.harmonyos.layout.layoutDumpArgs
 +import java.nio.file.Files
 +import java.security.MessageDigest
 +import java.time.Duration
@@ -21246,7 +21408,11 @@ index 0000000..35e974b
 +            val paths = node["temporaryFiles"].map { it.asText() }
 +            require(paths.size in 1..512 && paths.distinct().size == paths.size)
 +            require(paths.all { it.matches(Regex(Regex.escape(root) + "/files/(?:layout-$uuid\\.json|screen-$uuid\\.png)")) })
-+            val target = paths.filter { it.endsWith(".json") && listOf(listOf("rm", "-f", it), listOf("uitest", "dumpLayout", "-p", it)).any { args -> hash(mapper.writeValueAsBytes(args)) == pending["sha256"].asText() } }.single()
++            val target = paths.filter { path ->
++                path.endsWith(".json") && listOf(
++                    listOf("rm", "-f", path), layoutDumpArgs(path, false), layoutDumpArgs(path, true),
++                ).any { args -> hash(mapper.writeValueAsBytes(args)) == pending["sha256"].asText() }
++            }.single()
 +            return CleanupFenceScope(device, owner, generation, root, pending["id"].asText(), pending["sha256"].asText(),
 +                target, ops.map { it["id"].asText() }, paths)
 +        }
@@ -24123,14 +24289,16 @@ index 0000000..8e918a7
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt
 new file mode 100644
-index 0000000..ec58193
+index 0000000..1701530
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/layout/HierarchyReader.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,194 @@
 +package maestro.harmonyos.layout
 +
 +import maestro.TreeNode
 +import maestro.harmonyos.hdc.HdcClient
++import maestro.harmonyos.hdc.HdcCommandException
++import maestro.harmonyos.hdc.HdcCommandResult
 +import maestro.harmonyos.hdc.HdcException
 +import maestro.harmonyos.hdc.HdcTimeoutException
 +import maestro.utils.TempFileHandler
@@ -24155,6 +24323,7 @@ index 0000000..ec58193
 +    private val cleanupTimeout: Duration = Duration.ofSeconds(2),
 +    private val maxLayoutBytes: Int = 8 * 1024 * 1024,
 +    private val totalTimeout: Duration? = null,
++    private val accessibilityLayout: Boolean = false,
 +) {
 +    init {
 +        require(deviceId.isNotBlank()) { "A target device is required" }
@@ -24187,7 +24356,14 @@ index 0000000..ec58193
 +            localFile = localDirectory.resolve("layout.json")
 +            checkInterrupted()
 +            dumpAttempted = true
-+            val result = hdc.shell(deviceId, listOf("uitest", "dumpLayout", "-p", remotePath), remainingBudget())
++            val result = try {
++                hdc.shell(deviceId, layoutDumpArgs(remotePath, accessibilityLayout), remainingBudget())
++            } catch (error: HdcCommandException) {
++                checkExtension(error.result, error)
++                throw error
++            }
++            // Some UITest versions print usage and still return zero for an unknown flag.
++            checkExtension(result)
 +            if (DUMP_FAILURE.containsMatchIn(result.stdout) || DUMP_FAILURE.containsMatchIn(result.stderr)) {
 +                throw HierarchyReadException("UITest failed to create the requested layout")
 +            }
@@ -24195,6 +24371,9 @@ index 0000000..ec58193
 +            hdc.receiveFile(deviceId, remotePath, localFile, remainingBudget())
 +            checkInterrupted()
 +            val root = parser.parse(readLayout(localFile))
++            if (accessibilityLayout && !root.hasAccessibilityField()) {
++                throw HierarchyReadException("Extended UITest layout did not expose accessibilityText. Check the device's UITest version.")
++            }
 +            checkInterrupted()
 +            remainingBudget()
 +            return root
@@ -24280,14 +24459,32 @@ index 0000000..ec58193
 +        }
 +    }
 +
++    private fun checkExtension(result: HdcCommandResult, cause: HdcCommandException? = null) {
++        if (!accessibilityLayout) return
++        if (UNSUPPORTED_EXTENSION.containsMatchIn(result.stdout) || UNSUPPORTED_EXTENSION.containsMatchIn(result.stderr)) {
++            throw HierarchyReadException(
++                "This UITest does not support dumpLayout -e accessibility. Unset MAESTRO_HARMONYOS_ACCESSIBILITY to use the default layout.",
++                cause,
++            )
++        }
++    }
++
 +    private fun checkInterrupted() {
 +        if (Thread.currentThread().isInterrupted) throw InterruptedException("Hierarchy read interrupted")
 +    }
 +
 +    private companion object {
 +        val DUMP_FAILURE = Regex("(?im)^\\s*DumpLayout failed:")
++        val UNSUPPORTED_EXTENSION = Regex("(?im)unrecognized option|unknown option|invalid (option|attribute name)|^\\s*usage:\\s*uitest")
 +    }
 +}
++
++internal fun layoutDumpArgs(path: String, extended: Boolean): List<String> =
++    if (extended) listOf("uitest", "dumpLayout", "-e", "accessibility", "-p", path)
++    else listOf("uitest", "dumpLayout", "-p", path)
++
++internal fun TreeNode.hasAccessibilityField(): Boolean =
++    attributes.containsKey("accessibilityText") || children.any { it.hasAccessibilityField() }
 +
 +class HierarchyReadException(message: String, cause: Throwable? = null) : HdcException(message, cause)
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/LoopbackLayoutChannel.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/LoopbackLayoutChannel.kt
@@ -32302,10 +32499,10 @@ index 0000000..67b53ef
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/layout/HierarchyReaderTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/HierarchyReaderTest.kt
 new file mode 100644
-index 0000000..503a66d
+index 0000000..cb655b0
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/HierarchyReaderTest.kt
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,289 @@
 +package maestro.harmonyos.layout
 +
 +import com.google.common.truth.Truth.assertThat
@@ -32321,6 +32518,37 @@ index 0000000..503a66d
 +import java.time.Duration
 +
 +class HierarchyReaderTest {
++    @Test
++    fun `extended layout is opt in and needs evidence of the requested attribute`() {
++        val runner = LayoutRunner(contents = """{"attributes":{},"children":[{"attributes":{"accessibilityText":"Save"}}]}""".toByteArray())
++        val root = HierarchyReader(HdcClient("hdc", runner), "USB-TEST", accessibilityLayout = true).read()
++        assertThat(root.children.single().attributes["accessibilityText"]).isEqualTo("Save")
++        assertThat(runner.calls.first().command.last()).startsWith("'uitest' 'dumpLayout' '-e' 'accessibility' '-p'")
++        assertThat(runner.calls).hasSize(3)
++        assertRemoved(runner)
++        val plain = LayoutRunner()
++        assertThrows(HierarchyReadException::class.java) {
++            HierarchyReader(HdcClient("hdc", plain), "USB-TEST", accessibilityLayout = true).read()
++        }
++        assertRemoved(plain)
++    }
++
++    @Test
++    fun `unsupported extension gives an actionable message regardless of exit code without transferring`() {
++        for (output in listOf(HdcCommandResult(0, "uitest: unrecognized option: e\nusage: uitest", ""),
++            HdcCommandResult(1, "", "uitest: unrecognized option: e\nusage: uitest"),
++            HdcCommandResult(0, "", "Invalid attribute name"))) {
++            val runner = LayoutRunner(dumpResult = output)
++            val error = assertThrows(HierarchyReadException::class.java) {
++                HierarchyReader(HdcClient("hdc", runner), "USB-TEST", accessibilityLayout = true).read()
++            }
++            assertThat(error.message).contains("-e accessibility")
++            assertThat(runner.calls).hasSize(2)
++            assertThat(runner.calls.last().command.last()).startsWith("'rm' '-f'")
++            assertThat(runner.localPaths).isEmpty()
++        }
++    }
++
 +    @Test
 +    fun `dump and transfer share the remaining budget instead of equal time slices`() {
 +        val runner = LayoutRunner()
@@ -32566,10 +32794,10 @@ index 0000000..503a66d
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
 new file mode 100644
-index 0000000..be1ab73
+index 0000000..075b79d
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,282 @@
 +package maestro.harmonyos.layout
 +
 +import com.google.common.truth.Truth.assertThat
@@ -32662,6 +32890,42 @@ index 0000000..be1ab73
 +                }
 +                peer.get(5, TimeUnit.SECONDS)
 +                assertThat(fixture.dumps).isEqualTo(if (requireLayoutRpc) 0 else 2)
++            } finally {
++                device.disconnect()
++                executor.shutdownNow()
++            }
++        }
++    }
++
++    @ParameterizedTest
++    @ValueSource(booleans = [false, true])
++    fun `explicit accessibility missing from RPC is detected once per connection and respects strict RPC`(strict: Boolean) {
++        listener().use { server ->
++            val fixture = HdcFixture(server.localPort)
++            val device = fixture.device(requireLayoutRpc = strict, extended = true)
++            val executor = Executors.newSingleThreadExecutor()
++            try {
++                val peer = executor.submit {
++                    server.accept().use { socket ->
++                        socket.soTimeout = 4000
++                        val input = socket.getInputStream()
++                        check(String(receiveLayoutFrame { input.read() }).contains("captureLayout"))
++                        socket.getOutputStream().write("""{"result":{"attributes":{"text":"RPC"}}}""".toByteArray())
++                        check(input.read() == -1)
++                    }
++                }
++                device.connect()
++                repeat(2) {
++                    if (strict) {
++                        assertThat(assertThrows(HdcException::class.java) { device.hierarchy(budget) })
++                            .hasMessageThat().contains("accessibilityText")
++                    } else {
++                        assertThat(device.hierarchy(budget).attributes["accessibilityText"]).isEqualTo("Save")
++                    }
++                }
++                device.disconnect()
++                peer.get(5, TimeUnit.SECONDS)
++                assertThat(fixture.dumps).isEqualTo(if (strict) 0 else 2)
 +            } finally {
 +                device.disconnect()
 +                executor.shutdownNow()
@@ -32787,7 +33051,7 @@ index 0000000..be1ab73
 +        var clicks = 0
 +        var acknowledge = false
 +
-+        fun device(requireLayoutRpc: Boolean = false): HdcHarmonyOSDevice {
++        fun device(requireLayoutRpc: Boolean = false, extended: Boolean = false): HdcHarmonyOSDevice {
 +            val runner = HdcCommandRunner { command, _ ->
 +                val response = when {
 +                    command.last().let { it.contains("uiInput") && it.contains("click") } -> {
@@ -32797,9 +33061,13 @@ index 0000000..be1ab73
 +                    }
 +                    command.drop(1) == listOf("list", "targets") -> deviceId
 +                    command.drop(1) == listOf("fport", "ls") -> "$owner tcp:$port localabstract:uitest_socket [Forward]"
-+                    command.last().startsWith("'uitest' 'dumpLayout'") -> { dumps++; "layout saved" }
++                    command.last().startsWith("'uitest' 'dumpLayout'") -> {
++                        check(command.last().contains("'-e' 'accessibility'") == extended)
++                        dumps++; "layout saved"
++                    }
 +                    command.getOrNull(3) == "file" && command.getOrNull(4) == "recv" -> {
-+                        Files.writeString(Path.of(command.last()), """{"attributes":{"text":"HDC"},"children":[]}""")
++                        Files.writeString(Path.of(command.last()), if (extended) """{"attributes":{"accessibilityText":"Save"}}"""
++                            else """{"attributes":{"text":"HDC"},"children":[]}""")
 +                        "FileTransfer finish"
 +                    }
 +                    command.last().startsWith("'rm' '-f'") -> ""
@@ -32807,7 +33075,8 @@ index 0000000..be1ab73
 +                }
 +                HdcCommandResult(0, response, "")
 +            }
-+            return HdcHarmonyOSDevice(deviceId, HdcClient("hdc", runner), port, requireLayoutRpc = requireLayoutRpc)
++            return HdcHarmonyOSDevice(deviceId, HdcClient("hdc", runner), port, requireLayoutRpc = requireLayoutRpc,
++                accessibilityLayout = extended)
 +        }
 +    }
 +}

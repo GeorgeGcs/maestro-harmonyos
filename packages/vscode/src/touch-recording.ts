@@ -189,7 +189,7 @@ if ! mkdir "$dir"; then echo MAESTRO_BUSY; exit 1; fi
   if test -e "$file" || test -L "$file" || active; then rmdir "$dir"; echo MAESTRO_BUSY; exit 1; fi
   echo '${token}' > "$dir/managed" && echo '${token}' > "$dir/owner" || exit 1
   echo MAESTRO_OWNED
-  timeout -k 1s 4s uitest dumpLayout -p "$dir/initial.json" >/dev/null 2>&1 || true
+  timeout -k 1s 4s uitest dumpLayout ${process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true' ? '-e accessibility ' : ''}-p "$dir/initial.json" >/dev/null 2>&1 || true
   set --
   if uitest help 2>/dev/null | grep -q 'Save the current layout information after each operation' &&
      existing=$(find /data/local/tmp -maxdepth 1 -name 'layout_*.json' -print); then

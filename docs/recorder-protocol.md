@@ -2,7 +2,7 @@
 
 版本：1。用于 VSCode 扩展与本机 Maestro 子进程通信，不监听网络端口。此文档随实现更新。
 
-本文描述原有五个方法，供现有 VSCode 插件使用。智能体接口采用独立的 `agent.*` 方法名，见[智能体调用协议 v1](agent-protocol.md)。两套入口共用设备锁；不要向本页请求添加新协议的追踪字段，也不要在同一设备会话内混用两套动作入口。
+本页记录 VS Code 插件使用的本地方法。智能体接口采用独立的 `agent.*` 方法名，见[智能体调用协议 v1](agent-protocol.md)。两套入口共用设备锁；不要向本页请求添加新协议的追踪字段，也不要在同一设备会话内混用两套动作入口。
 
 启动已构建 CLI 的 `--platform harmonyos harmonyos-bridge` 子命令。标准输入、输出使用 UTF-8 JSON Lines，每行一个请求或响应；诊断写入标准错误。请求串行处理，扩展一次只发送一个设备操作。正常 `disconnect`、输入 EOF 和进程退出时释放会话与已有设备文件锁。
 
@@ -18,11 +18,20 @@
 | --- | --- | --- |
 | `devices` | `{}` | `{devices:[{id:string}]}`，未连接时也可查询 |
 | `connect` | `{deviceId,appId,abilityName?,moduleName?,artifactsDir}` | `{deviceId,appId}`；显式选择设备。省略 Ability 时由启动动作自动解析。已有会话须先断开，产物目录须为绝对路径 |
+| `previewSelector` | `{snapshotId,nodeId}` | 当前编辑器快照中该节点的候选与命中数，只读取内存 |
 | `snapshot` | `{}` | 下述截图和节点结构 |
 | `action` | 下述动作参数 | `{yaml:string,artifactsDir:string}`；只有执行成功才返回可追加的 YAML 步骤 |
 | `disconnect` | `{}` | `{disconnected:true}`；重复调用无副作用 |
 
-快照结构：
+### 在当前快照上预览
+
+当 `snapshot` 返回 `selectorPreviewVersion: 1` 时，扩展可以请求 `previewSelector`。没有这个字段时使用原来的本地预览，发动作时省略 `selectorSource`。
+
+每个候选都包含 `source`、单行 `yaml`、`count`、`unique` 和 `matches`。匹配总数在完整树上计算，最多返回 200 个面板能显示的节点 ID。只有唯一命中当前节点才允许直接采用。用户选择后，节点动作可带 `selectorSource`，取值为 `resource-id`、`text`、`hintText` 或 `accessibilityText`。服务端根据快照重建并检查这一项，不能通过指定来源绕过唯一性检查。动作执行后，旧的快照号失效。
+
+预览响应中的 `accessibility` 表示当前会话已要求扩展布局。启用 `MAESTRO_HARMONYOS_ACCESSIBILITY=true` 后必须看到实际字段，字段值为空的节点不会产生候选。默认不额外请求扩展。新字段只用于编辑器，`agent.*` 的请求结构保持原样。
+
+### 快照结构
 
 ```json
 {

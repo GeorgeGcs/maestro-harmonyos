@@ -12,9 +12,9 @@ import { saveBaseline } from './visual-baseline';
 import { pickCalibration } from './calibration-view';
 import { InteractiveRun, RunRequest } from './interactive-run';
 import { sourceSnapshot, StepSource } from './live-trace';
-import { importTouchRecording, TouchLayouts } from './touch-import';
+import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
-import { previewSelectors } from './selector-preview';
+import { previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
@@ -258,7 +258,7 @@ class Recorder implements vscode.Disposable {
           }
           if (!result.started) throw new Error(result.detail ?? '录制未启动，请检查测试应用是否在前台。');
           let flow: ReturnType<typeof importTouchRecording>;
-          try { flow = importTouchRecording(appId, result.events, result.layouts); }
+          try { flow = importTouchRecording(appId, result.events, result.layouts, process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true'); }
           catch (error) {
             if (result.events.trim()) {
               throw new Error(`${errorMessage(error)} 原始记录已保存到本次产物目录，录制已释放。`);
@@ -268,7 +268,9 @@ class Recorder implements vscode.Disposable {
           const flowPath = path.join(artifactsDir, 'touch-flow.yaml');
           await fs.writeFile(flowPath, flow.yaml, { encoding: 'utf8', flag: 'wx' });
           this.touchFlow = { root, tools, connection, input: { flowPath } };
-          this.touchStatus = `已生成 ${flow.steps} 步，跳过 ${flow.skipped} 条 · 录制已释放`;
+          const points = coordinateTaps(flow.yaml);
+          this.touchStatus = `已生成 ${flow.steps} 步，跳过 ${flow.skipped} 条 · 录制已释放` +
+            (points ? ` · ${points} 处使用坐标，回放前请核对` : '');
           if (!this.disposed && this.panel) await vscode.window.showTextDocument(vscode.Uri.file(flowPath), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
         } catch (error) {
           this.touchStatus = errorMessage(error);
@@ -300,6 +302,19 @@ class Recorder implements vscode.Disposable {
     const file = request.input.flowPath;
     if (file && (await openFileDocuments(file, true)).length) {
       throw new Error('请先保存对录制 YAML 的修改。');
+    }
+    if (file) {
+      const content = await fs.readFile(file, 'utf8');
+      const points = coordinateTaps(content);
+      if (points) {
+        const proceed = '已核对，继续回放';
+        const answer = await vscode.window.showWarningMessage(
+          `录制中有 ${points} 处按坐标点击。请核对设备方向、页面布局和点击后的断言。`, { modal: true }, proceed);
+        if (answer !== proceed || request !== this.touchFlow) return;
+        if ((await openFileDocuments(file, true)).length || content !== await fs.readFile(file, 'utf8')) {
+          throw new Error('录制文件已更改，请保存并重新核对后回放。');
+        }
+      }
     }
     await this.prepare(async () => request);
   }
@@ -366,7 +381,8 @@ class Recorder implements vscode.Disposable {
         }
       } catch { /* Events without matching layout evidence are imported as coordinates. */ }
     }
-    const result = importTouchRecording(appId, new TextDecoder('utf-8', { fatal: true }).decode(data), layouts);
+    const result = importTouchRecording(appId, new TextDecoder('utf-8', { fatal: true }).decode(data), layouts,
+      process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true');
     const document = await vscode.workspace.openTextDocument({ language: 'yaml', content: result.yaml });
     await vscode.window.showTextDocument(document);
     void vscode.window.showInformationMessage(`已导入 ${result.steps} 步，跳过 ${result.skipped} 条记录。请检查选择器与坐标，再保存并回放。`);
@@ -952,7 +968,12 @@ class Recorder implements vscode.Disposable {
         if (this.busy || !snapshot || snapshot.snapshotId !== message.snapshotId) return;
         const node = snapshot.nodes.find(item => item.nodeId === message.nodeId);
         if (!node) return;
-        const candidates = previewSelectors(snapshot.nodes, node);
+        const candidates = snapshot.selectorPreviewVersion === 1
+          ? readSelectorPreview(await this.bridge?.request('previewSelector', {
+              snapshotId: snapshot.snapshotId, nodeId: node.nodeId,
+            }), snapshot, node)
+          : previewSelectors(snapshot.nodes, node);
+        if (this.busy || this.session.state.snapshot !== snapshot) return;
         if (message.type === 'copySelector') {
           const match = candidates.find(candidate => candidate.yaml === message.yaml && candidate.unique);
           if (match) {
@@ -960,7 +981,8 @@ class Recorder implements vscode.Disposable {
             void vscode.window.showInformationMessage('已复制 Maestro 选择器。');
           }
         } else {
-          await this.panel?.webview.postMessage({ type: 'selectorPreview', snapshotId: snapshot.snapshotId, nodeId: node.nodeId, candidates });
+          await this.panel?.webview.postMessage({ type: 'selectorPreview', snapshotId: snapshot.snapshotId, nodeId: node.nodeId,
+            candidates, note: selectionNote(node, candidates) });
         }
         return;
       }
@@ -1049,7 +1071,7 @@ class Recorder implements vscode.Disposable {
 <p id="runPreviewStatus" hidden>等待执行过程中的截图。</p><img id="runFrame" alt="最近一次运行截图" hidden></section>
 <p id="status" role="status" aria-live="polite">连接手机后开始录制。</p><div class="workspace"><section class="device"><h2>设备画面 <span id="dimensions"></span></h2><p id="empty">连接设备后显示截图。每次操作后自动刷新。</p><div id="imageWrap"><img id="screen" alt="当前鸿蒙设备截图" hidden><div id="highlight" hidden></div><div id="point" hidden></div></div></section>
 <section class="controls"><h2>选择与操作</h2><p id="selection">尚未选择控件</p>
-<div id="selectorPreview" hidden aria-label="当前控件树中的选择器匹配"><ul id="selectorCandidates"></ul><button id="copySelector" class="secondary" disabled>复制选择器</button></div>
+<div id="selectorPreview" hidden aria-label="当前控件树中的选择器匹配"><div id="selectorNote" role="status"></div><ul id="selectorCandidates"></ul><button id="copySelector" class="secondary" disabled>复制选择器</button></div>
 <div class="row"><button id="tap">点击控件</button><button id="assertNode">断言控件可见</button><button id="coordinate" class="secondary">按所选坐标点击</button></div>
 <label for="input">输入文字（先点击输入框）</label><textarea id="input" rows="2" maxlength="8192" placeholder="要输入的文字"></textarea><button id="inputAction">输入并记录</button>
 <label for="assertText">可见文字断言</label><input id="assertText" maxlength="8192" placeholder="预期页面文字"><button id="assertTextAction">检查并记录</button>

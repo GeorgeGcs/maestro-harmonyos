@@ -7,18 +7,21 @@ export interface UiNode {
 }
 export interface Snapshot {
   snapshotId: string; width: number; height: number;
+  selectorPreviewVersion?: number;
   screenshot: { mimeType: 'image/png'; base64: string }; nodes: UiNode[];
 }
 export interface Connection {
   deviceId: string; appId: string; abilityName?: string; moduleName?: string; artifactsDir: string;
 }
+export const selectorSources = ['resource-id', 'text', 'hintText', 'accessibilityText'] as const;
+export type SelectorSource = typeof selectorSources[number];
 export type Action =
   | { type: 'launchApp' | 'back' }
-  | { type: 'tapOn'; snapshotId: string; nodeId: string }
+  | { type: 'tapOn'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource }
   | { type: 'tapOn'; snapshotId: string; point: { x: number; y: number } }
   | { type: 'inputText'; text: string }
   | { type: 'swipe'; direction: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'; duration: number }
-  | { type: 'assertVisible'; snapshotId: string; nodeId: string }
+  | { type: 'assertVisible'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource }
   | { type: 'assertVisible'; text: string }
   | { type: 'takeScreenshot'; name: string };
 export interface Transport {
@@ -77,7 +80,9 @@ export function validateAction(value: unknown, snapshot: Snapshot | null): Actio
   if (['tapOn', 'assertVisible'].includes(value.type)) {
     if (!snapshot || value.snapshotId !== snapshot.snapshotId) throw new Error('画面已过期，请刷新后重新选择控件。');
     if (string(value.nodeId, 300) && snapshot.nodes.some(node => node.nodeId === value.nodeId) &&
-        exactKeys('type', 'snapshotId', 'nodeId')) return value as Action;
+        (exactKeys('type', 'snapshotId', 'nodeId') ||
+         (snapshot.selectorPreviewVersion === 1 && selectorSources.includes(value.selectorSource as SelectorSource) &&
+          exactKeys('type', 'snapshotId', 'nodeId', 'selectorSource')))) return value as Action;
     if (value.type === 'tapOn' && object(value.point) && Object.keys(value.point).every(key => ['x', 'y'].includes(key)) &&
         Number.isInteger(value.point.x) && Number.isInteger(value.point.y) && (value.point.x as number) >= 0 &&
         (value.point.y as number) >= 0 && (value.point.x as number) < snapshot.width &&

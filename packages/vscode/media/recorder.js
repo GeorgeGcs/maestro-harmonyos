@@ -16,13 +16,15 @@
     paintSelection(); paintSelectorPreview(); buttons();
     if (node && state.snapshot) send('previewSelector', { snapshotId: state.snapshot.snapshotId, nodeId: node.nodeId });
   };
-  function label(node) { return node.resourceId || node.text || node.hintText || node.className || node.nodeId; }
+  function label(node) { return node.text || node.hintText || node.resourceId || node.accessibilityText || node.className || node.nodeId; }
   function buttons() {
     const ready = state.connected && !state.busy;
     element('connect').disabled = state.busy || state.connected;
     for (const id of ['disconnect', 'refresh', 'launch', 'back', 'inputAction', 'assertTextAction', 'swipe', 'screenshot']) element(id).disabled = !ready;
-    element('tap').disabled = !ready || !selectedNode || !state.snapshot;
-    element('assertNode').disabled = !ready || !selectedNode || !state.snapshot;
+    const canSelect = ready && selectedNode && state.snapshot &&
+      (state.snapshot.selectorPreviewVersion !== 1 || selectorPreview?.selected?.unique);
+    element('tap').disabled = !canSelect || selectedNode.enabled === false;
+    element('assertNode').disabled = !canSelect;
     element('coordinate').disabled = !ready || !selectedPoint || !state.snapshot;
     element('copySelector').disabled = !ready || !selectorPreview?.selected?.unique;
     for (const id of ['save', 'replay', 'clear']) element(id).disabled = state.busy || !state.stepCount;
@@ -115,17 +117,15 @@
     element('selectorPreview').hidden = !selectorPreview || !selectedNode;
     const list = element('selectorCandidates');
     list.replaceChildren();
-    if (selectorPreview && !selectorPreview.candidates.length) {
-      const item = document.createElement('li');
-      item.textContent = '当前控件没有可用的 ID 或文本。';
-      list.append(item);
-    }
+    element('selectorNote').textContent = selectorPreview?.note || '';
+    const fields = { 'resource-id': '控件 ID', text: '文字', hintText: '提示', accessibilityText: '无障碍文本' };
     for (const candidate of selectorPreview?.candidates || []) {
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'secondary';
-      button.textContent = `${candidate.yaml} · 控件树匹配 ${candidate.count} 项`;
+      const source = candidate.source ? fields[candidate.source] + ' · ' : '';
+      button.textContent = `${source}${candidate.yaml} · 控件树匹配 ${candidate.count} 项`;
       button.setAttribute('aria-pressed', String(candidate === selectorPreview.selected));
       button.addEventListener('click', () => {
         selectorPreview.selected = candidate;
@@ -152,8 +152,15 @@
   element('exportEvidence').addEventListener('click', () => send('exportEvidence'));
   element('launch').addEventListener('click', () => action({ type: 'launchApp' }));
   element('back').addEventListener('click', () => action({ type: 'back' }));
-  element('tap').addEventListener('click', () => { if (selectedNode && state.snapshot) action({ type: 'tapOn', snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId }); });
-  element('assertNode').addEventListener('click', () => { if (selectedNode && state.snapshot) action({ type: 'assertVisible', snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId }); });
+  function useSelection(type) {
+    if (!selectedNode || !state.snapshot || (type === 'tapOn' && selectedNode.enabled === false)) return;
+    const current = selectorPreview?.selected;
+    if (state.snapshot.selectorPreviewVersion === 1 && !current?.unique) return;
+    action({ type, snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId,
+      ...(current?.source ? { selectorSource: current.source } : {}) });
+  }
+  element('tap').addEventListener('click', () => useSelection('tapOn'));
+  element('assertNode').addEventListener('click', () => useSelection('assertVisible'));
   element('coordinate').addEventListener('click', () => { if (selectedPoint && state.snapshot) action({ type: 'tapOn', snapshotId: state.snapshot.snapshotId, point: selectedPoint }); });
   element('inputAction').addEventListener('click', () => action({ type: 'inputText', text: element('input').value }));
   element('assertTextAction').addEventListener('click', () => action({ type: 'assertVisible', text: element('assertText').value }));
@@ -163,7 +170,7 @@
     if (event.data?.type === 'selectorPreview') {
       const { snapshotId, nodeId, candidates } = event.data;
       if (snapshotId === state.snapshot?.snapshotId && nodeId === selectedNode?.nodeId) {
-        selectorPreview = { candidates, selected: candidates.find(candidate => candidate.unique) || candidates[0] };
+        selectorPreview = { candidates, note: event.data.note, selected: candidates.find(candidate => candidate.unique) || candidates[0] };
         paintSelection(); paintSelectorPreview(); buttons();
       }
       return;

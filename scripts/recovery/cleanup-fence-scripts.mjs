@@ -28,7 +28,10 @@ export function fenceScope(journal) {
   requireValue(Array.isArray(paths) && paths.length >= 1 && paths.length <= 512 && new Set(paths).size === paths.length &&
     paths.every(file => typeof file === 'string' && file.startsWith(journal.remoteRoot + '/files/') &&
       /^(?:layout-[0-9a-f-]{36}\.json|screen-[0-9a-f-]{36}\.png)$/.test(file.slice((journal.remoteRoot + '/files/').length))), 'Invalid fence resources.');
-  const matching = paths.filter(file => file.endsWith('.json') && [['rm', '-f', file], ['uitest', 'dumpLayout', '-p', file]].some(args => hash(JSON.stringify(args)) === pending[0].sha256));
+  const matching = paths.filter(file => file.endsWith('.json') && [
+    ['rm', '-f', file], ['uitest', 'dumpLayout', '-p', file],
+    ['uitest', 'dumpLayout', '-e', 'accessibility', '-p', file],
+  ].some(args => hash(JSON.stringify(args)) === pending[0].sha256));
   requireValue(matching.length === 1, 'The pending command is not one exact registered layout removal or export.');
   return { deviceId: journal.deviceId, ownerId: journal.ownerId, generation: journal.generation, remoteRoot: journal.remoteRoot,
     operationId: pending[0].id, operationSha256: pending[0].sha256, target: matching[0],
