@@ -38633,10 +38633,10 @@ index 8d26bd4..66f15f2 100644
    
 diff --git a/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt b/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt
 new file mode 100644
-index 0000000..100140e
+index 0000000..f369f6b
 --- /dev/null
 +++ b/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,269 @@
 +package maestro.harmonyos
 +
 +import com.fasterxml.jackson.databind.ObjectMapper
@@ -38676,6 +38676,8 @@ index 0000000..100140e
 +            assertThat(flow.device.tapCount).isEqualTo(3)
 +            assertThat(flow.device.launchedApps).containsExactly(APP_ID)
 +            assertThat(flow.device.stoppedApps).containsExactly(APP_ID)
++            assertThat(flow.device.combinedFocusQueries).isGreaterThan(0)
++            assertThat(flow.device.standaloneProcessQueries).isEqualTo(0)
 +            assertThat(flow.device.state).isEqualTo(SimulatedHarmonyOSDevice.State.RESULT)
 +            assertThat(flow.device.remoteFiles).isEmpty()
 +
@@ -39519,10 +39521,10 @@ index 0000000..99f1cb9
 +}
 diff --git a/maestro-test/src/test/kotlin/maestro/harmonyos/SimulatedHarmonyOSDevice.kt b/maestro-test/src/test/kotlin/maestro/harmonyos/SimulatedHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..2391095
+index 0000000..a3ae6ec
 --- /dev/null
 +++ b/maestro-test/src/test/kotlin/maestro/harmonyos/SimulatedHarmonyOSDevice.kt
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,299 @@
 +package maestro.harmonyos
 +
 +import com.fasterxml.jackson.databind.ObjectMapper
@@ -39549,6 +39551,10 @@ index 0000000..2391095
 +    var state = State.HOME
 +        private set
 +    var layoutCount = 0
++        private set
++    var combinedFocusQueries = 0
++        private set
++    var standaloneProcessQueries = 0
 +        private set
 +    var tapCount = 0
 +        private set
@@ -39601,17 +39607,27 @@ index 0000000..2391095
 +        }
 +    }
 +
++    private fun windowTable() = "WindowName DisplayId Pid WinId Type ZOrd [ x y w h ]\n" +
++        if (foregroundApp != null) "Fixture 0 123 12 1 102 [ 0 0 $WIDTH $HEIGHT ]\nFocus window: 12\n"
++        else "Focus window: -1\n"
++
++    private fun processTable() = "PID NAME\n" + (foregroundApp?.let { "123 $it\n" } ?: "")
++
 +    private fun execute(arguments: List<String>): HdcCommandResult = when {
++        arguments.size == 3 && arguments.take(2) == listOf("sh", "-c") -> {
++            // Model only the exact focus query. Never evaluate a device shell script on the host.
++            val match = FOCUS_QUERY.matchEntire(arguments[2]) ?: error("Unexpected device shell command")
++            combinedFocusQueries++
++            hostSuccess(windowTable() + "\n" + match.groupValues[1] + "\n" + processTable())
++        }
 +        arguments == listOf("hidumper", "-s", "DisplayManagerService", "-a", "-a") -> hostSuccess(
 +            "[SCREEN SESSION]\nDisplayId: 0\nactiveModes<id, W, H, RS>: 0, $WIDTH, $HEIGHT, 60\nRotation: 0\n",
 +        )
-+        arguments == listOf("hidumper", "-s", "WindowManagerService", "-a", "-a") -> hostSuccess(
-+            "WindowName DisplayId Pid WinId Type ZOrd [ x y w h ]\n" + if (foregroundApp != null) {
-+                "Fixture 0 123 12 1 102 [ 0 0 $WIDTH $HEIGHT ]\nFocus window: 12\n"
-+            } else "Focus window: -1\n",
-+        )
-+        arguments == listOf("ps", "-A", "-o", "PID,NAME") ->
-+            hostSuccess("PID NAME\n" + (foregroundApp?.let { "123 $it\n" } ?: ""))
++        arguments == listOf("hidumper", "-s", "WindowManagerService", "-a", "-a") -> hostSuccess(windowTable())
++        arguments == listOf("ps", "-A", "-o", "PID,NAME") -> {
++            standaloneProcessQueries++
++            hostSuccess(processTable())
++        }
 +        arguments == listOf("date", "+%s%3N") -> hostSuccess(System.currentTimeMillis().toString())
 +        arguments.take(2) == listOf("hisysevent", "-l") -> hostSuccess()
 +        arguments.take(2) == listOf("aa", "force-stop") -> {
@@ -39800,6 +39816,9 @@ index 0000000..2391095
 +    private fun hostSuccess(stdout: String = "") = HdcCommandResult(0, stdout, "")
 +
 +    companion object {
++        private val FOCUS_QUERY = Regex(
++            """hidumper -s WindowManagerService -a -a && printf '\\n(MAESTRO_FOCUS_[a-f0-9]{32})\\n' && ps -A -o PID,NAME""",
++        )
 +        const val DEVICE_ID = "simulated-harmonyos-device"
 +        const val WIDTH = 400
 +        const val HEIGHT = 800
