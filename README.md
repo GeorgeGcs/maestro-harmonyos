@@ -34,7 +34,7 @@ name: component-collection-ci-smoke
 | 已有自己的 YAML 或接入 CI | 独立 CLI `maestro-harmonyos-cli-v0.2.4-windows.zip` |
 | 在 VS Code 里录制、回放和排错 | 上面任选一份，再装同版 `maestro-harmonyos-recorder-0.2.4.vsix` |
 
-用 `SHA256SUMS` 核对下载文件，解压到新目录。以下命令在 **Windows 便携包的解压根目录**执行。准备 JDK 17，设置 `JAVA_HOME`。配套脚本还需要 Node.js 22.12+ 和 PowerShell 7。[安装与升级](docs/releases/0.2.4.md#附件与安装) · [环境配置](docs/setup.md) · [完整使用指南](docs/user-guide.md)
+用 `SHA256SUMS` 核对下载文件，解压到新目录。以下命令在 **Windows 便携包的解压根目录**执行。准备 JDK 17，设置 `JAVA_HOME`。配套脚本还需要 Node.js 22.12+ 和 PowerShell 7。[安装与升级](docs/releases/0.2.4.md#附件与安装) · [环境配置](docs/setup.md) · [完整使用指南](docs/user-guide.md) · [在线下载与离线核验](docs/release-verification.md)
 
 ### 不接设备，先检查语法
 
@@ -88,7 +88,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 | Flutter | 先看语义节点是否进入系统树 | [计数器](examples/frameworks/README.md#flutter-的语义标识和系统控件-id)的源代码 ID 没有出现在系统树里，改按唯一文字回放通过。手机上也曾用文字切换 My BMW 的「车型」和「热点」 |
 | React Native for OpenHarmony | 同名按钮可用唯一 ID 区分 | [两个按钮文字相同](examples/frameworks/README.md#rnoh-的-id-和文字)，`counter.add` 只命中一个，切换文案后仍能找到 |
 | ArkWeb 和 uni-app H5 | 系统节点可用文字或 ID。使用 `css:` 前需开启网页调试、转发端口并核对目标 WebView | [双 WebView](examples/arkweb-probe/README.md) 和[在独立 ArkWeb 宿主加载的 uni-app H5](examples/frameworks/web/README.md) |
-| uni-app x | 源码里的 ID 要到系统树中再核实 | v0.2.4 检查了鸿蒙 VDOM 编译产物和页面逻辑。[对照方法](examples/frameworks/README.md#uni-app-与-uni-app-x-分开验证) |
+| uni-app x | 先在系统树中查找源码 ID，未命中再看文字或输入提示 | [开发分支的鸿蒙 VDOM 样例](examples/frameworks/uni-app-x/README.md)中，10 个源码 ID 都没有进入系统树。在 API 22 模拟器上，按文字计数、切换文案、检查禁用前后结果和输入保存均通过 |
 | Canvas、自绘控件 | 没有可读节点时可按相对坐标操作，用页面变化或截图验证 | [限定区域、选择基准和比较差异](examples/visual-regression/README.md) |
 
 ## 从运行报告定位问题
@@ -98,6 +98,8 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 ![运行报告按 YAML 步骤列出操作回执、取树方式和耗时](docs/images/run-navigation.png)
 
 在 VS Code 中选择「导出证据包」，或用[命令行导出离线 HTML 和 JSON](docs/user-guide.md#离线查看运行证据)。查失败先看对应步骤有没有操作回执。若设备操作结果或清理状态为 `unknown`，先[核对原会话](docs/session-maintenance.md)，避免重复点击或提交。
+
+**文字对了，图标可能只剩一半。** [支付结果示例](examples/visual-regression/receipt/README.md)把状态区域裁成 770 × 245 像素。完整、裁切和恢复时，文字断言都能找到“支付成功”。图标被裁切后，匹配度降到 95.07%，截图断言在第 4 行报错。可以对照同一步的[基准图](examples/visual-regression/receipt/approved/status.png)、[实测图](examples/visual-regression/receipt/observed/actual.png)和[差异图](examples/visual-regression/receipt/observed/diff.png)。
 
 ## 改动后如何安排回归
 
@@ -119,6 +121,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
+| 开发分支与 v0.2.4 同机对照 | 两台 API 22 模拟器分担 5 条 Flow，旧版通过 13/20，开发版通过 18/20。共同通过的 13 对中，单批中位耗时从 98.859 秒降至 85.489 秒，缩短 **13.52%** | [5 条 Flow、并行准备、失败原因及逐批记录](docs/progress/2026-12-29-batches/README.md) |
 | 两台 API 22 模拟器分担 5 条 Flow | 20 批全部通过，单批中位数 **57.654 秒**，P95 为 59.391 秒。100 次用例执行，40 个会话全部释放 | [v0.2.3 便携包，含逐批记录](docs/progress/2026-12-27-v023-package.md) |
 | 同一台平板执行 HMOS 完整套件 | HDC 取树用时 9 分 33 秒，RPC 取树用时 6 分 03 秒。两次运行的 98 条步骤结果逐条一致 | [单组对照与 RPC 使用条件](docs/development-design.md#rpc-取树) |
 | 鸿蒙手机执行 HMOS 完整套件 | **20/20 首次通过**，共 4 小时 17 分 34 秒，单轮平均约 12 分 52 秒 | [手机固定版本记录](docs/progress/2026-11-05-hdc-cleanup.md#完整套件-20-轮) |
