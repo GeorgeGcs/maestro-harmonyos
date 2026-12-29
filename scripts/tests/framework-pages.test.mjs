@@ -30,6 +30,17 @@ test('count id and key once per node and distinguish missing, empty and populate
   assert.equal(report.labels['增加一次'].text, 0);
 });
 
+test('uni-app x probe distinguishes the input hint, source ID and saved value without exporting input', () => {
+  const app = screen(node({ key: 'reference', hint: '填写备注', text: 'private sample' }),
+    node({ text: '已保存 Maestro22' }));
+  const record = inspectLayout(app, bundle, 'uni-app-x');
+  assert.equal(record.ids.reference.nodes, 1);
+  assert.equal(record.labels['填写备注'].hint, 1);
+  assert.equal(record.labels['已保存 Maestro22'].text, 1);
+  assert.doesNotMatch(JSON.stringify(record), /private sample/);
+  assert.equal(inspectLayout(app, bundle, 'uni-app').ids.reference, undefined);
+});
+
 test('exclude a foreign window, nested foreign owner and unrelated page content', () => {
   const foreign = node({bundleName:'other.app'}, [node({id:'counter.add', text:'增加一次'})]);
   const app = screen(node({key:'counter.add', text:'增加一次'}), foreign, node({id:'View(3)@0x12345678', text:'not-exported'}));
@@ -71,13 +82,32 @@ test('sample sources retain their comparison groups and Flows remain bound to a 
     assert.match(template,/id="testButton" :disabled="!ready"/);
     assert.match(template,/id="loadingExample" :loading="true" :disabled="true"/);
   }
-  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','web/bound-document','web/bound-language']) {
+  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','uni-app-x/input','uni-app-x/change-text','uni-app-x/state-text','web/bound-document','web/bound-language']) {
     const flow = await get(file+'.yaml');
     assert.match(flow,/^appId: \$\{BUNDLE_ID\}/);
     assert.equal(flow.match(/- tapOn:/g)?.length, flow.match(/retryTapIfNoChange: false/g)?.length);
     assert.doesNotMatch(flow, /point:|clearState|replace:|sleep:/);
     if (file.startsWith('web/')) assert.doesNotMatch(flow, /launchApp/);
   }
+});
+
+test('uni-app x uses the actual label or input hint when the runtime only exposes numeric keys', async () => {
+  const report = inspectLayout(screen(
+    node({ type: 'CustomFrameNode', enabled: 'true' }, [node({ text: '切换可用性' })]),
+    node({ type: 'TextInput', id: '28', key: '28', hint: '填写备注' }),
+    node({ text: '已保存 无' }),
+  ), bundle, 'uni-app-x');
+  assert.equal(report.ids.reference.nodes, 0);
+  assert.equal(report.ids['counter.toggle'].nodes, 0);
+  assert.equal(report.labels['填写备注'].hint, 1);
+  assert.equal(report.labels['填写备注'].text, 0);
+  const note = await get('uni-app-x/input.yaml');
+  assert.match(note, /text: "填写备注"[\s\S]+inputText: "Maestro22"[\s\S]+assertVisible: "已保存 Maestro22"/);
+  const title = await get('uni-app-x/change-text.yaml');
+  assert.match(title, /text: "切换文案"[\s\S]+text: "Add once"[\s\S]+assertVisible: "计数 2"/);
+  const state = await get('uni-app-x/state-text.yaml');
+  assert.match(state, /text: "提交"[\s\S]+assertVisible: "计数 0"[\s\S]+text: "提交"[\s\S]+assertVisible: "计数 1"/);
+  for (const flow of [note, title, state]) assert.doesNotMatch(flow, /^\s*(?:id|enabled):/m);
 });
 
 test('uni H5 counter labels belong to a nested element, click targets stay on the buttons', async () => {

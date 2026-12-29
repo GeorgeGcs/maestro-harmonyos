@@ -85,9 +85,9 @@ API 22 模拟器中，`counter.add` 在 UITest 的 `id` 和 `key` 上各命中 0
 ### uni-app 与 uni-app x 分开验证
 
 - uni-app 用 Vue 3 工程编译出 `app-harmony` 资源和 H5 包。用本仓库的[独立 ArkWeb 测试页](web/README.md)加载 H5，API 22 模拟器上两条 CSS 用例依次通过。计数 0 → 1 用时 15.593 秒，文案切换和计数 1 → 2 用时 21.458 秒。两次均确认会话释放。没有把 DCloud 的 `app-harmony` 资源打成原生宿主 HAP。
-- uni-app x 使用 DCloud 5.38 编译器的 VDOM 模式和 Vue 3.4.21，编译本例 `index.uvue`，检查产物中的 7 个 ID、文案切换、加载和禁用状态。对禁用按钮直接调用事件处理函数，计数仍为 2，重新启用再调用变为 3。这验证了方法里的判断，设备侧仍需用 [button-state.yaml](flows/button-state.yaml) 检查真实控件树。
+- uni-app x 使用 [UTS 页面](uni-app-x/pages/index/index.uvue)编译鸿蒙 VDOM 产物，打包进 DCloud 的鸿蒙宿主，安装到 API 22 模拟器。四条 Flow 分别核对计数、文案切换、禁用期间的点击结果和输入保存。[实测记录与可运行命令](uni-app-x/README.md)
 
-要复核 uni-app x，使用自己的 uni-app x 工程编译本页，选择鸿蒙 VDOM 构建。在仓库根目录执行以下命令。脚本会加载项目中的 Vue 和编译出的 JavaScript，只应传入自己构建的可信产物。路径按本地输出替换。
+要复核 uni-app x，使用自己的 uni-app x 工程编译本页，选择鸿蒙 VDOM 构建。在仓库根目录执行以下命令。脚本会加载项目中的 Vue 和编译出的 JavaScript，只应传入自己构建的可信产物。它能检查 10 个源码标识和事件处理函数。是否能在系统树按这些标识定位，还要单独用设备布局验证。路径按本地输出替换。
 
 ```sh
 node examples/frameworks/uni-app-x/check-vdom.mjs /path/to/app-harmony/assets/pages/index/index.js

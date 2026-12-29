@@ -7,15 +7,19 @@
     <button id="testButton" :disabled="!ready" @click="submit">提交</button>
     <button id="loadingExample" :loading="true" :disabled="true">加载示例</button>
     <button id="disabledExample" :disabled="true">禁用示例</button>
+    <input id="reference" v-model="reference" placeholder="填写备注" class="note" />
+    <button id="confirmNote" @click="confirmNote">保存备注</button>
+    <text id="savedNote">{{ '已保存 ' + savedNote }}</text>
   </view>
 </template>
 
 <script lang="uts">
 export default {
   data() {
-    return { count: 0, ready: true, english: false }
+    return { count: 0, ready: true, english: false, reference: '', savedNote: '无' }
   },
   methods: {
+    confirmNote() { this.savedNote = this.reference },
     increment() { this.count += 1 },
     toggleCaption() { this.english = !this.english },
     toggleReady() { this.ready = !this.ready },
@@ -29,5 +33,10 @@ export default {
 <style>
 .counter {
   padding: 24px;
+}
+.note {
+  height: 46px;
+  background-color: #f2f4f7;
+  padding-left: 12px;
 }
 </style>

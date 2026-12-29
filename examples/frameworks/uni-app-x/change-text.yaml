@@ -1,0 +1,20 @@
+appId: ${BUNDLE_ID}
+name: uni-app-x-caption
+---
+- launchApp
+- assertVisible: "计数 0"
+- tapOn:
+    text: "增加一次"
+    retryTapIfNoChange: false
+- assertVisible: "计数 1"
+- tapOn:
+    text: "切换文案"
+    retryTapIfNoChange: false
+- assertVisible: "Add once"
+- assertNotVisible: "增加一次"
+- tapOn:
+    text: "Add once"
+    retryTapIfNoChange: false
+- assertVisible: "计数 2"
+- assertNotVisible: "计数 1"
+- takeScreenshot: uni-app-x-caption

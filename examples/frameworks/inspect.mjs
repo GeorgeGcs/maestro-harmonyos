@@ -13,7 +13,11 @@ const buttons = { ids: ['testButton', 'disabledExample', 'loadingExample'], labe
 const controls = {
   flutter: { ids: ['counter.keyOnly'], labels: ['加一'] },
   rnoh: { ids: [...rows.ids, 'counter.nativeFallback'], labels: [...rows.labels, '语义计数', '操作说明'] },
-  'uni-app': buttons, 'uni-app-x': buttons,
+  'uni-app': buttons,
+  'uni-app-x': {
+    ids: [...buttons.ids, 'counter.toggle', 'reference', 'confirmNote', 'savedNote'],
+    labels: [...buttons.labels, '填写备注', '保存备注', '已保存 无', '已保存 Maestro22'],
+  },
   reference: { ids: [...rows.ids, 'counter.disabled', 'testButton'], labels: [...rows.labels, '提交', '语义计数'] },
 };
 const own = (o, k) => Object.hasOwn(o, k);

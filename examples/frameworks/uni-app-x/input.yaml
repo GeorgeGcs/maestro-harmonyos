@@ -1,0 +1,17 @@
+appId: ${BUNDLE_ID}
+name: uni-app-x-note
+---
+- stopApp
+- launchApp
+- assertVisible: "已保存 无"
+- tapOn:
+    text: "填写备注"
+    retryTapIfNoChange: false
+- inputText: "Maestro22"
+- hideKeyboard
+- tapOn:
+    text: "保存备注"
+    retryTapIfNoChange: false
+- assertVisible: "已保存 Maestro22"
+- assertNotVisible: "已保存 无"
+- takeScreenshot: uni-app-x-note
