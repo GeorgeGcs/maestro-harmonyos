@@ -2136,10 +2136,10 @@ index 0000000..8a9184f
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt
 new file mode 100644
-index 0000000..96fbd3c
+index 0000000..ce48eae
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,483 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -2385,6 +2385,27 @@ index 0000000..96fbd3c
 +        require(stepId == null || entries.any { it["stepId"] == stepId && it["error"] != null })
 +        data["failedStepId"] = stepId
 +        persist()
++    }
++
++    // The start checkpoint stays durable before dispatch. Publish the outcome and
++    // its immutable transport attachment together, in a single new revision.
++    @Synchronized internal fun finishPassedStep(stepId: String, transport: List<String>) {
++        if (transport.isEmpty()) return finishStep(stepId, "passed")
++        val entry = entries.first { it["stepId"] == stepId }
++        require(entry["status"] == "unknown" && entry["error"] == null && UUID.fromString(stepId).toString() == stepId)
++        val file = directory.resolve("transport-$stepId.log")
++        val attachment = try {
++            Files.write(file, transport, StandardOpenOption.CREATE_NEW)
++            val digest = sha256(Files.readAllBytes(file))
++            mapOf("kind" to "log", "state" to "available", "path" to relative(file), "sha256" to digest,
++                "capturedAt" to Instant.now().toString(), "phase" to "after", "error" to null)
++        } catch (error: java.io.IOException) {
++            // Never claim an existing or partially written file as evidence for this step.
++            mapOf("kind" to "log", "state" to "capture_failed", "path" to null, "sha256" to null,
++                "capturedAt" to null, "phase" to "after", "error" to HarmonyOsAgentProtocol.error(error).toMap())
++        }
++        entry["status"] = "passed"
++        appendEvidence(stepId, attachment)
 +    }
 +
 +    @Synchronized fun finishStep(stepId: String, status: String, error: AgentError? = null) {
@@ -4104,10 +4125,10 @@ index 0000000..6a6a7c2
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
 new file mode 100644
-index 0000000..fdbb07b
+index 0000000..4b9af82
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,497 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -4329,9 +4350,9 @@ index 0000000..fdbb07b
 +            startedAt: Long, finishedAt: Long, event: ExecutionEvent) {
 +            // Capture the existing identity before the legacy callback removes its active entry.
 +            val id = steps[context.executionSequence]
-+            try { onCommandFinished(cmd, outcome, startedAt, finishedAt) }
++            try { finishCommand(cmd, outcome, event.transport) }
 +            finally {
-+                recordTransport(id, event)
++                if (outcome != CommandOutcome.Completed) recordTransport(id, event)
 +                observeTrace { retryTrace.stepFinished(checkNotNull(id), context, outcome.javaClass.simpleName,
 +                    (outcome as? CommandOutcome.Failed)?.error, event) }
 +            }
@@ -4362,10 +4383,13 @@ index 0000000..fdbb07b
 +            steps[sequenceNumber] = checkNotNull(active[cmd]?.lastOrNull()) { "Command was not durably registered before dispatch." }
 +        }
 +
-+        override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) = observe {
++        override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) =
++            finishCommand(cmd, outcome, emptyList())
++
++        private fun finishCommand(cmd: MaestroCommand, outcome: CommandOutcome, transport: List<String>) = observe {
 +            val id = active[cmd]?.removeLastOrNull() ?: return@observe
 +            when (outcome) {
-+                CommandOutcome.Completed -> attempt.finishStep(id, "passed")
++                CommandOutcome.Completed -> attempt.finishPassedStep(id, transport)
 +                CommandOutcome.Skipped, CommandOutcome.Warned -> attempt.finishStep(id, "skipped")
 +                is CommandOutcome.Failed -> {
 +                    failure = outcome.error
@@ -10521,10 +10545,10 @@ index 0000000..a66ed4d
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
 new file mode 100644
-index 0000000..605c006
+index 0000000..aeb07fe
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,457 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -10553,6 +10577,77 @@ index 0000000..605c006
 +class HarmonyOsAgentAttemptStoreTest {
 +    @TempDir lateinit var root: Path
 +    private val mapper = jacksonObjectMapper()
++
++    @Test fun `successful command and transport share one revision after the durable start checkpoint`() {
++        val attempt = register()
++        val id = attempt.startStep("flow.yaml", 0, "TapCommand", true)
++        fun state() = mapper.readTree(attempt.directory.resolve("state.json").toFile())
++        val before = state()
++        assertThat(before["result"]["data"]["effects"].asText()).isEqualTo("possible")
++        assertThat(before["evidence"]["data"]["entries"][0]["status"].asText()).isEqualTo("unknown")
++        val events = listOf("step=1 input=1 kind=INPUT_TAP hdc=requested", "step=1 input=1 kind=INPUT_TAP receipt=confirmed")
++        attempt.finishPassedStep(id, events)
++        val after = state()
++        val revision = before["evidence"]["revision"].asLong() + 1
++        assertThat(after["result"]["revision"].asLong()).isEqualTo(revision)
++        assertThat(after["evidence"]["revision"].asLong()).isEqualTo(revision)
++        val entry = after["evidence"]["data"]["entries"][0]
++        assertThat(entry["status"].asText()).isEqualTo("passed")
++        val attachment = entry["evidence"].single()
++        val file = attempt.directory.resolve("transport-$id.log")
++        assertThat(attachment["path"].asText()).isEqualTo(file.fileName.toString())
++        assertThat(Files.readAllLines(file)).isEqualTo(events)
++        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))
++        assertThat(attachment["sha256"].asText()).isEqualTo(java.util.HexFormat.of().formatHex(hash))
++        attempt.finishSuccess()
++    }
++
++    @Test fun `executor loss around transport publication never invents a receipt or permits replay`() {
++        val publication = listOf("state.json", "evidence-index.json", "result.json", "agent-manifest.json")
++        for (published in 0..publication.size) {
++            val run = uuid()
++            val id = uuid()
++            val attempt = register(run, id)
++            val step = attempt.startStep("flow.yaml", 3, "TapCommand", true)
++            val before = publication.associateWith { Files.readAllBytes(attempt.directory.resolve(it)) }
++            attempt.finishPassedStep(step, listOf("step=1 input=1 kind=INPUT_TAP receipt=confirmed"))
++            attempt.closeOwner()
++            // Reconstruct each possible on-disk cut after the log was written. A reader
++            // must use only the committed checkpoint, never an orphaned log or index.
++            publication.drop(published).forEach { Files.write(attempt.directory.resolve(it), before.getValue(it)) }
++            val store = HarmonyOsAgentAttemptStore(root)
++            val recovered = json(store.result(run, id))
++            assertThat(recovered["data"]["status"].asText()).isEqualTo("unknown")
++            assertThat(recovered["data"]["error"]["code"].asText()).isEqualTo("EXECUTOR_LOST")
++            assertThat(recovered["data"]["effects"].asText()).isEqualTo("possible")
++            assertThat(recovered["data"]["cleanup"]["state"].asText()).isEqualTo("unknown")
++            val evidence = json(store.evidence(run, id))
++            assertThat(evidence["revision"].asLong()).isEqualTo(recovered["revision"].asLong())
++            val records = evidence["data"]["entries"]
++            assertThat(records.size()).isEqualTo(2)
++            val interruption = records.single { it["stepId"].isNull }
++            assertThat(interruption["error"]["code"].asText()).isEqualTo("EXECUTOR_LOST")
++            val entry = records.single { it["stepId"].asText() == step }
++            assertThat(entry["stepId"].asText()).isEqualTo(step)
++            assertThat(entry["status"].asText()).isEqualTo(if (published == 0) "unknown" else "passed")
++            assertThat(entry["evidence"].size()).isEqualTo(if (published == 0) 0 else 1)
++            assertThat(assertThrows<AgentProtocolException> { register(run, id) }.error.code)
++                .isEqualTo("ATTEMPT_ALREADY_EXISTS")
++        }
++    }
++
++    @Test fun `an occupied transport path preserves the original and records missing proof`() {
++        val attempt = register()
++        val step = attempt.startStep("flow.yaml", 0, "TapCommand", true)
++        val file = attempt.directory.resolve("transport-$step.log")
++        Files.writeString(file, "foreign evidence")
++        attempt.finishPassedStep(step, listOf("do not overwrite"))
++        val entry = json(attempt.evidence())["data"]["entries"][0]
++        assertThat(entry["evidence"].single()["state"].asText()).isEqualTo("capture_failed")
++        assertThat(entry["evidence"].single()["path"].isNull).isTrue()
++        assertThat(Files.readString(file)).isEqualTo("foreign evidence")
++        attempt.finishSuccess()
++    }
 +
 +    @Test fun `native junit is hashed in the finalized artifact manifest`() {
 +        val attempt = register()
@@ -19024,10 +19119,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..14885a3
+index 0000000..444662f
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,798 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -19054,6 +19149,7 @@ index 0000000..14885a3
 +import maestro.harmonyos.driver.HarmonyOSHap
 +import maestro.harmonyos.driver.HarmonyOSHostFrameRecording
 +import maestro.harmonyos.driver.HarmonyOSScreenFrame
++import maestro.harmonyos.driver.StepTransport
 +import maestro.harmonyos.driver.HarmonyOSWebCheck
 +import maestro.harmonyos.driver.HdcHarmonyOSDevice
 +import maestro.harmonyos.driver.requireIdentifier
@@ -19194,13 +19290,14 @@ index 0000000..14885a3
 +        launchArguments.forEach { (key, value) ->
 +            arguments += HarmonyOSCommandInputs.launchArgument(key, value)
 +        }
++        val dispatch = System.nanoTime()
 +        aa(arguments, "start ability successfully.")
-+        awaitAppFocus(appId, if (launchArguments.isEmpty()) arguments else null)
++        val dispatched = System.nanoTime()
++        awaitAppFocus(appId, if (launchArguments.isEmpty()) arguments else null, dispatched, dispatched - dispatch)
 +        activeAppId = appId
 +    }
 +
-+    private fun awaitAppFocus(appId: String, reactivation: List<String>?) {
-+        val started = System.nanoTime()
++    private fun awaitAppFocus(appId: String, reactivation: List<String>?, started: Long, dispatchNanos: Long) {
 +        val wait = minOf(config.commandTimeout, Duration.ofSeconds(12)).toNanos()
 +        val deadline = started + wait
 +        var lastFocused: Boolean? = null
@@ -19208,6 +19305,14 @@ index 0000000..14885a3
 +        var readErrors = 0
 +        var observed = 0
 +        var reactivated = false
++        var firstFocusedMs: Long? = null
++        fun report(stable: Boolean) {
++            StepTransport.active()?.record(
++                "launch=focus dispatchMs=${dispatchNanos / 1_000_000} firstFocusMs=${firstFocusedMs ?: "missing"} " +
++                    "waitMs=${(System.nanoTime() - started) / 1_000_000} samples=$observed timeouts=$timeouts " +
++                    "readErrors=$readErrors reactivated=$reactivated stable=$stable",
++            )
++        }
 +
 +        fun pollUntil(until: Long): Boolean {
 +            while (true) {
@@ -19233,7 +19338,11 @@ index 0000000..14885a3
 +                    }
 +                }
 +                if (focused != null) observed++
-+                if (focused == true && lastFocused == true) return true
++                if (focused == true && firstFocusedMs == null) firstFocusedMs = (System.nanoTime() - started) / 1_000_000
++                if (focused == true && lastFocused == true) {
++                    report(true)
++                    return true
++                }
 +                lastFocused = focused
 +                if (!pause(probeDeadline)) return false
 +            }
@@ -19251,6 +19360,7 @@ index 0000000..14885a3
 +            }
 +        }
 +        if (pollUntil(deadline)) return
++        report(false)
 +        val reason = if (lastFocused == false) {
 +            "Application $appId did not acquire window focus after aa start."
 +        } else {
@@ -21394,10 +21504,10 @@ index 0000000..35a28d5
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..a0ed828
+index 0000000..2675087
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,774 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.Point
@@ -21435,6 +21545,12 @@ index 0000000..a0ed828
 +    cause: Throwable? = null,
 +) : HdcException("$message\n${stdout.trim()}\n${stderr.trim()}".trim(), cause)
 +
++// A fallback dump needs its share of the deadline only if it can actually run.
++// Strict mode allows one bounded read, never a second UI action or a fresh deadline.
++internal fun layoutReadBudget(remaining: Duration, required: Boolean): Duration =
++    if (required) minOf(remaining, Duration.ofSeconds(4))
++    else minOf(remaining.dividedBy(2), Duration.ofSeconds(2))
++
 +/**
 + * UITest command reference:
 + * https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/server/server_main.cpp
@@ -21457,15 +21573,22 @@ index 0000000..a0ed828
 +    internal fun hasUnconfirmedWork(): Boolean = hdc.hasUnconfirmedWork()
 +
 +    internal fun logLayoutBackend() {
-+        logger.info("HarmonyOS layout backend={} reason={}", if (layoutChannel == null) "hdc" else "rpc", layoutReason)
++        val backend = when {
++            layoutChannel != null -> "rpc"
++            requireLayoutRpc -> "unavailable"
++            else -> "hdc"
++        }
++        logger.info("HarmonyOS layout backend={} reason={}", backend, layoutReason)
 +    }
 +    private var displayRpcUnsupported = false
 +    private var reportedArkWebSource: String? = null
 +    private val arkWeb = arkWebPort?.let { ArkWebLoopback(it, arkWebTarget) }
 +    private var arkWebWindow: String? = null
 +    private var verifiedArkWebLayout: VerifiedArkWebLayout? = null
++    private var splitFocusQueries = false
 +
 +    override fun disconnect() {
++        splitFocusQueries = false
 +        rpcMissingAccessibility = false
 +        layoutChannel?.close()
 +        layoutChannel = null
@@ -21502,11 +21625,44 @@ index 0000000..a0ed828
 +
 +    override fun hasAppFocus(appId: String, timeout: Duration): Boolean {
 +        val deadline = System.nanoTime() + timeout.toNanos()
-+        val windows = diagnostic(listOf("hidumper", "-s", "WindowManagerService", "-a", "-a"), timeout)
-+        val pid = HarmonyOSWindowState(windows).focusedPid() ?: return false
++        // Read both tables in order in one HDC round trip. No user input is interpolated.
++        // Each sample has its own delimiter and exit status. Never reuse a PID across polls.
++        if (!splitFocusQueries) {
++            val separator = "MAESTRO_FOCUS_" + UUID.randomUUID().toString().replace("-", "")
++            val query = "hidumper -s WindowManagerService -a -a && printf '\\n$separator\\n' && ps -A -o PID,NAME"
++            val output = try {
++                executeWithReceipt(listOf("sh", "-c", query), timeout, true, HdcCommandCategory.SERVICE_QUERY)
++            } catch (error: HarmonyOSCommandException) {
++                // Only a confirmed rejection of the compound query permits the compatibility path.
++                if (error.remoteExitCode == null || error.remoteExitCode == 0 || hasUnconfirmedWork()) throw error
++                null
++            }
++            if (output != null) {
++                val parts = output.split("\n$separator\n", limit = 3)
++                if (parts.size == 2) return focusMatches(appId, parts[0], parts[1])
++                if (parts.size > 2) throw HarmonyOSWindowFormatException("Ambiguous focus inventory.")
++            }
++            splitFocusQueries = true
++            StepTransport.active()?.record("focus=separate_queries")
++        }
++        val windows = diagnostic(listOf("hidumper", "-s", "WindowManagerService", "-a", "-a"), remainingBudget(deadline, timeout))
 +        val processes = diagnostic(listOf("ps", "-A", "-o", "PID,NAME"), remainingBudget(deadline, timeout))
-+        return processes.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
-+            .any { it.size == 2 && it[0] == pid && (it[1] == appId || it[1].startsWith("$appId:")) }
++        return focusMatches(appId, windows, processes)
++    }
++
++    private fun focusMatches(appId: String, windows: String, processes: String): Boolean {
++        val pid = HarmonyOSWindowState(windows).focusedPid() ?: return false
++        val whitespace = Regex("\\s+")
++        val lines = processes.trim().lineSequence()
++        if (lines.first().trim().split(whitespace) != listOf("PID", "NAME")) {
++            throw HarmonyOSWindowFormatException("Cannot verify foreground process table.")
++        }
++        val owners = lines.drop(1).map { it.trim().split(whitespace, limit = 2) }.filter { it[0] == pid }.toList()
++        if (owners.size > 1 || owners.any { it.size != 2 }) {
++            throw HarmonyOSWindowFormatException("Ambiguous foreground process owner.")
++        }
++        val owner = owners.singleOrNull()?.get(1) ?: return false
++        return owner == appId || owner.startsWith("$appId:")
 +    }
 +
 +    override fun keyboardVisible(timeout: Duration): Boolean =
@@ -21786,7 +21942,7 @@ index 0000000..a0ed828
 +        val query = trace?.query()
 +        var route = if (rpcMissingAccessibility) "rpc_missing_accessibility" else "direct"
 +        layoutChannel?.takeUnless { rpcMissingAccessibility }?.let { channel ->
-+            val rpcBudget = minOf(timeout.dividedBy(2), Duration.ofSeconds(2))
++            val rpcBudget = layoutReadBudget(remainingBudget(deadline, timeout), requireLayoutRpc)
 +            if (rpcBudget >= Duration.ofMillis(1)) {
 +                try {
 +                    val tree = channel.snapshot(rpcBudget)
@@ -21802,6 +21958,9 @@ index 0000000..a0ed828
 +                    trace?.record("layout=$query rpc=missing_accessibility")
 +                    return@let
 +                } catch (error: HdcException) {
++                    if (error is HdcTimeoutException) {
++                        logger.info("UITest layout read timed out budgetMs={} required={}", rpcBudget.toMillis(), requireLayoutRpc)
++                    }
 +                    disableLayoutRpc(channel, error)
 +                } catch (error: UitestLayoutException) {
 +                    disableLayoutRpc(channel, error)
@@ -21947,6 +22106,7 @@ index 0000000..a0ed828
 +    private fun diagnostic(arguments: List<String>, timeout: Duration): String = executeWithReceipt(arguments, timeout, true)
 +
 +    private fun executeWithReceipt(arguments: List<String>, timeout: Duration, readOnly: Boolean,
++                                   category: HdcCommandCategory = HdcCommandCategory.shell(arguments),
 +                                   onStatus: ((String) -> Unit)? = null): String {
 +        checkInterrupted()
 +        require(arguments.isNotEmpty()) { "A device command is required" }
@@ -21959,7 +22119,6 @@ index 0000000..a0ed828
 +            "; __maestro_status=\$?; printf '\\n${marker}%s\\n' \"\$__maestro_status\"; exit \"\$__maestro_status\""
 +        var transportFailure: HdcCommandException? = null
 +        val result = try {
-+            val category = HdcCommandCategory.shell(arguments)
 +            if (readOnly) hdc.shellDiagnostic(deviceId, script, timeout, category)
 +            else hdc.shellFinite(deviceId, listOf("sh", "-c", script), timeout, HdcClient.finiteCommand(arguments), category)
 +        } catch (error: HdcCommandException) {
@@ -23494,10 +23653,10 @@ index 0000000..c67676f
 +    RuntimeException("Recording resource $recordingId requires recovery; original execution error is retained.")
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt
 new file mode 100644
-index 0000000..c9acf09
+index 0000000..daf2813
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HarmonyOSRecoveryJournal.kt
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,666 @@
 +package maestro.harmonyos.hdc
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -23861,24 +24020,32 @@ index 0000000..c9acf09
 +            }
 +            if (changed) persist()
 +        }
-+        refreshHostCalls()
-+        // A finite HDC client may finish just before its console child exits. Recheck only
-+        // identities already in the durable journal, within the existing cleanup budget.
-+        // Missing identities and processes that remain alive still require explicit recovery.
-+        val hostDeadline = minOf(deadline, System.nanoTime() + hostProcessGrace.toNanos())
-+        while (state.hostCalls.any { !it.stopped } &&
-+            state.hostCalls.none { !it.stopped && it.processes.isEmpty() } && System.nanoTime() < hostDeadline) {
-+            val waitNanos = minOf(hostDeadline - System.nanoTime(), 50_000_000L)
-+            if (waitNanos <= 0) break
-+            try {
-+                java.util.concurrent.TimeUnit.NANOSECONDS.sleep(waitNanos)
-+            } catch (error: InterruptedException) {
-+                Thread.currentThread().interrupt()
-+                return report(listOf(RecoveryIssue("RECOVERY_INTERRUPTED", "Native process confirmation was interrupted.")))
-+            }
++        // Cleanup runs HDC too. A console child can still be exiting after the last
++        // successful cleanup response. Share a single wait allowance between both
++        // checks and never extend the overall recovery deadline or signal a process.
++        var graceLeft = hostProcessGrace.toNanos()
++        fun confirmHostCalls(): Boolean {
++            if (state.hostCalls.all { it.stopped }) return true
++            val started = System.nanoTime()
++            val hostDeadline = minOf(deadline, started + graceLeft)
 +            refreshHostCalls()
++            while (state.hostCalls.any { !it.stopped }) {
++                if (state.hostCalls.any { !it.stopped && it.processes.isEmpty() }) return false
++                val waitNanos = minOf(hostDeadline - System.nanoTime(), 50_000_000L)
++                if (waitNanos <= 0) return false
++                try {
++                    java.util.concurrent.TimeUnit.NANOSECONDS.sleep(waitNanos)
++                } catch (error: InterruptedException) {
++                    Thread.currentThread().interrupt()
++                    problems += RecoveryIssue("RECOVERY_INTERRUPTED", "Native process confirmation was interrupted.")
++                    return false
++                }
++                refreshHostCalls()
++            }
++            graceLeft = (graceLeft - (System.nanoTime() - started)).coerceAtLeast(0L)
++            return true
 +        }
-+        if (state.hostCalls.any { !it.stopped }) return report()
++        if (!confirmHostCalls()) return report(problems)
 +        if (cleanupForward) state.layoutForward?.let { forward ->
 +            try {
 +                hdc.recoverUitestLayoutForward(this, forward, ::remaining)
@@ -23972,6 +24139,7 @@ index 0000000..c9acf09
 +            if (error is InterruptedException) Thread.currentThread().interrupt()
 +            problems += RecoveryIssue("RECOVERY_QUERY_FAILED", error.message ?: error.javaClass.simpleName)
 +        }
++        if (problems.isEmpty()) confirmHostCalls()
 +        return report(problems)
 +    }
 +
@@ -24379,10 +24547,10 @@ index 0000000..3f4e734
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
 new file mode 100644
-index 0000000..83b8745
+index 0000000..d112623
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcClient.kt
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,454 @@
 +package maestro.harmonyos.hdc
 +
 +import java.nio.file.Path
@@ -24508,26 +24676,30 @@ index 0000000..83b8745
 +
 +    internal data class LayoutForward(val port: Int?, val reason: String)
 +
-+    /** Uses a running UITest service; creating a transport never starts or replaces a device daemon. */
++    /**
++     * Use the existing UITest service. Bound discovery, a single forward creation and
++     * the confirming inventory separately. A slow read must not leave just a few
++     * milliseconds for a command that can create a rule before its reply arrives.
++     */
 +    internal fun openAutomaticUitestLayoutForward(
-+        deviceId: String, timeout: Duration, leases: String? = System.getenv(EmulatorUitestLease.VARIABLE),
++        deviceId: String, phaseTimeout: Duration, leases: String? = System.getenv(EmulatorUitestLease.VARIABLE),
 +    ): LayoutForward {
 +        validateDeviceId(deviceId)
 +        val journal = recoveryJournal ?: return LayoutForward(null, "session_ownership_unavailable")
 +        check(journal.deviceId == deviceId) { "UITest forward does not match the session target." }
-+        val deadline = System.nanoTime() + timeout.toNanos()
-+        fun remaining(): Duration {
-+            val nanos = deadline - System.nanoTime()
-+            if (nanos <= 0) throw HdcTimeoutException(timeout)
++        val discoveryDeadline = System.nanoTime() + phaseTimeout.toNanos()
++        fun discoveryRemaining(): Duration {
++            val nanos = discoveryDeadline - System.nanoTime()
++            if (nanos <= 0) throw HdcTimeoutException(phaseTimeout)
 +            return Duration.ofNanos(nanos)
 +        }
 +        val lease = EmulatorUitestLease.find(deviceId, leases)
 +        val endpoint = if (lease != null) EmulatorUitestLease.ENDPOINT else UITEST_ENDPOINT
 +        if (lease != null) {
-+            val proof = execute(listOf("-t", deviceId, "shell", lease.observation), remaining(),
++            val proof = execute(listOf("-t", deviceId, "shell", lease.observation), discoveryRemaining(),
 +                category = HdcCommandCategory.SERVICE_QUERY)
 +            if (proof.stderr.isNotBlank() || !lease.matches(proof.stdout)) return LayoutForward(null, "emulator_lease_unverified")
-+        } else when (probeUitestLayoutListener(deviceId, remaining())) {
++        } else when (probeUitestLayoutListener(deviceId, discoveryRemaining())) {
 +            false -> return LayoutForward(null, "listener_missing")
 +            null -> return LayoutForward(null, "listener_unknown")
 +            true -> Unit
@@ -24537,15 +24709,17 @@ index 0000000..83b8745
 +        } catch (error: java.io.IOException) {
 +            throw HdcException("No loopback port could be allocated for UITest.", error)
 +        }
-+        if (portRows(listForwards(remaining()), port).isNotEmpty()) return LayoutForward(null, "host_port_in_use")
++        if (portRows(listForwards(discoveryRemaining()), port).isNotEmpty()) return LayoutForward(null, "host_port_in_use")
++        discoveryRemaining() // An expired probe must never give permission to create a rule.
++        if (Thread.currentThread().isInterrupted) throw InterruptedException("UITest forward preparation was interrupted.")
 +        journal.registerLayoutForward(port, emulator = lease != null)
-+        val created = execute(listOf("-t", deviceId, "fport", "tcp:$port", endpoint), remaining(), trackHost = true,
++        val created = execute(listOf("-t", deviceId, "fport", "tcp:$port", endpoint), phaseTimeout, trackHost = true,
 +            category = HdcCommandCategory.LAYOUT_FORWARD_CREATE)
 +        if (created.stderr.isNotBlank() || created.stdout.trim().removeSuffix(".") != "Forwardport result:OK") {
 +            throw HdcException("HDC did not confirm creation of the UITest forward.")
 +        }
 +        journal.confirmLayoutForward(port)
-+        if (!matchesForward(listForwards(remaining()), deviceId, port, endpoint)) return LayoutForward(null, "forward_unverified")
++        if (!matchesForward(listForwards(phaseTimeout), deviceId, port, endpoint)) return LayoutForward(null, "forward_unverified")
 +        return LayoutForward(port, if (lease != null) "automatic_emulator_forward" else "automatic_forward")
 +    }
 +
@@ -29346,10 +29520,10 @@ index 0000000..ba4499a
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HdcHarmonyOSDeviceTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HdcHarmonyOSDeviceTest.kt
 new file mode 100644
-index 0000000..2a27d1d
+index 0000000..c5450ae
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HdcHarmonyOSDeviceTest.kt
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,505 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -29493,6 +29667,31 @@ index 0000000..2a27d1d
 +        device.screenshot(TIMEOUT)
 +        assertThat(commands.any { "screenCap" in it }).isTrue()
 +        assertThat(commands.any { "snapshot_display" in it }).isFalse()
++    }
++
++    @Test
++    fun `focus uses one fresh sample per poll and rejects conflicting owners`() {
++        var calls = 0
++        var table = "PID NAME\n20165 org.example.demo"
++        val device = device { command, _ ->
++            calls++
++            val separator = Regex("MAESTRO_FOCUS_[a-f0-9]{32}").find(command.last())!!.value
++            assertThat(command.last()).doesNotContain("org.example.demo")
++            val output = """
++                WindowName DisplayId Pid WinId Type Mode Flag ZOrd Orientation [ x y w h ]
++                App 0 20165 68 1 1 0 102 0 [ 0 0 1272 2756 ]
++                Focus window: 68
++            """.trimIndent()
++            HdcCommandResult(0, "$output\n$separator\n$table\n${marker(command)}0\n", "")
++        }
++        assertThat(device.hasAppFocus("org.example.demo", TIMEOUT)).isTrue()
++        table = "PID NAME\n20165 org.example.demo2"
++        assertThat(device.hasAppFocus("org.example.demo", TIMEOUT)).isFalse()
++        table += "\n20165 org.example.demo"
++        assertThrows(HarmonyOSWindowFormatException::class.java) { device.hasAppFocus("org.example.demo", TIMEOUT) }
++        table = "unrecognized"
++        assertThrows(HarmonyOSWindowFormatException::class.java) { device.hasAppFocus("org.example.demo", TIMEOUT) }
++        assertThat(calls).isEqualTo(4)
 +    }
 +
 +    @Test
@@ -31784,10 +31983,10 @@ index 0000000..d2de8a9
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HarmonyOSRecoveryJournalTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HarmonyOSRecoveryJournalTest.kt
 new file mode 100644
-index 0000000..3989cda
+index 0000000..76a28cd
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/HarmonyOSRecoveryJournalTest.kt
-@@ -0,0 +1,583 @@
+@@ -0,0 +1,637 @@
 +package maestro.harmonyos.hdc
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -32161,6 +32360,60 @@ index 0000000..3989cda
 +            }
 +            assertThat(mapper.readTree(file().toFile())["hostCalls"][0]["stopped"].asBoolean()).isTrue()
 +        } finally { if (child.isAlive) child.destroyForcibly().waitFor() }
++    }
++
++    @Test fun `late console exit in the cleanup call is confirmed without redispatching the operation`() {
++        val child = ProcessBuilder(HdcProcessTestChild.command("sleep", directory.resolve("cleanup-child.pid").toString())).start()
++        val identity = HarmonyOSRecoveryJournal.HostProcess(child.pid(), child.info().startInstant().orElseThrow().toString())
++        var stopper: Thread? = null
++        try {
++            create().use { journal ->
++                val remote = FakeRemote(file())
++                val hdc = HdcClient("fake", HdcCommandRunner { command, timeout ->
++                    if (!command.last().contains("MAESTRO_RECOVERY_")) {
++                        journal.hostCall(allowSealed = true) { observe -> observe(identity) }
++                        stopper = Thread {
++                            Thread.sleep(200)
++                            child.destroyForcibly().waitFor()
++                        }.apply { start() }
++                    }
++                    remote.run(command, timeout)
++                }).withRecoveryJournal(journal)
++                hdc.shell("fixture-target", listOf("uitest", "dumpLayout"))
++                journal.seal()
++                val result = journal.recover(hdc, Duration.ofSeconds(4), hostProcessGrace = Duration.ofSeconds(3))
++                assertThat(result.state).isEqualTo("complete")
++                assertThat(remote.dispatched).isEqualTo(1)
++                assertThat(remote.cleanup).hasSize(1)
++                val state = mapper.readTree(file().toFile())
++                assertThat(state["rootRemoved"].asBoolean()).isTrue()
++                assertThat(state["hostCalls"].all { it["stopped"].asBoolean() }).isTrue()
++            }
++        } finally {
++            stopper?.join(3000)
++            if (child.isAlive) child.destroyForcibly().waitFor()
++        }
++    }
++
++    @Test fun `a cleanup response alone cannot release a host process which remains alive`() {
++        val current = ProcessHandle.current()
++        val identity = HarmonyOSRecoveryJournal.HostProcess(current.pid(), current.info().startInstant().orElseThrow().toString())
++        create().use { journal ->
++            val remote = FakeRemote(file())
++            val hdc = HdcClient("fake", HdcCommandRunner { command, timeout ->
++                if (!command.last().contains("MAESTRO_RECOVERY_")) {
++                    journal.hostCall(allowSealed = true) { observe -> observe(identity) }
++                }
++                remote.run(command, timeout)
++            }).withRecoveryJournal(journal)
++            hdc.shell("fixture-target", listOf("uitest", "dumpLayout"))
++            journal.seal()
++            val result = journal.recover(hdc, Duration.ofSeconds(2), hostProcessGrace = Duration.ofMillis(60))
++            assertThat(result.state).isEqualTo("unknown")
++            assertThat(result.issues.map { it.code }).contains("HOST_PROCESS_UNCONFIRMED")
++            assertThat(remote.cleanup).hasSize(1)
++            assertThat(current.isAlive).isTrue()
++        }
 +    }
 +
 +    @Test fun `ownership corruption is rejected before any recovery action`() {
@@ -33262,10 +33515,10 @@ index 0000000..6322d73
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt
 new file mode 100644
-index 0000000..385505e
+index 0000000..4c05e8f
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/UitestForwardRecoveryTest.kt
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,247 @@
 +package maestro.harmonyos.hdc
 +
 +import com.google.common.truth.Truth.assertThat
@@ -33307,6 +33560,64 @@ index 0000000..385505e
 +        assertThat(fixture.removes).isEqualTo(1)
 +        assertThat(fixture.row).isNull()
 +        assertThat(Files.readString(path)).doesNotContain("layoutForward")
++    }
++
++    @Test fun `discovery does not consume creation and verification budgets`() {
++        val fixture = ForwardFixture()
++        newJournal().use { journal ->
++            val active = fixture.client.withRecoveryJournal(journal)
++                .openAutomaticUitestLayoutForward(device, timeout)
++            assertThat(active.port).isEqualTo(fixture.port)
++            assertThat(fixture.creates).isEqualTo(1)
++            assertThat(fixture.creationBudget).isEqualTo(timeout)
++            assertThat(fixture.listBudgets).hasSize(2)
++            assertThat(fixture.listBudgets.first()).isAtMost(timeout)
++            assertThat(fixture.listBudgets.last()).isEqualTo(timeout)
++            journal.seal()
++            assertThat(journal.recover(fixture.client).state).isEqualTo("complete")
++        }
++        assertThat(fixture.removes).isEqualTo(1)
++    }
++
++    @Test fun `expired discovery never dispatches a forward`() {
++        val fixture = ForwardFixture()
++        newJournal().use { journal ->
++            assertThrows<HdcTimeoutException> {
++                fixture.client.withRecoveryJournal(journal).openAutomaticUitestLayoutForward(device, Duration.ZERO)
++            }
++            assertThat(fixture.creates).isEqualTo(0)
++            assertThat(Files.readString(path)).doesNotContain("layoutForward")
++        }
++    }
++
++    @Test fun `a lost reply after installing a rule is never replayed or removed automatically`() {
++        val fixture = ForwardFixture().apply { loseCreationReply = true }
++        newJournal().use { journal ->
++            assertThrows<HdcTimeoutException> {
++                fixture.client.withRecoveryJournal(journal).openAutomaticUitestLayoutForward(device, timeout)
++            }
++            assertThat(fixture.creates).isEqualTo(1)
++            assertThat(fixture.intentAtCreation).contains("\"confirmed\":false")
++        }
++        HarmonyOSRecoveryJournal.open(path).use { journal ->
++            assertThat(journal.recover(fixture.client).state).isEqualTo("unknown")
++            assertThat(fixture.removes).isEqualTo(0)
++            fixture.row = null
++            assertThat(journal.recover(fixture.client).state).isEqualTo("complete")
++        }
++    }
++
++    @Test fun `a lost verification reply cleans the confirmed forward once`() {
++        val fixture = ForwardFixture().apply { loseVerificationReply = true }
++        newJournal().use { journal ->
++            assertThrows<HdcTimeoutException> {
++                fixture.client.withRecoveryJournal(journal).openAutomaticUitestLayoutForward(device, timeout)
++            }
++            assertThat(fixture.creates).isEqualTo(1)
++            journal.seal()
++            assertThat(journal.recover(fixture.client).state).isEqualTo("complete")
++            assertThat(fixture.removes).isEqualTo(1)
++        }
 +    }
 +
 +    @Test fun `manual or replacement rule owned by another device is preserved`() {
@@ -33418,13 +33729,21 @@ index 0000000..385505e
 +        var row: String? = null
 +        var intentAtCreation = ""
 +        var malformedList = false
-+        val client = HdcClient("fixture", HdcCommandRunner { command, _ ->
++        var creationBudget: Duration? = null
++        val listBudgets = mutableListOf<Duration>()
++        var loseCreationReply = false
++        var loseVerificationReply = false
++        val client = HdcClient("fixture", HdcCommandRunner { command, budget ->
 +            val output = when {
 +                command.last().startsWith("uname -m && cat /proc/321/stat") -> proof
 +                command.drop(1) == listOf("-t", device, "shell", "cat /proc/net/unix") ->
 +                    "Num RefCount Protocol Flags Type St Inode Path" +
 +                        if (listening) "\n0: 00000002 0 10000 1 1 1234 @uitest_socket" else ""
-+                command.drop(1) == listOf("fport", "ls") -> if (malformedList) "unrecognized" else row ?: "[Empty]"
++                command.drop(1) == listOf("fport", "ls") -> {
++                    listBudgets += budget
++                    if (loseVerificationReply && listBudgets.size == 2) throw HdcTimeoutException(budget)
++                    if (malformedList) "unrecognized" else row ?: "[Empty]"
++                }
 +                command.take(5) == listOf("fixture", "-t", device, "fport", "rm") -> {
 +                    check(command.drop(5) == listOf("tcp:$port", remote))
 +                    removes++
@@ -33434,9 +33753,11 @@ index 0000000..385505e
 +                command.take(4) == listOf("fixture", "-t", device, "fport") -> {
 +                    check(command.last() == remote)
 +                    intentAtCreation = Files.readString(path)
++                    creationBudget = budget
 +                    creates++
 +                    port = command[4].removePrefix("tcp:").toInt()
 +                    row = "$device tcp:$port $remote [Forward]"
++                    if (loseCreationReply) throw HdcTimeoutException(budget)
 +                    if (confirmCreation) "Forwardport result:OK" else "unconfirmed"
 +                }
 +                else -> error("Unexpected HDC arguments: $command")
@@ -34181,15 +34502,16 @@ index 0000000..cb655b0
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
 new file mode 100644
-index 0000000..075b79d
+index 0000000..c397c48
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,323 @@
 +package maestro.harmonyos.layout
 +
 +import com.google.common.truth.Truth.assertThat
 +import com.fasterxml.jackson.databind.ObjectMapper
 +import maestro.harmonyos.driver.HdcHarmonyOSDevice
++import maestro.harmonyos.driver.layoutReadBudget
 +import maestro.harmonyos.driver.StepTransport
 +import kotlinx.coroutines.runBlocking
 +import kotlinx.coroutines.Dispatchers
@@ -34246,6 +34568,46 @@ index 0000000..075b79d
 +        val error = assertThrows(HdcException::class.java) { device.connect() }
 +        assertThat(error).hasMessageThat().contains("explicit_forward_unavailable")
 +        assertThat(fixture.dumps).isEqualTo(0)
++    }
++
++    @Test
++    fun `strict RPC uses only the unspent deadline and optional RPC still reserves the fallback`() {
++        val short = Duration.ofMillis(700)
++        assertThat(layoutReadBudget(short, required = true)).isEqualTo(short)
++        assertThat(layoutReadBudget(short, required = false)).isEqualTo(Duration.ofMillis(350))
++        assertThat(layoutReadBudget(Duration.ofSeconds(15), required = true)).isEqualTo(Duration.ofSeconds(4))
++        assertThat(layoutReadBudget(Duration.ofSeconds(15), required = false)).isEqualTo(Duration.ofSeconds(2))
++    }
++
++    @Test
++    fun `a slow required layout can finish within the caller budget without a fallback or replay`() {
++        listener().use { server ->
++            val fixture = HdcFixture(server.localPort)
++            val device = fixture.device(requireLayoutRpc = true)
++            val executor = Executors.newSingleThreadExecutor()
++            try {
++                val peer = executor.submit {
++                    server.accept().use { socket ->
++                        socket.soTimeout = 5000
++                        val input = socket.getInputStream()
++                        check(String(receiveLayoutFrame { input.read() }).contains("captureLayout"))
++                        // Beyond the fallback policy's 2 s cap, within the original 4 s request.
++                        Thread.sleep(2250)
++                        socket.getOutputStream().write("""{"result":{"attributes":{"text":"Late"},"children":[]}}""".toByteArray())
++                        check(input.read() == -1) { "Unexpected extra request" }
++                    }
++                }
++                device.connect()
++                val sample = device.hierarchy(budget)
++                assertThat(sample.attributes["text"]).isEqualTo("Late")
++                assertThat(fixture.dumps).isEqualTo(0)
++                device.disconnect()
++                peer.get(5, TimeUnit.SECONDS)
++            } finally {
++                device.disconnect()
++                executor.shutdownNow()
++            }
++        }
 +    }
 +
 +    @ParameterizedTest
