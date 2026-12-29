@@ -1,0 +1,13 @@
+appId: ohos.samples.componentcollection
+name: component-collection-launch-observation
+---
+- stopApp
+- launchApp
+- assertVisible:
+    id: tabBar0
+- takeScreenshot: launch-after-stop
+- launchApp:
+    stopApp: false
+- assertVisible:
+    id: tabBar0
+- takeScreenshot: launch-in-foreground

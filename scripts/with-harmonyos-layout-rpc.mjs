@@ -1,19 +1,23 @@
 
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { isMain } from './is-main.mjs';
-import { AgentClient } from '../examples/agent-client/client.mjs';
+import { AgentClient, closeBridge, RequestTimeoutError } from '../examples/agent-client/client.mjs';
+
+const exec = promisify(execFile);
 
 const usage = [
   'node scripts/with-harmonyos-layout-rpc.mjs --cli-dir <installDist> --device <HDC target>',
   'For parallel tests, use --device id1,id2 and either a shared agent digest or comma-separated digests in device order.',
   'Add [--agent-sha256 <verified hash>] [--require-layout-rpc] -- <command> [arguments] to run a test with UITest RPC.',
+  'For two independent devices, --parallel-preparation overlaps setup and release. The command runs once after both are ready.',
+  'Use --timings <new JSON file> for phase durations. To repeat, use --repeat <2..100> --runs-dir <new directory> and {runDir} in the output argument.',
   'After confirming the former wrapper and its command are stopped, use --recover-preparation to archive a retained host marker.',
 ].join('\n');
 
@@ -122,13 +126,23 @@ async function main() {
     options: {
       'cli-dir': { type: 'string' }, device: { type: 'string' }, 'agent-sha256': { type: 'string' },
       'require-layout-rpc': { type: 'boolean' }, 'recover-preparation': { type: 'boolean' }, help: { type: 'boolean' },
+      'parallel-preparation': { type: 'boolean' },
+      timings: { type: 'string' }, repeat: { type: 'string' }, 'runs-dir': { type: 'string' },
     },
   });
   const command = separator < 0 ? [] : process.argv.slice(separator + 1);
   if (values.help) { console.log(usage); return 0; }
   const recovery = values['recover-preparation'];
   if (!values['cli-dir'] || (separator >= 0 && (!command.length || recovery))) throw new Error(usage);
+  const repeated = values.repeat !== undefined;
+  const runs = values['runs-dir'];
+  if (repeated !== (runs !== undefined) || (repeated && (!runs || !/^(?:[2-9]|[1-9]\d|100)$/.test(values.repeat) ||
+      !command.slice(1).some(v => v.includes('{runDir}')) || command[0].includes('{runDir}'))) ||
+      values.timings === '' || (values.timings && !command.length)) throw new Error(usage);
+  const repeat = Number(values.repeat ?? 1);
   const targets = rpcTargets(values.device, values['agent-sha256'], recovery);
+  const parallel = values['parallel-preparation'];
+  if (parallel && (targets.length !== 2 || !command.length || recovery)) throw new Error(usage);
   const library = path.join(path.resolve(values['cli-dir']), 'lib');
   if (!(await stat(library)).isDirectory()) throw new Error('CLI installation must contain a lib directory.');
   const java = process.env.JAVA_HOME
@@ -142,6 +156,27 @@ async function main() {
   delete env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS;
   if (values['require-layout-rpc']) env.MAESTRO_HARMONYOS_LAYOUT_RPC_REQUIRED = 'true';
 
+  if (repeated) await mkdir(runs);
+  const timing = values.timings || (repeated && path.join(runs, 'timings.json'));
+  const file = timing ? await open(timing, 'wx', 0o600) : null;
+  const clock = performance.now();
+  const events = [];
+  let round = 1;
+  async function phase(name, task, device) {
+    if (!file) return task();
+    const start = performance.now();
+    const event = { round, name, device, offsetMs: Math.round(start - clock) };
+    events.push(event);
+    try {
+      const value = await task();
+      event.completed = true;
+      if (typeof value === 'number') event.exitCode = value;
+      return value;
+    } finally {
+      event.durationMs = Math.round(performance.now() - start);
+      event.completed ??= false;
+    }
+  }
   const cancellation = new AbortController();
   const interrupt = () => cancellation.abort('SIGINT');
   const terminate = () => cancellation.abort('SIGTERM');
@@ -150,17 +185,26 @@ async function main() {
   const inspect = separator < 0 && !recovery;
   const cancelled = () => cancellation.signal.reason === 'SIGTERM' ? 143 : 130;
   const reports = [];
+  let invocation = command;
   // Reuse the read-only bridge process. Each observation still rechecks HDC and the durable lock.
   let observer;
   async function observe(deviceId) {
+    const coldStart = !observer;
     observer ??= AgentClient.spawn(java, ['-Dfile.encoding=UTF-8', '-classpath', path.join(library, '*'),
       'maestro.cli.AppKt', '--platform', 'harmonyos', 'harmonyos-bridge'], { env, requestTimeoutMs: 15_000 });
     try {
-      return (await observer.request('agent.preflight', { deviceId, commands: ['tapOn'] })).data;
+      // The first read includes JVM and class-path startup. Keep the normal bound for
+      // later reads, in particular the device release checks during teardown.
+      return (await observer.request('agent.preflight', { deviceId, commands: ['tapOn'] },
+        { timeoutMs: coldStart ? 30_000 : 15_000 })).data;
     } catch (error) {
       const broken = observer;
       observer = undefined;
-      await broken.close();
+      const { problem } = await closeBridge(broken);
+      if (problem) console.error(problem.code + ': ' + problem.message);
+      if (error instanceof RequestTimeoutError) {
+        throw new Error('Timed out reading the device lock and RPC listener. Their state is unknown.', { cause: error });
+      }
       throw error;
     }
   }
@@ -168,23 +212,81 @@ async function main() {
   // is unavailable, prior preparations unwind in reverse order without ever dispatching the test.
   async function enter(index) {
     if (cancellation.signal.aborted) return cancelled();
-    if (index === targets.length) return runLayoutCommand(command, env, cancellation.signal);
-    return withLayoutTarget(targets[index], { observe, env, hdc, recovery, signal: cancellation.signal },
+    if (index === targets.length) return phase('command', () => runLayoutCommand(invocation, env, cancellation.signal));
+    return withLayoutTarget(targets[index], { observe, env, hdc, recovery, signal: cancellation.signal,
+      phase: (name, task) => phase(name, task, index + 1) },
       () => enter(index + 1));
   }
+  // Only HDC work overlaps. Use a single outstanding query on the bridge, so a
+  // timeout and respawn cannot affect another device's in-flight observation.
+  let lastQuery = Promise.resolve();
+  function observeInOrder(deviceId) {
+    const reading = lastQuery.then(() => observe(deviceId));
+    lastQuery = reading.then(() => {}, () => {});
+    return reading;
+  }
+  async function enterPair() {
+    const environments = targets.map(() => ({ ...env }));
+    return withPreparedPair((index, ready) =>
+      withLayoutTarget(targets[index], { observe: observeInOrder, env: environments[index], hdc,
+        signal: cancellation.signal, phase: (name, task) => phase(name, task, index + 1) }, ready),
+      () => {
+        const commandEnv = { ...env };
+        const identities = environments.map(e => e.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS).filter(Boolean);
+        if (identities.length) commandEnv.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS = identities.join(',');
+        return phase('command', () => runLayoutCommand(invocation, commandEnv, cancellation.signal));
+      });
+  }
+  let code = 1, failure;
   try {
-    if (!inspect) return await enter(0);
-    for (const target of targets) {
-      if (cancellation.signal.aborted) return cancelled();
-      reports.push(await withLayoutTarget(target, { observe, env, hdc, inspect: true }));
+    if (inspect) {
+      for (const target of targets) {
+        if (cancellation.signal.aborted) break;
+        reports.push(await withLayoutTarget(target, { observe, env, hdc, inspect: true }));
+      }
+      code = cancellation.signal.aborted ? cancelled() : 0;
+    } else {
+      for (let i = 1; i <= repeat; i++) {
+        round = i;
+        if (cancellation.signal.aborted) { code = cancelled(); break; }
+        if (repeated) {
+          const directory = path.resolve(runs, 'run-' + String(i).padStart(3, '0'));
+          await mkdir(directory);
+          invocation = command.map(value => value.replaceAll('{runDir}', () => directory));
+        }
+        // Reuse only the read-only observer. Every command gets fresh leases, preflight
+        // results, daemon identities, forwarding, device sessions and output paths.
+        code = await phase('round', parallel ? enterPair : () => enter(0));
+        if (code !== 0) break;
+      }
     }
-    console.log(JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2));
-    return 0;
+  } catch (error) {
+    failure = error;
+    code = 1;
   } finally {
+    if (observer) {
+      const { problem } = await phase('observerClose', () => closeBridge(observer));
+      if (problem) {
+        console.error(problem.code + ': ' + problem.message);
+        if (!code) code = 1;
+      }
+    }
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);
-    await observer?.close();
+    if (cancellation.signal.aborted) code = cancelled();
+    if (file) {
+      try {
+        await file.writeFile(JSON.stringify({ schemaVersion: 1, devices: targets.length, planned: repeat,
+          elapsedMs: Math.round(performance.now() - clock), exitCode: code, events }, null, 2) + '\n');
+      } catch (error) {
+        console.error('Cannot save timings: ' + error.message);
+        if (!code) code = 1;
+      } finally { await file.close(); }
+    }
   }
+  if (failure) throw failure;
+  if (inspect && !code) console.log(JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2));
+  return code;
 }
 
 // HDC may report exit 0 even when sha256sum printed an error on the device.
@@ -198,33 +300,67 @@ export function verifyAgentDigest(output, expected) {
   if (digest[1] !== expected) throw new Error('The installed UITest agent hash differs from the expected official agent hash.');
 }
 
-async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, recovery, inspect }, proceed) {
-  const preflight = () => observe(deviceId);
+// Await every read even after a failure so no subprocess outlives its lease.
+export async function readInventory(reads) {
+  const results = await Promise.allSettled(reads.map(read => Promise.resolve().then(read)));
+  const failed = results.find(r => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map(r => r.value);
+}
 
-  function hdcOutput(args) {
-    const result = spawnSync(hdc, args, { encoding: 'utf8', windowsHide: true, timeout: 7_000, maxBuffer: 4 * 1024 * 1024 });
-    if (result.error || result.status !== 0) {
-      throw new Error(`HDC ${args[0] === '-t' ? args[2] : args[0]} failed: ${result.error?.message ?? result.stderr.trim()}`);
+// Each preparation keeps its own lease until the shared command settles. An
+// early return (including cancellation) releases a waiting peer without running
+// the command. Afterwards wait for *both* cleanups, even if one of them fails.
+export async function withPreparedPair(prepare, command) {
+  const barrier = Promise.withResolvers();
+  let ready = 0;
+  const results = await Promise.allSettled([0, 1].map(async index => {
+    let arrived = false;
+    try {
+      return await prepare(index, () => {
+        if (arrived) throw new Error('RPC preparation signalled readiness twice.');
+        arrived = true;
+        if (++ready === 2) barrier.resolve(Promise.resolve().then(command));
+        return barrier.promise;
+      });
+    } finally {
+      if (!arrived) barrier.resolve(1);
     }
-    return result.stdout;
+  }));
+  const failures = [...new Set(results.filter(r => r.status === 'rejected').map(r => r.reason))];
+  if (failures.length > 1) throw new AggregateError(failures, failures.map(e => e.message).join('\n'));
+  if (failures.length) throw failures[0];
+  return results[0].value || results[1].value;
+}
+
+async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, recovery, inspect, phase }, proceed) {
+  const preflight = (name = 'releaseCheck') => phase(name, () => observe(deviceId));
+
+  async function hdcOutput(args) {
+    try {
+      const result = await exec(hdc, args, { encoding: 'utf8', windowsHide: true, timeout: 7_000, maxBuffer: 4 * 1024 * 1024 });
+      return result.stdout;
+    } catch (error) {
+      throw new Error('HDC ' + (args[0] === '-t' ? args[2] : args[0]) + ' failed: ' + (error.stderr?.trim() || error.code || 'unknown'));
+    }
   }
   const shell = (...args) => hdcOutput(['-t', deviceId, 'shell', ...args]);
-  const forwards = () => hdcOutput(['fport', 'ls']).split(/\r?\n/).map(line => line.trim())
+  const forwards = async () => (await hdcOutput(['fport', 'ls'])).split(/\r?\n/).map(line => line.trim())
     .filter(line => line.split(/\s+/, 1)[0] === deviceId).sort().join('\n');
-  const daemonRows = () => {
-    const rows = shell('ps', '-A', '-o', 'PID,ARGS').trim().split(/\r?\n/);
+  const daemonRows = async () => {
+    const rows = (await shell('ps', '-A', '-o', 'PID,ARGS')).trim().split(/\r?\n/);
     if (!/^PID\s+ARGS\s*$/.test(rows[0])) throw new Error('UITest process inventory could not be verified.');
     return rows.slice(1).map(line => line.trim().match(/^(\d+)\s+(?:\/system\/bin\/)?uitest\s+start-daemon(?:\s+(.*))?$/))
       .filter(Boolean).map(match => ({ pid: match[1], args: match[2] }));
   };
-  const identityOf = pid => {
-    const fields = shell('cat', `/proc/${pid}/stat`).trim().match(/^\d+ \(.*\) (.*)$/)?.[1].split(/\s+/);
+  const identityOf = async pid => {
+    const fields = (await shell('cat', `/proc/${pid}/stat`)).trim().match(/^\d+ \(.*\) (.*)$/)?.[1].split(/\s+/);
     const started = fields?.[19];
     if (!/^\d+$/.test(started ?? '')) throw new Error('UITest process start time could not be verified.');
     return started;
   };
-  const hasListener = () => {
-    const lines = shell('cat', '/proc/net/unix').trim().split(/\r?\n/);
+  const hasListener = async () => {
+    const lines = (await shell('cat', '/proc/net/unix')).trim().split(/\r?\n/);
     if (!/^Num\s+RefCount\s+/.test(lines[0])) throw new Error('UITest socket inventory could not be verified.');
     return lines.slice(1).some(line => {
       const fields = line.trim().split(/\s+/);
@@ -236,7 +372,7 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
   const lock = data => data.checks.find(check => check.name === 'deviceLock')?.code;
   const listener = data => data.checks.find(check => check.name === 'layoutRpcListener')?.code;
   if (inspect) {
-    const status = await preflight();
+    const status = await observe(deviceId);
     const listener = status.checks.find(check => check.name === 'layoutRpcListener');
     if (!listener) throw new Error('The CLI does not expose the layout RPC listener check.');
     return { deviceId, listener, lock: status.checks.find(check => check.name === 'deviceLock') };
@@ -269,7 +405,7 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
     const existing = await markerInfo(preparationPath);
     if (existing && !recovery) throw new Error(`Retained RPC preparation at ${preparationPath}. Verify the former command stopped, then use --recover-preparation.`);
     if (!existing && recovery) { console.log('No RPC preparation marker to recover.'); return 0; }
-    const current = await preflight();
+    const current = await preflight('preflight');
     if (signal.aborted) return signal.reason === 'SIGTERM' ? 143 : 130;
     const state = listener(current);
     if (lock(current) !== 'DEVICE_LOCK_AVAILABLE') throw new Error('The device is unavailable for an RPC test.');
@@ -304,36 +440,39 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
   }
 
   async function withPreparedAgent() {
-    if (daemonRows().length || hasListener()) {
+    const local = /^127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(deviceId) && Number(deviceId.slice(10)) <= 65535;
+    const [running, listening, digest, arch, originalForwards] = await phase('inventory', () => readInventory([
+      daemonRows, hasListener, () => shell('sha256sum', '/data/local/tmp/agent.so'),
+      () => local ? shell('uname', '-m') : '', forwards,
+    ]));
+    if (running.length || listening) {
       throw new Error('Starting a test agent requires an available device with no existing UITest daemon or listener.');
     }
-    verifyAgentDigest(shell('sha256sum', '/data/local/tmp/agent.so'), sha);
-    const local = /^127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(deviceId) && Number(deviceId.slice(10)) <= 65535;
-    const emulator = local && shell('uname', '-m').trim() === 'x86_64';
-    const hasEmulatorListener = () => emulator && emulatorListening(shell('netstat', '-ltn'));
-    if (hasEmulatorListener()) throw new Error('The emulator UITest port was already occupied before preparation.');
-    const originalForwards = forwards();
+    verifyAgentDigest(digest, sha);
+    const emulator = local && arch.trim() === 'x86_64';
+    const hasEmulatorListener = async () => emulator && emulatorListening(await shell('netstat', '-ltn'));
+    if (await hasEmulatorListener()) throw new Error('The emulator UITest port was already occupied before preparation.');
+    if (signal.aborted) return signal.reason === 'SIGTERM' ? 143 : 130;
     await recordDispatch();
     let owned;
     let code = 1;
     let prepared = false;
     const prior = env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS;
-    const stillOwned = () => owned && daemonRows().some(row => row.pid === owned.pid && row.args === owned.args)
-      && identityOf(owned.pid) === owned.started;
-    try {
-      shell('/system/bin/uitest', 'start-daemon', 'singleness');
+    const stillOwned = async () => owned && (await daemonRows()).some(row => row.pid === owned.pid && row.args === owned.args)
+      && await identityOf(owned.pid) === owned.started;
+    async function start() {
+      await shell('/system/bin/uitest', 'start-daemon', 'singleness');
       for (let attempt = 0; attempt < 16; attempt++) {
-        const rows = daemonRows();
+        const rows = await daemonRows();
         if (rows.length > 1) throw new Error('UITest daemon ownership is ambiguous.');
         if (rows.length === 1 && rows[0].args === 'singleness' && !owned) {
-          owned = { ...rows[0], started: identityOf(rows[0].pid) };
+          owned = { ...rows[0], started: await identityOf(rows[0].pid) };
         }
         if (owned && rows[0]?.pid === owned.pid) {
-          const unix = hasListener();
-          const tcp = hasEmulatorListener();
+          const [unix, tcp] = await readInventory([hasListener, hasEmulatorListener]);
           if (unix && tcp) throw new Error('The UITest transport is ambiguous.');
           if (unix || tcp) {
-            if (!stillOwned()) throw new Error('UITest daemon changed while preparing the transport.');
+            if (!await stillOwned()) throw new Error('UITest daemon changed while preparing the transport.');
             if (tcp) env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS =
               [prior, [deviceId, owned.pid, owned.started].join('/')].filter(Boolean).join(',');
             prepared = true;
@@ -344,23 +483,32 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
         await pause(300);
       }
       if (!prepared) throw new Error('The test agent did not open an owned UITest listener.');
-      code = await dispatch();
-    } finally {
+    }
+    async function stop() {
       if (prior) env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS = prior;
       else delete env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS;
-      const stopping = stillOwned();
+      const stopping = await stillOwned();
       if (stopping) {
         if (lock(await preflight()) !== 'DEVICE_LOCK_AVAILABLE') {
           throw new Error('The test session has no release confirmation. The UITest test daemon was preserved for recovery.');
         }
-        if (!stillOwned()) throw new Error('The UITest daemon changed while confirming release.');
-        shell('kill', '-TERM', owned.pid);
-        await pause(500);
-        if (stillOwned()) shell('kill', '-KILL', owned.pid);
-        for (let attempt = 0; attempt < 12 && (stillOwned() || hasListener() || hasEmulatorListener()); attempt++) await pause(250);
+        if (!await stillOwned()) throw new Error('The UITest daemon changed while confirming release.');
+        await shell('kill', '-TERM', owned.pid);
+        const deadline = performance.now() + 500;
+        await pause(60);
+        if (await stillOwned()) {
+          await pause(Math.max(0, deadline - performance.now()));
+          if (await stillOwned()) await shell('kill', '-KILL', owned.pid);
+        }
       }
-      if (daemonRows().length || hasListener() || hasEmulatorListener() || forwards() !== originalForwards) {
-        throw new Error('The UITest daemon or HDC forward inventory did not return to its initial state.');
+      for (let attempt = 0; ; attempt++) {
+        const [rows, unix, tcp, current] = await readInventory([daemonRows, hasListener, hasEmulatorListener, forwards]);
+        if (!rows.length && !unix && !tcp && current === originalForwards) break;
+        if (!stopping || attempt >= 12 || current !== originalForwards ||
+            rows.some(row => row.pid !== owned.pid || row.args !== owned.args)) {
+          throw new Error('The UITest daemon or HDC forward inventory did not return to its initial state.');
+        }
+        await pause(250);
       }
       if (!stopping && lock(await preflight()) !== 'DEVICE_LOCK_AVAILABLE') {
         throw new Error('The test session has no release confirmation.');
@@ -368,6 +516,12 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
       // A failed startup with confirmed owner shutdown does not strand the host marker.
       if (stopping) clean = true;
       console.error('UITest test daemon and HDC forward cleanup confirmed.');
+    }
+    try {
+      await phase('agentStart', start);
+      code = await dispatch();
+    } finally {
+      await phase('agentStop', stop);
     }
     return signal.aborted ? (signal.reason === 'SIGTERM' ? 143 : 130) : code;
   }

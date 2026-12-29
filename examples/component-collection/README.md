@@ -4,6 +4,18 @@
 
 参考应用仓库为 `HarmonyOS_Samples/component-collection`，[官方仓库固定提交](https://atomgit.com/HarmonyOS_Samples/component-collection/commit/38a78a4aedfbf332ecc5da768b55d28d416474f0)为 `38a78a4aedfbf332ecc5da768b55d28d416474f0`。2026-12-03 已核对官方仓库 API 返回的完整提交号。每台设备实际安装的签名 HAP 及本地改动仍需按该批次分别登记。页面位于 `entry/src/main/ets/pages/`，中文资源位于 `entry/src/main/resources/zh_CN/element/string.json`。应用由使用者自行构建、签名并安装，本目录不包含 HAP、签名文件或设备配置。
 
+## 启动耗时怎么量
+
+[启动观察](launch/observe.yaml)在同一次执行中做两次启动。第一次先显式停止应用，第二次设置 `stopApp: false`，两次都检查首页的 `tabBar0` 并保留截图。该入口单独放在 `launch` 目录，不参与 `flows` 五条用例的批量对照。
+
+```powershell
+& $maestro --platform harmonyos --device $device test --shard-output ./launch-check examples/component-collection/launch
+if ($LASTEXITCODE) { throw '请核对启动步骤及设备回执' }
+node scripts/shard-series.mjs --input ./launch-check/summary.json --require-success --output ./launch-check.md
+```
+
+在仓库根目录执行，`$maestro` 指向已构建的 CLI，`$device` 取自 `hdc list targets`。开发分支的[批次报告](../../docs/device-shards.md#把批次绑定到运行环境)按启动前是否出现 `stopApp` 分组。如果排查的是“已经看到首页，为什么按钮还不能点”，可以把 `tabBar0` 换成首个需要点击的业务控件。可见断言通过只代表这个检查已满足，不保证页面中所有控件都已就绪。
+
 ## 执行前
 
 [ci-smoke.yaml](ci-smoke.yaml) 启动应用，切换到「全局方法」，确认切换后出现「弹窗」分类并保存截图。将这一个文件作为 CI 的唯一顶层 Flow，沿用[单设备 CI 入口](../../docs/ci.md)核对 JUnit 与会话释放。CI 需先固定可在目标模拟器上安装的 `entry` HAP、应用源码提交及 HAP SHA-256，确认 `MainAbility` 和初次启动状态，并将应用界面设为简体中文。
