@@ -7,8 +7,9 @@ import test from 'node:test';
 import { hash } from '../validation/io.mjs';
 import { compareBatch, loadBatch, validateBatch } from '../shards/results.mjs';
 import { renderReview } from '../shards/report-view.mjs';
-import { analyzeSeries, distribution } from '../shards/series.mjs';
+import { analyzeSeries, distribution, launchStats } from '../shards/series.mjs';
 import { markdown, run as runSeries } from '../shard-series.mjs';
+import { bind } from '../shard-context.mjs';
 import { run, writeReview } from '../shard-report.mjs';
 
 function batch(groups = [['login.yaml'], ['cart.yaml']], mode = 'split') {
@@ -146,7 +147,25 @@ async function createFixture(t, sameDevice = false, options = {}) {
       entries: [{ relativePath: 'junit.xml', sha256: hash(xml), sizeBytes: xml.length }],
       tests: shard.flows.map(f => ({ ...f, status: f.status === 'passed' ? 'SUCCESS' : 'ERROR' })) });
     const entries = [];
-    if (options.steps) {
+    if (options.traced) {
+      for (const [i, flow] of shard.flows.entries()) {
+        const flowExecutionId = randomUUID(), stepId = randomUUID();
+        const sequence = { flowExecutionId, stepId, executionSequence: 0 };
+        await fs.mkdir(path.join(folder, String(i)));
+        const trace = await save(i + '/retry-trace.jsonl', [
+          { protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted', runId, attemptId,
+            flowExecutionId, flowPath: sources[i].path, flowSha256: hash(options.badBinding ? 'other' : flow.file) },
+          { event: 'stepStarted', ...sequence, sequence: 0, elapsedNanos: 0,
+              ...(options.conflictingRetry ? { retryContext: [{ tryNo: 2 }] } : {}) },
+          { event: 'stepFinished', ...sequence, sequence: 1, elapsedNanos: 12e6,
+            retryContext: options.retried === flow.file ? [{ tryNo: 2 }] : [] },
+          ...options.incomplete ? [] : [{ event: 'traceCompleted', sequence: 2, flowExecutionId, expectedEventCount: 3 }],
+        ].map(row => JSON.stringify(row)).join('\n') + '\n');
+        const log = await save('transport-' + stepId + '.log', 'step=0 layout=1 rpc=ok\n');
+        entries.push({ stepId, status: flow.status, source: null,
+          evidence: [trace, log].map(item => ({ ...item, kind: 'log', state: 'available', phase: 'after' })) });
+      }
+    } else if (options.steps) {
       const flowExecutionId = randomUUID();
       const ids = shard.flows.map(() => randomUUID());
       const trace = await save('retry-trace.jsonl', [
@@ -296,6 +315,38 @@ test('series compares verified batches and does not export device, variable, wor
   assert.ok(result.comparison.reasons.includes('SAMPLE_COUNT'));
 });
 
+test('focus diagnostics distinguish a slow observation from a repeated Flow and missing data', async t => {
+  const old = { commandMs: 2800, visibleMs: 3300, focus: null };
+  const event = { ...old, focus: { dispatchMs: 770, waitMs: 2010, firstFocusMs: 1600,
+    stable: true, samples: 3, timeouts: 1, readErrors: 0, reactivated: false } };
+  assert.equal(launchStats([old]).focusChecks, null);
+  const data = launchStats([old, event, { ...event, focus: { ...event.focus, reactivated: true, readErrors: 2 } }]);
+  assert.deepEqual(data.focusChecks, { recorded: 2, stable: 2, observations: 6, timeouts: 2, readErrors: 2, reactivations: 1 });
+  assert.equal(data.stableFocus.count, 2);
+  assert.equal(data.firstVisible.count, 3);
+  const sample = await createFixture(t, false, { passed: true, traced: true });
+  const report = await analyzeSeries({ input: [sample.input] });
+  report.current.launch = { other: data, afterStop: launchStats([old]) };
+  const page = markdown(report);
+  assert.match(page, /其他启动共 3 次/);
+  assert.match(page, /有焦点记录 2 次.*查询超时 2 次/);
+  assert.equal(report.current.retried, 0);
+});
+
+test('series locates the side, round and shard with an unconfirmed release without exposing attempt paths', async t => {
+  const sample = async () => (await createFixture(t, false, { passed: true })).input;
+  const current = await sample(), good = await sample(), broken = await sample();
+  const summary = JSON.parse(await fs.readFile(broken, 'utf8'));
+  summary.status = 'incomplete';
+  Object.assign(summary.shards[0], { status: 'incomplete', reason: 'RELEASE_UNCONFIRMED', released: false });
+  await fs.writeFile(broken, JSON.stringify(summary));
+  await assert.rejects(analyzeSeries({ input: [current], baseline: [good, broken] }), error => {
+    assert.match(error.message, /Baseline batch 2: Unconfirmed attempt on shard 1 \(RELEASE_UNCONFIRMED\)/);
+    assert.doesNotMatch(error.message, /agent[/\\]runs/);
+    return true;
+  });
+});
+
 test('series keeps failures in the denominator, writes a red CI summary, and rejects an incomplete archive', async t => {
   const { root, input } = await createFixture(t);
   const good = await createFixture(t, false, { passed: true });
@@ -309,7 +360,108 @@ test('series keeps failures in the denominator, writes a red CI summary, and rej
   const current = (await analyzeSeries({ input: [input, good.input] })).current;
   assert.equal(current.timings.count, 1);
   assert.deepEqual(current.flows[0].failures, [1]);
+  assert.equal(current.flows[0].mixedOutcomes, true);
+  assert.equal(current.flows[1].mixedOutcomes, false);
+  assert.deepEqual(current.firstPass, { passed: 0, unknown: 1, passedWithRetry: 0 });
   await fs.appendFile(path.join(root, 'junit.xml'), ' ');
   await assert.rejects(analyzeSeries({ input: [input] }), /combined JUnit/);
   await assert.rejects(runSeries(['--input', input, '--output', output, '--expected-rounds', '2.0']), /shard-series/);
+});
+
+test('series binds retries to the entry trace, never to every Flow sharing a shard', async t => {
+  const run = async options => (await createFixture(t, false, { passed: true, traced: true, ...options })).input;
+  const input = [await run({ retried: 'flow/app.yaml' }), await run({}), await run({ incomplete: true })];
+  const report = await analyzeSeries({ input });
+  const { flows, firstPass } = report.current;
+  assert.deepEqual(firstPass, { passed: 1, unknown: 1, passedWithRetry: 1 });
+  assert.deepEqual(flows.map(f => f.retryPassed), [[], [1], []]);
+  assert.deepEqual(flows.map(f => f.retryUnknown), [[3], [3], [3]]);
+  const conflict = await analyzeSeries({ input: [await run({ conflictingRetry: true })] });
+  assert.deepEqual(conflict.current.firstPass, { passed: 0, unknown: 1, passedWithRetry: 0 });
+  assert.match(markdown(report), /重试后通过轮次/);
+  assert.doesNotMatch(markdown(report), /app\.yaml/);
+  await assert.rejects(analyzeSeries({ input: [await run({ badBinding: true })] }), /trace binding/);
+});
+
+function exampleEnvironment(build) {
+  const device = { kind: 'emulator', system: 'HarmonyOS', version: '6.0.2', api: 22, backend: 'rpc',
+    widthPx: 1256, heightPx: 2760, densityDpi: 560, locale: 'zh-CN', theme: 'light' };
+  return { runnerSha256: hash(build), hapSha256: hash('hap'), dataVersion: 'private-data-v1',
+    devices: [{ ...device }, { ...device }] };
+}
+
+test('environment declarations are bound to the summary bytes and limit the comparison to one variable', async t => {
+  const root = await directory(t), context = path.join(root, 'context.json');
+  async function cohort(name, elapsed) {
+    const inputs = [], group = { environment: exampleEnvironment(name), summaries: [] };
+    for (let i = 0; i < 3; i++) {
+      const { input } = await createFixture(t, false, { passed: true, elapsed, traced: true });
+      inputs.push(input);
+      group.summaries.push(hash(await fs.readFile(input)));
+    }
+    return { inputs, group };
+  }
+  const a = await cohort('current', 800), b = await cohort('previous', 1000);
+  const record = { schemaVersion: 1, groups: [b.group, a.group] };
+  const save = () => fs.writeFile(context, JSON.stringify(record));
+  const profile = path.join(root, 'current.json');
+  const bound = path.join(root, 'manifest.json');
+  await fs.writeFile(profile, JSON.stringify(a.group.environment));
+  const args = ['--profile', profile, ...a.inputs.flatMap(file => ['--input', file]), '--output', bound];
+  await assert.rejects(bind(['--input', a.inputs[0], ...args]), /preceding/);
+  await assert.rejects(bind([...args, '--input', a.inputs[0]]), /Duplicate/);
+  await bind(args);
+  assert.deepEqual(JSON.parse(await fs.readFile(bound, 'utf8')).groups, [a.group]);
+  await assert.rejects(bind(args), /exist/i);
+  const data = { input: a.inputs, baseline: b.inputs, context, vary: 'runnerSha256' };
+  await save();
+  const report = await analyzeSeries(data);
+  assert.equal(report.comparison.deltaPercent, -20);
+  assert.equal(report.context.source, 'declared');
+  assert.deepEqual(report.context.differences, ['runnerSha256']);
+  assert.doesNotMatch(JSON.stringify(report), /private-data|APP_PIN|D:\\/);
+  assert.equal(report.current.environments.length, 1);
+  assert.deepEqual(report.current.environments[0].devices, exampleEnvironment('current').devices);
+  assert.ok(markdown(report).includes('1256 × 2760'));
+  assert.doesNotMatch(markdown(report), /private-data/);
+  const output = path.join(root, 'context.md');
+  assert.deepEqual(report.current.rounds.map(r => r.summarySha256), a.group.summaries);
+  const groupOptions = [...a.inputs.flatMap(i => ['--input', i]), ...b.inputs.flatMap(i => ['--baseline', i]),
+    '--require-comparable'];
+  await assert.rejects(runSeries([...groupOptions, '--output', output]), /needs --baseline and --context/);
+  const measure = file => runSeries([...groupOptions, '--context', context, '--vary', 'runnerSha256', '--output', file]);
+  assert.equal(await measure(output), 0);
+  assert.match(await fs.readFile(output, 'utf8'), /减少 0.200 秒/);
+  assert.deepEqual((await analyzeSeries({ ...data, vary: undefined })).comparison.reasons, ['UNDECLARED_CHANGE']);
+  await assert.rejects(analyzeSeries({ ...data, vary: 'anything' }), /--vary/);
+  await assert.rejects(analyzeSeries({ ...data, context: undefined }), /--vary/);
+  a.group.environment.devices[0].api = 26;
+  a.group.environment.hapSha256 = hash('new hap');
+  await save();
+  const mixed = await analyzeSeries(data);
+  const refused = path.join(root, 'not-comparable.json');
+  assert.equal(await measure(refused), 1);
+  assert.deepEqual(JSON.parse(await fs.readFile(refused, 'utf8')).comparison.reasons, ['UNDECLARED_CHANGE']);
+  assert.deepEqual(mixed.context.differences, ['runnerSha256', 'hapSha256', 'api']);
+  assert.equal(mixed.comparison.deltaMs, null);
+  assert.deepEqual(mixed.comparison.reasons, ['UNDECLARED_CHANGE']);
+  const id = a.group.summaries.pop();
+  record.groups.push({ environment: exampleEnvironment('current'), summaries: [id] });
+  await save();
+  const split = await analyzeSeries(data);
+  assert.equal(split.comparison.deltaMs, null);
+  assert.deepEqual(split.current.environments.map(g => g.rounds), [[1, 2], [3]]);
+  assert.match(markdown(split), /以下环境分开统计/);
+  record.groups[2].environment.devices[0].backend = 'hdc';
+  await save();
+  assert.ok((await analyzeSeries(data)).comparison.reasons.includes('BACKEND_MISMATCH'));
+  record.groups[2].summaries[0] = a.group.summaries[0];
+  await save();
+  await assert.rejects(analyzeSeries(data), /duplicate summary/);
+  record.groups[2].summaries[0] = hash('not supplied');
+  await save();
+  await assert.rejects(analyzeSeries(data), /exact batch/);
+  record.groups[2].environment.devices[0].serial = 'do-not-log';
+  await save();
+  await assert.rejects(analyzeSeries(data), /Unexpected fields/);
 });

@@ -116,11 +116,48 @@ function deviceDetails(summary, index, sources, root) {
     details: Array.from(new Set([failed, ...problems, ...leaves].filter(Boolean)), highlight) };
 }
 
+// Bind every nested event to the *entry* Flow using the trace header, not
+// the location of a shared subflow. Older traces may not have that header.
+function flowObservations(shard, traces, summary, root) {
+  const byStep = new Map(summary.steps.map(s => [s.stepId, s]));
+  const byFile = new Map(shard.flows.map(f => [root + f.file, f]));
+  const records = new Map();
+  for (const trace of traces) {
+    if (typeof trace.file !== 'string' || typeof trace.sha256 !== 'string') continue;
+    const flow = byFile.get(trace.file.replaceAll('\\', '/'));
+    check(flow && flow.sha256 === trace.sha256 && !records.has(flow.file), 'Flow trace binding');
+    const steps = trace.steps.map(time => ({ ...time, step: byStep.get(time.id) }))
+      .sort((a, b) => a.step.sequence - b.step.sequence);
+    const repeated = steps.some(({ step }) => step.retry.some(n => n > 1));
+    const record = { retried: repeated || (trace.complete ? false : null), launches: [] };
+    records.set(flow.file, record);
+    if (!trace.complete) continue;
+    for (let i = 0; i < steps.length; i++) {
+      const { step, start, end } = steps[i];
+      if (step.command !== 'launchApp' || step.status !== 'passed') continue;
+      const previous = steps[i - 1]?.step, next = steps[i + 1];
+      // A successful, adjacent assertVisible is an observable milestone.
+      // It says nothing about unobserved UI readiness or first frame time.
+      const ready = next?.step.command === 'assertVisible' && next.step.status === 'passed' &&
+        next.step.sequence === step.sequence + 1 && next.start >= end && !next.step.waitUnsatisfied;
+      record.launches.push({
+        afterStop: previous?.command === 'stopApp' && previous.status === 'passed' && previous.sequence + 1 === step.sequence,
+        commandMs: step.elapsedMs, visibleMs: ready ? Math.round((next.end - start) / 1e6) : null,
+        focus: step.transport?.launch ?? null,
+      });
+    }
+  }
+  return records;
+}
+
 async function verifyAttempt(base, shard, mode, devices, assignment, observe) {
-  check(shard.attempt && shard.released && shard.status !== 'incomplete', 'unconfirmed attempt');
+  requireValue(shard.attempt && shard.released && shard.status !== 'incomplete',
+    'Unconfirmed attempt on shard ' + shard.index + ' (' + (shard.reason ?? 'INCOMPLETE') +
+    '). Inspect the original session and release receipt. A later recovery does not change the batch outcome.');
   const dir = path.join(base, ...shard.attempt.split('/'));
   // Reuse the evidence exporter's manifest, file confinement, SHA-256 and step validation.
-  const summary = await buildEvidenceSummary(dir);
+  const traces = [];
+  const summary = await buildEvidenceSummary(dir, { onTrace: trace => traces.push(trace) });
   const meta = uniqueJson(await readBytes(path.join(dir, 'agent-manifest.json'), limit));
   const refs = new Map(meta.files.map(row => [row.path, row.sha256]));
   const checked = async (name, max = limit) => {
@@ -165,6 +202,7 @@ async function verifyAttempt(base, shard, mode, devices, assignment, observe) {
     paths.add(found[0].file);
   }
   const index = uniqueJson(await checked('evidence-index.json', 32 * 1024 * 1024)).data;
+  const observations = flowObservations(shard, traces, summary, root);
   if (observe) {
     // Session identity and environment values are private. Only compare keys in memory, never export them.
     const environment = input.request.configuration.environment;
@@ -174,21 +212,24 @@ async function verifyAttempt(base, shard, mode, devices, assignment, observe) {
     const switches = new Set(['MAESTRO_HARMONYOS_LAYOUT_RPC_REQUIRED', 'MAESTRO_HARMONYOS_LAYOUT_RPC_AUTO']);
     const keys = Object.keys(environment).sort();
     const fingerprint = names => hash(JSON.stringify(names.map(name => [name, environment[name]])));
-    observe({ run: result.runId, attempt: result.attemptId, target: hash(result.deviceId),
+    observe({ run: result.runId, attempt: result.attemptId, target: hash(result.deviceId), observations,
       full: fingerprint(keys), inputs: fingerprint(keys.filter(name => !switches.has(name))) });
   }
   return deviceDetails(summary, index, sources, root);
 }
 
 export async function loadBatch(file, verify = false, observe) {
-  const raw = uniqueJson(await readBytes(file, limit));
+  const bytes = await readBytes(file, limit);
+  const raw = uniqueJson(bytes);
   const report = validateBatch(raw);
   if (verify) {
     const base = path.dirname(path.resolve(file)), devices = new Set();
     check(isDeepStrictEqual(raw.plan, uniqueJson(await readBytes(path.join(base, 'plan.json'), limit / 2))), 'plan copy');
     check(hash(await readBytes(path.join(base, 'junit.xml'), limit * 4)) === raw.junitSha256, 'combined JUnit');
+    const summarySha256 = hash(bytes);
+    const receipt = observe && (item => observe({ ...item, summarySha256 }));
     for (const shard of report.shards) {
-      shard.evidence = await verifyAttempt(base, shard, report.mode, devices, raw.plan.shards[shard.index - 1], observe);
+      shard.evidence = await verifyAttempt(base, shard, report.mode, devices, raw.plan.shards[shard.index - 1], receipt);
     }
   }
   // Attempts are private host-side locators. The shareable result contains only shard numbers and relative Flow names.
