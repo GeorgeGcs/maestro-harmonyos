@@ -137,7 +137,15 @@ class CleanupFenceProducer {
         Files.writeString(source, (large ? "uitest() { printf exported > \"$3\"; }; " : "") + script.replace("/data/local/tmp/", "./remote/") + "\n", StandardOpenOption.CREATE_NEW);
         Process process = new ProcessBuilder(bash, source.toString().replace('\\', '/')).directory(root.toFile())
             .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
-        if (!process.waitFor(15, TimeUnit.SECONDS)) { process.destroyForcibly().waitFor(); throw new IllegalStateException("Fixture shell timeout"); }
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            // This is a harness failure. expectBlocked must never interpret a
+            // stalled local shell as proof that the device refused a claim.
+            var children = process.descendants().toList();
+            process.destroyForcibly();
+            children.forEach(ProcessHandle::destroyForcibly);
+            process.waitFor(5, TimeUnit.SECONDS);
+            throw new AssertionError("Fixture shell timed out at command " + id + " in " + mode);
+        }
         return new HdcCommandResult(process.exitValue(), Files.readString(stdout), Files.readString(stderr));
     }
     JsonNode gate() throws Exception {
@@ -146,25 +154,30 @@ class CleanupFenceProducer {
     void save(String name, Object value) throws Exception { Files.write(root.resolve(name), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(value), StandardOpenOption.CREATE_NEW); }
     static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
     @SuppressWarnings("unchecked") static <T extends Throwable> void raise(Throwable error) throws T { throw (T) error; }
-    void expectBlocked() throws Exception {
+    Exception expectBlocked() throws Exception {
         try { recovery.recover(DEVICE, owner); throw new AssertionError("Recovery unexpectedly released"); }
         catch (Exception expected) {
             boolean interrupted = Thread.interrupted();
             save("expected-failure-" + UUID.randomUUID() + ".json", Map.of("message", expected.toString(), "interrupted", interrupted));
             if (mode.equals("cancel-after-claim") && expected instanceof InterruptedException) check(interrupted, "Cancellation flag was lost");
+            if (!gate().get("state").asText().equals("quarantined")) {
+                throw new AssertionError("Failed recovery changed lease state", expected);
+            }
+            return expected;
         }
-        check(gate().get("state").asText().equals("quarantined"), "Failed recovery changed lease state");
     }
     void run() throws Exception {
+        Exception refusal = null;
         boolean remainsBlocked = Set.of("before-marker", "clean-before-marker", "old-wins", "unknown-child", "unknown-file", "cancel-after-claim").contains(mode);
         if (!Set.of("complete", "inventory", "new-lease", "removed-fence", "normal-recover-refused").contains(mode)) {
-            expectBlocked();
+            refusal = expectBlocked();
             Thread.interrupted();
         }
         if (remainsBlocked) {
             if (mode.equals("before-marker") || mode.equals("clean-before-marker") || mode.equals("cancel-after-claim")) expectBlocked();
-            if (mode.equals("old-wins")) check(gate().get("schemaVersion").asInt() == 1,
-                "An acknowledged failed claim should restore the ordinary quarantine");
+            if (mode.equals("old-wins") && gate().get("schemaVersion").asInt() != 1) {
+                throw new AssertionError("An acknowledged failed claim should restore the ordinary quarantine", refusal);
+            }
             save("input.json", Map.of("deviceId", DEVICE, "recoveryRoot", root.toString(), "createdAt", since));
         } else {
             Map<String,Object> response = (Map) recovery.recover(DEVICE, owner);

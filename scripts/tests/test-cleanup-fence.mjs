@@ -6,6 +6,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { runStep } from '../host-suite/suite.mjs';
 import { verifyCleanupFenceGate, verifyCleanupFenceReceipt } from '../recovery/verify-cleanup-fence.mjs';
 import { verifyCleanupFenceReport } from '../../examples/agent-client/cleanup-fence.mjs';
 import { verifyState, verifyDeviceRelease } from '../ci/verify-state.mjs';
@@ -44,11 +45,24 @@ async function produce(t, mode = 'complete') {
   const parent = path.resolve(process.env.MAESTRO_TEST_TEMP ?? os.tmpdir());
   await fs.mkdir(parent, { recursive: true });
   const root = await fs.mkdtemp(path.join(parent, 'fence-'));
-  t.after(async () => { assert.equal(path.dirname(root), parent); await fs.rm(root, { recursive: true, force: true }); });
+  t.after(async () => {
+    assert.equal(path.dirname(root), parent);
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   const output = path.join(root, 'evidence');
-  await execute(process.env.MAESTRO_TEST_JAVA, ['--class-path', path.join(process.env.MAESTRO_TEST_CLI, 'lib', '*'),
-    path.resolve('scripts/tests/fixtures/CleanupFenceProducer.java'), output, process.env.MAESTRO_TEST_BASH, mode],
-  { windowsHide: true, timeout: 90000 });
+  // A timeout of execFile alone can leave Git Bash writing into the temporary
+  // inventory after the JVM exits. Use the suite's Windows process-tree cleanup.
+  const result = await runStep({
+    group: 'Recovery', id: 'producer', kind: 'command', executable: process.env.MAESTRO_TEST_JAVA,
+    args: ['--class-path', path.join(process.env.MAESTRO_TEST_CLI, 'lib', '*'),
+      path.resolve('scripts/tests/fixtures/CleanupFenceProducer.java'), output, process.env.MAESTRO_TEST_BASH, mode],
+    cwd: process.cwd(), timeoutMs: 90_000,
+  }, root, process.env);
+  if (result.status !== 'passed') {
+    const log = await fs.readFile(result.stderrPath, 'utf8');
+    const cause = result.timedOut ? 'fixture exceeded 90 seconds' : result.error ?? 'exit ' + result.exitCode;
+    throw new Error([mode + ' ' + cause, result.terminationError, log.slice(-4096)].filter(Boolean).join('\n'));
+  }
   const input = JSON.parse(await fs.readFile(path.join(output, 'input.json'), 'utf8'));
   const gatePath = path.join(output, hash(input.deviceId) + '.owner.json');
   const gate = JSON.parse(await fs.readFile(gatePath, 'utf8'));
