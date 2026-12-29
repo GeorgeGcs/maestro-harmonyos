@@ -13,6 +13,10 @@ $flow = '.\examples\visual-regression\stable-tab.yaml'
 
 用例先保存 `tabBar0` 的画面，再抓取同一控件做比对。运行前没有 `first-tab.png`，因此检查器会提示要等本次截图生成。不要把同名图片放在这个 YAML 旁边，Maestro 会优先读取预先存在的文件。两次取图都在本次运行内完成，这只能检查短时间内画面是否一致。
 
+## 文字通过，比图失败
+
+[支付结果示例](receipt/README.md)有一个会裁掉部分图标的开关。用同一张基准图分别检查正常、裁切和还原后的页面，可以看出单独检查“支付成功”会漏掉哪类问题。
+
 ## 改成跨版本回归
 
 1. 在认可的应用版本上运行一次。在本次输出目录的 `takeScreenshot/` 下找到 `first-tab.png`，确认截图只包含目标页签，手动将其复制到自己测试目录的 `approved/first-tab.png`。

@@ -100,7 +100,7 @@ async function prepareEvidence(attempt) {
     }
   }
   if (result.failedStepId !== null && !entries.has(result.failedStepId)) throw new Error('Missing reported failure step.');
-  const stepEvents = new Map(), durations = new Map();
+  const stepEvents = new Map(), durations = new Map(), roots = new Map();
   for (const [name, sha256] of traces) {
     const [header, ...lines] = (await read(name, sha256)).toString('utf8').trimEnd().split('\n');
     const trace = JSON.parse(header);
@@ -108,11 +108,26 @@ async function prepareEvidence(attempt) {
         trace.runId !== result.runId || trace.attemptId !== result.attemptId || !uuid.test(trace.flowExecutionId)) {
       throw new Error('Expected a supported v1 or v2 step trace for this attempt.');
     }
-    const starts = new Map();
-    for (const line of lines) {
+    if (roots.has(trace.flowExecutionId)) throw new Error('Ambiguous Flow execution identity.');
+    const root = { file: trace.flowPath, sha256: trace.flowSha256, complete: lines.length > 0, steps: [] };
+    roots.set(trace.flowExecutionId, root);
+    const starts = new Map(), sequences = new Set();
+    for (const [position, line] of lines.entries()) {
       const event = JSON.parse(line);
+      root.complete &&= event.flowExecutionId === trace.flowExecutionId && event.sequence === position;
+      if (event.event === 'traceStarted' || event.event === 'traceCompleted' && position !== lines.length - 1) {
+        root.complete = false;
+      }
+      if (position === lines.length - 1) {
+        root.complete &&= event.event === 'traceCompleted' && event.expectedEventCount === lines.length;
+      }
+      if (event.event === 'stepStarted' || event.event === 'stepFinished' || event.event === 'stepInterrupted') {
+        root.complete &&= entries.has(event.stepId);
+      }
       if (!entries.has(event.stepId)) continue;
       if (event.event === 'stepStarted') {
+        root.complete &&= !sequences.has(event.executionSequence) && !starts.has(event.stepId);
+        sequences.add(event.executionSequence);
         starts.set(event.stepId, starts.has(event.stepId) ? null : event);
         continue;
       }
@@ -120,7 +135,14 @@ async function prepareEvidence(attempt) {
       if (event.flowExecutionId !== trace.flowExecutionId || stepEvents.has(event.stepId)) throw new Error('Ambiguous step trace.');
       stepEvents.set(event.stepId, event);
       durations.set(event.stepId, stepDurationMs(starts.get(event.stepId), event));
+      const startRetry = starts.get(event.stepId)?.retryContext;
+      root.complete &&= durations.get(event.stepId) !== null && Array.isArray(event.retryContext) &&
+        (startRetry === undefined || (Array.isArray(startRetry) && startRetry.length === event.retryContext.length &&
+          startRetry.every((frame, i) => frame?.tryNo === event.retryContext[i]?.tryNo))) &&
+        event.retryContext.length <= 32 && event.retryContext.every(f => Number.isSafeInteger(f?.tryNo) && f.tryNo > 0);
+      root.steps.push({ id: event.stepId, start: starts.get(event.stepId)?.elapsedNanos, end: event.elapsedNanos });
     }
+    root.complete &&= root.steps.length > 0 && root.steps.length === starts.size;
   }
 
   // Build a single validated inventory. Neither format has a faster path that
@@ -183,7 +205,7 @@ async function prepareEvidence(attempt) {
   }
   locateSources(sections);
   const steps = sections.filter(section => section.entry.stepId).map(section => section.step);
-  return { result, sections, read, summary: runSummary(result, steps) };
+  return { result, sections, read, roots, summary: runSummary(result, steps) };
 }
 
 // Offsets are UTF-16 indices into the archived source. Walk each unique file
@@ -268,8 +290,12 @@ function runSummary(result, steps) {
   };
 }
 
-export async function buildEvidenceSummary(attempt) {
-  return (await prepareEvidence(attempt)).summary;
+export async function buildEvidenceSummary(attempt, { onTrace } = {}) {
+  const { roots, summary } = await prepareEvidence(attempt);
+  // Only the shard reader needs the original path to bind a trace to a frozen
+  // top-level Flow. Never put that path or a raw trace in the portable summary.
+  if (onTrace) for (const root of roots.values()) onTrace(root);
+  return summary;
 }
 
 export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport } = {}) {

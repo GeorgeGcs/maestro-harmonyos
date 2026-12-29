@@ -1,0 +1,9 @@
+appId: org.harmonypanda.maestro.receipt
+---
+- assertVisible: 支付成功
+- assertScreenshot:
+    path: approved/status.png
+    cropOn:
+      id: 'receipt\.status'
+    thresholdPercentage: 99
+- takeScreenshot: receipt-after-check

@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -153,4 +154,26 @@ export async function run(): Promise<void> {
   assert.match(await help('permissions'), /API 26/);
   assert.doesNotMatch(await help('setPermissions'), /API 26/);
   console.log('PASS: VSIX explains HarmonyOS conditions on command names and launch properties, not selector values.');
+
+  // Load the same handler used by the recorder and Testing views from the installed VSIX.
+  const { openReplayLink }: typeof import('../src/evidence-editor') =
+    require(path.join(extension.extensionPath, 'dist', 'src', 'evidence-editor.js'));
+  const source = path.join(cases, 'receipt.yaml');
+  const yaml = header + '- assertVisible: 支付成功\n- assertScreenshot: approved/status.png\n';
+  await fs.writeFile(source, yaml);
+  const snapshot = { label: 'Flow', file: source, offset: yaml.indexOf('- assertScreenshot'),
+    sha256: createHash('sha256').update(yaml).digest('hex') };
+  await openReplayLink(snapshot);
+  const receipt = vscode.window.activeTextEditor!;
+  assert.equal(path.relative(source, receipt.document.fileName), '');
+  assert.equal(receipt.selection.start.line, 3);
+  assert.match(receipt.document.getText(receipt.selection), /assertScreenshot/);
+  await receipt.edit(builder => builder.insert(new vscode.Position(0, 0), '# local edit\n'));
+  await assert.rejects(openReplayLink(snapshot), /YAML 快照已改变/);
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  const comparison = { label: '实测图', file: baseline, screenshotPhase: 'failure' as const,
+    comparison: { stem: 'receipt', role: 'actual' as const } };
+  await assert.rejects(openReplayLink(comparison), /缺少图像摘要/);
+  await assert.rejects(openReplayLink({ ...comparison, sha256: 'f'.repeat(64) }), /产物已改变/);
+  console.log('PASS: VSIX opens the exact visual assertion and refuses edited YAML or unverified comparison images.');
 }

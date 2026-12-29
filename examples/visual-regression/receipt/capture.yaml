@@ -1,0 +1,10 @@
+appId: org.harmonypanda.maestro.receipt
+---
+- stopApp
+- launchApp
+- assertVisible: 模拟图标裁切
+- assertVisible: 支付成功
+- takeScreenshot:
+    path: status
+    cropOn:
+      id: 'receipt\.status'

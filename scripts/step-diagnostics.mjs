@@ -6,6 +6,7 @@ const eventLine = /^step=(0|[1-9]\d{0,8}) (.+)$/;
 const inputLine = /^input=([1-9]\d{0,8}) kind=([A-Z0-9_]{1,64}) (hdc=requested|receipt=confirmed|receipt=rejected|receipt=unknown)$/;
 const layoutLine = /^layout=([1-9]\d{0,8}) (rpc=ok|rpc=failed reason=[\w.-]{1,160} policy=(?:fallback|required)|hdc=(?:ok|failed) route=(?:direct|fallback|rpc_budget_too_small))$/;
 export const transportLimit = 32 * 1024;
+const focusLine = /^launch=focus dispatchMs=(\d{1,9}) firstFocusMs=(missing|\d{1,9}) waitMs=(\d{1,9}) samples=(\d{1,9}) timeouts=(\d{1,9}) readErrors=(\d{1,9}) reactivated=(true|false) stable=(true|false)$/;
 
 export function stepDurationMs(start, finish) {
   if (start?.event !== 'stepStarted' || !['stepFinished', 'stepInterrupted'].includes(finish?.event) ||
@@ -41,6 +42,17 @@ export function summarizeTransport(text, sequence) {
       continue;
     }
     if (event === 'tap=retry reason=no_change') { counts.retryTaps++; continue; }
+    if (event === 'focus=separate_queries') { counts.separateFocusQueries = true; continue; }
+    const focus = focusLine.exec(event);
+    if (focus) {
+      const firstFocusMs = focus[2] === 'missing' ? null : Number(focus[2]);
+      const waitMs = Number(focus[3]), samples = Number(focus[4]), stable = focus[8] === 'true';
+      if (counts.launch || (firstFocusMs !== null && (firstFocusMs > waitMs || !samples)) ||
+          (stable && (firstFocusMs === null || samples < 2))) return invalid();
+      counts.launch = { dispatchMs: Number(focus[1]), firstFocusMs, waitMs, samples,
+        timeouts: Number(focus[5]), readErrors: Number(focus[6]), reactivated: focus[7] === 'true', stable };
+      continue;
+    }
     if (/^kind=[A-Z0-9_]{1,64} hdc=process_started callId=[\da-f-]{36}$/.test(event)) continue;
     const input = inputLine.exec(event);
     if (input) {
@@ -83,7 +95,7 @@ export function summarizeTransport(text, sequence) {
   }
   for (const input of inputs.values()) if (!input.receipt) counts.missing++;
   if ([...layouts.values()].includes('fallback') || counts.missing) counts.incomplete = true;
-  if (!inputs.size && !layouts.size && !counts.retryTaps) return invalid();
+  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch) return invalid();
   return { available: true, ...counts };
 }
 
@@ -91,6 +103,12 @@ export function transportNotes(t) {
   if (!t) return [];
   if (!t.available) return ['通道记录不完整或与当前步骤不符，无法确认设备动作。请先核对现场。'];
   const notes = [];
+  if (t.launch) {
+    const l = t.launch;
+    notes.push('启动命令 ' + l.dispatchMs + ' ms，首次焦点' +
+      (l.firstFocusMs === null ? '未确认' : ' ' + l.firstFocusMs + ' ms') +
+      '，焦点等待共 ' + l.waitMs + ' ms，' + (l.stable ? '已连续确认' : '未确认稳定') + '。');
+  }
   if (t.unknown || t.missing) notes.push(`设备执行结果未知。回执未知 ${t.unknown} 次，缺少回执 ${t.missing} 次。重跑前请先核对应用状态，避免重复操作。`);
   if (t.rejected) notes.push(`设备命令返回失败 ${t.rejected} 次，请检查该步的错误和通道日志。`);
   if (t.requested || t.confirmed) notes.push(`设备操作请求 ${t.requested} 次，收到成功回执 ${t.confirmed} 次。页面结果以断言为准。`);

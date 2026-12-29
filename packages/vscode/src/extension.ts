@@ -9,7 +9,8 @@ import { queryDeviceChoices, requireSelectable, reserveTouch } from './device-re
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, replayInputs, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
-import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedEvidenceBytes, verifiedYamlLine } from './replay-evidence';
+import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedYamlLine } from './replay-evidence';
+import { openReplayLink } from './evidence-editor';
 import { saveBaseline } from './visual-baseline';
 import { pickCalibration } from './calibration-view';
 import { InteractiveRun, RunRequest } from './interactive-run';
@@ -135,7 +136,7 @@ class Recorder implements vscode.Disposable {
   private preparationCancelled = false;
   private preparingInputs?: AbortController;
   readonly impact = new ImpactView(uri => this.settings(uri), uris => this.checkSelected(uris));
-  readonly tests = new FlowTesting(this.impact, request => this.startPlanned(request), link => this.openLink(link));
+  readonly tests = new FlowTesting(this.impact, request => this.startPlanned(request), openReplayLink);
   private disposed = false;
   private readonly activeLine = vscode.window.createTextEditorDecorationType({
     isWholeLine: true, backgroundColor: new vscode.ThemeColor('editor.stackFrameHighlightBackground'),
@@ -916,29 +917,7 @@ class Recorder implements vscode.Disposable {
     if (request !== this.evidenceRequest || typeof index !== 'number' || !Number.isInteger(index)) return;
     const picked = this.evidenceLinks[index];
     if (!picked || this.busy) return;
-    await this.openLink(picked);
-  }
-  private async openLink(picked: ReplayEvidenceLink) {
-    const uri = vscode.Uri.file(picked.file);
-    if (picked.offset === undefined) {
-      if (picked.sha256 && /\.(?:txt|log|json)$/i.test(picked.file)) {
-        const content = (await verifiedEvidenceBytes(picked)).toString('utf8');
-        const document = await vscode.workspace.openTextDocument({ language: picked.file.endsWith('.json') ? 'json' : 'log', content });
-        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
-        return;
-      }
-      if (picked.sha256 && replayFileHash(await boundedRead(picked.file, 4 * 1024 * 1024)) !== picked.sha256) {
-        throw new Error('运行产物已改变。');
-      }
-      await vscode.commands.executeCommand('vscode.open', uri, vscode.ViewColumn.Beside);
-      return;
-    }
-    const bytes = await boundedRead(picked.file, 4 * 1024 * 1024);
-    const document = await vscode.workspace.openTextDocument(uri);
-    const lineNo = picked.sha256 && verifiedYamlLine(bytes, document.getText(), picked.offset, picked.sha256);
-    if (typeof lineNo !== 'number') throw new Error('运行时的 YAML 快照已改变。');
-    const line = document.lineAt(lineNo);
-    await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, selection: line.range });
+    await openReplayLink(picked);
   }
   async shutdown(): Promise<void> {
     await this.stop().catch(error => this.output.appendLine(errorMessage(error)));

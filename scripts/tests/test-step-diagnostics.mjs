@@ -66,6 +66,20 @@ test('foreign, duplicated or malformed evidence cannot be rendered as a confirme
   assert.deepEqual(transportNotes(null), []);
 });
 
+test('focus timing stays separate from input receipts and rejects inconsistent samples', () => {
+  const line = 'launch=focus dispatchMs=400 firstFocusMs=300 waitMs=780 samples=2 timeouts=0 readErrors=0 reactivated=false stable=true';
+  const t = summarizeTransport(log('focus=separate_queries', line), 4);
+  assert.equal(t.available, true);
+  assert.equal(t.launch.firstFocusMs, 300);
+  assert.equal(t.launch.waitMs, 780);
+  assert.equal(t.confirmed, 0);
+  assert.match(transportNotes(t)[0], /780 ms/);
+  for (const bad of [line.replace('samples=2', 'samples=1'), line.replace('300', 'missing'), line.replace('300', '800')]) {
+    assert.equal(summarizeTransport(log(bad), 4).available, false);
+  }
+  assert.equal(summarizeTransport(log(line, line), 4).available, false);
+});
+
 test('timing requires a matching monotonic event pair, and distinguishes zero from missing data', () => {
   const start = { event: 'stepStarted', stepId: 'id', flowExecutionId: 'flow', executionSequence: 0, elapsedNanos: 8 };
   const end = { ...start, event: 'stepInterrupted', elapsedNanos: 123500008 };

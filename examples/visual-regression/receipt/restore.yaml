@@ -1,0 +1,8 @@
+appId: org.harmonypanda.maestro.receipt
+---
+- assertVisible: 恢复完整图标
+- tapOn:
+    id: 'receipt\.toggle'
+    retryTapIfNoChange: false
+- assertVisible: 模拟图标裁切
+- takeScreenshot: receipt-restored
