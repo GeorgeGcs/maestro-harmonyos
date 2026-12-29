@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from './is-main.mjs';
 import { parseArgs, promisify } from 'node:util';
-import { AgentClient, RemoteError } from '../examples/agent-client/client.mjs';
+import { AgentClient, closeBridge, RemoteError } from '../examples/agent-client/client.mjs';
 
 const exec = promisify(execFile);
 const defaultCli = fileURLToPath(new URL('../.upstream/maestro/maestro-cli/build/install/maestro', import.meta.url));
@@ -60,11 +60,11 @@ export async function inspect(options, execTool = exec) {
       '-classpath', path.join(library, '*'), 'maestro.cli.AppKt', '--platform', 'harmonyos', 'harmonyos-bridge'],
     { env, requestTimeoutMs: 20_000 });
     let bridgeConfirmed = false;
+    const cliIndex = checks.length;
     try {
       const capabilities = await client.request('agent.describe');
-      if (!capabilities.data.methods?.includes('agent.preflight')) throw new Error('CLI does not expose agent.preflight.');
+      if (!Array.isArray(capabilities.data.methods) || !capabilities.data.methods.includes('agent.preflight')) throw new Error('CLI does not expose agent.preflight.');
       bridgeConfirmed = true;
-      add('cli', 'passed', 'CLI_READY', 'HarmonyOS agent bridge replied.');
       if (options.device && hdcProbe.status === 'fulfilled') {
         const { data } = await client.request('agent.preflight', {
           deviceId: options.device, appId: options.app, abilityName: options.ability, moduleName: options.module,
@@ -83,7 +83,13 @@ export async function inspect(options, execTool = exec) {
         add(bridgeConfirmed ? 'preflight' : 'cli', 'unknown', bridgeConfirmed ? 'PREFLIGHT_UNCONFIRMED' : 'CLI_UNCONFIRMED',
           `${error.message} Check the CLI version and local tool configuration.`);
       }
-    } finally { await client.close(); }
+    } finally {
+      const { problem } = await closeBridge(client);
+      if (bridgeConfirmed) {
+        checks.splice(cliIndex, 0, { name: 'cli', required: true, ...(problem ??
+          { status: 'passed', code: 'CLI_READY', message: 'HarmonyOS agent bridge replied and exited cleanly.' }) });
+      } else if (problem) add('cliExit', problem.status, problem.code, problem.message);
+    }
   }
   const readiness = checks.some(check => check.required && check.status === 'failed') ? 'blocked'
     : checks.some(check => check.required && check.status === 'unknown') ? 'unknown' : 'ready';

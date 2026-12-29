@@ -8,6 +8,53 @@ import test from 'node:test';
 import { AgentClient, RemoteError } from '../../examples/agent-client/client.mjs';
 import { inspect } from '../doctor.mjs';
 
+test('doctor needs both a valid reply and a clean, confirmed process exit', async t => {
+  setHdcEnvironment(t, undefined);
+  const root = await mkdtemp(path.join(tmpdir(), 'doctor-bridge-exit-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'lib'));
+  await writeFile(path.join(root, 'lib', 'fixture.jar'), '');
+  const execTool = async tool => {
+    if (tool === 'java-ok') return { stdout: '', stderr: 'openjdk version "17.0.10"' };
+    throw new Error('HDC unavailable');
+  };
+  let scenario;
+  const clean = { code: 0, signal: null, forced: false };
+  t.mock.method(AgentClient, 'spawn', () => ({
+    async request() {
+      if (scenario.invalid) throw new Error('primary request error');
+      return { data: { methods: ['agent.preflight'] } };
+    },
+    profileError: true,
+    failure: scenario.failure,
+    async close() {
+      if (scenario.throws) throw new Error('secondary shutdown error');
+      return scenario.exit;
+    },
+  }));
+  for (scenario of [
+    { exit: clean, expected: 'CLI_READY', state: 'ready' },
+    { exit: { ...clean, code: 1 }, expected: 'CLI_EXIT_FAILED', state: 'blocked' },
+    { exit: { ...clean, forced: true }, expected: 'CLI_EXIT_FORCED' },
+    { exit: { ...clean, signal: 'SIGTERM' }, expected: 'CLI_EXIT_SIGNAL' },
+    { exit: { ...clean, exitUnknown: true }, expected: 'CLI_EXIT_UNCONFIRMED' },
+    { exit: { code: 0 }, expected: 'CLI_EXIT_UNCONFIRMED' },
+    { exit: clean, failure: new Error('bad trailing response'), expected: 'CLI_PROTOCOL_FAILED' },
+    { throws: true, invalid: true, expected: 'CLI_UNCONFIRMED' },
+  ]) {
+    const result = await inspect({ java: 'java-ok', 'cli-dir': root }, execTool);
+    assert.equal(result.readiness, scenario.state ?? 'unknown');
+    const cli = result.checks.filter(c => c.name === 'cli');
+    assert.equal(cli.length, 1);
+    assert.equal(cli[0].code, scenario.expected);
+    if (scenario.exit?.code === 1) assert.match(cli[0].message, /AppData/);
+    if (scenario.invalid) {
+      assert.match(cli[0].message, /primary request error/);
+      assert.equal(result.checks.at(-1).code, 'CLI_EXIT_UNCONFIRMED');
+    }
+  }
+});
+
 const doctor = fileURLToPath(new URL('../doctor.mjs', import.meta.url));
 
 test('doctor help distinguishes the required bundle from a discoverable launch ability', () => {
@@ -62,7 +109,7 @@ test('preflight distinguishes rejected input from a transport failure', async t 
       assert.equal(method, 'agent.preflight');
       throw error;
     },
-    async close() {},
+    async close() { return { code: 0, signal: null, forced: false }; },
   }));
   const options = { device: 'test', command: ['tapOn', 'tapOn'], java: 'fixture-java', hdc: 'fixture-hdc', 'cli-dir': root };
   const blocked = await inspect(options, execTool);
@@ -101,7 +148,7 @@ test('a usable CLI is ready without auto-detected HDC, and an explicit HDC check
       assert.equal(method, 'agent.describe');
       return { data: { methods: ['agent.preflight'] } };
     },
-    async close() {},
+    async close() { return { code: 0, signal: null, forced: false }; },
   }));
   const options = { java: 'fixture-java', 'cli-dir': root };
   const host = await inspect(options, execTool);
@@ -128,7 +175,7 @@ test('an explicit HDC configured through MAESTRO_HARMONYOS_HDC is required like 
       assert.equal(method, 'agent.describe');
       return { data: { methods: ['agent.preflight'] } };
     },
-    async close() {},
+    async close() { return { code: 0, signal: null, forced: false }; },
   }));
   setHdcEnvironment(t, 'missing-hdc');
   const result = await inspect({ java: 'fixture-java', 'cli-dir': root }, execTool);

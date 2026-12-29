@@ -25,6 +25,29 @@ export class RemoteError extends Error {
 
 function object(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
+// A successful JSONL reply can precede an error in the CLI's shutdown hooks.
+// Keep the raw exit separate from the request result and any device release receipt.
+export async function closeBridge(client) {
+  let exit;
+  try { exit = await client.close(); }
+  catch { /* No verified process exit. Preserve the original request error at the caller. */ }
+  const problem = (code, message, status = 'unknown') => ({ exit: exit ?? null, problem: { code, message, status } });
+  if (!exit || exit.exitUnknown) return problem('CLI_EXIT_UNCONFIRMED', 'Bridge exit was not confirmed. Check the original process before retrying.');
+  if (exit.forced) return problem('CLI_EXIT_FORCED', 'Bridge shutdown timed out and required forced termination.');
+  if (exit.signal) return problem('CLI_EXIT_SIGNAL', 'Bridge terminated by signal ' + exit.signal + '.');
+  if (!Number.isInteger(exit.code) || exit.forced !== false || exit.signal !== null) {
+    return problem('CLI_EXIT_UNCONFIRMED', 'The bridge did not report a complete exit status.');
+  }
+  if (exit.code !== 0) {
+    const hint = client.profileError
+      ? ' Windows could not resolve the user data folder. Check the runner profile and AppData directories.'
+      : ' Check the CLI diagnostics and Java environment.';
+    return problem('CLI_EXIT_FAILED', 'Bridge exited with code ' + exit.code + '.' + hint, 'failed');
+  }
+  if (client.failure) return problem('CLI_PROTOCOL_FAILED', 'Bridge transport failed before shutdown completed.');
+  return { exit, problem: null };
+}
+
 export function validateDocument(value, kind, versions = [1, 2]) {
   if (!object(value) || value.protocol !== 'maestro.harmonyos.agent' || !versions.includes(value.schemaVersion) ||
       value.kind !== kind || !Number.isSafeInteger(value.revision) || value.revision < 0 || !object(value.data)) {
@@ -63,7 +86,16 @@ export class AgentClient {
     child.stdout.on('end', () => {
       if (this.lineBytes) this.fail(new Error('Bridge stdout ended in a truncated JSONL response.'));
     });
-    child.stderr.on('data', chunk => diagnostics?.write(chunk));
+    let suffix = '';
+    child.stderr.on('data', chunk => {
+      diagnostics?.write(chunk);
+      // Match across chunks without retaining arbitrary diagnostics or user paths.
+      if (!this.profileError) {
+        const text = suffix + chunk.toString('utf8');
+        this.profileError = text.includes('SHGetKnownFolderPath returns an error');
+        suffix = text.slice(-40);
+      }
+    });
     child.on('error', error => this.fail(error));
     child.stdin.on('error', error => this.fail(error));
     child.on('close', (code, signal) => {

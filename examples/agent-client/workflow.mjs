@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { RemoteError, RequestTimeoutError } from './client.mjs';
+import { closeBridge, RemoteError, RequestTimeoutError } from './client.mjs';
 import { isTerminalStatus, verifyEvidence, verifyRecoveryReport } from './evidence.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -245,8 +245,12 @@ export async function runWorkflow({ client, deviceId, appId, abilityName, module
       } catch (error) { summary.errors.push(failure(error, 'release or recovery')); summary.status = 'unknown'; }
     }
     signal?.removeEventListener('abort', stop);
-    summary.bridgeExit = await client.close();
-    if (summary.bridgeExit.forced || (sessionId && summary.bridgeExit.code !== 0)) summary.status = 'unknown';
+    const { exit, problem } = await closeBridge(client);
+    summary.bridgeExit = exit;
+    if (problem) {
+      summary.errors.push({ phase: 'bridge exit', ...problem });
+      if (sessionId || summary.status === 'passed' || demoReleased) summary.status = 'unknown';
+    }
     summary.cancelDemoCompleted = demoReleased && stopReason === 'demo' && summary.status === 'cancelled';
     await saveJson(path.join(directory, 'summary.json'), summary);
   }
