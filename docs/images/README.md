@@ -1,5 +1,9 @@
 # 文档图片来源
 
+## 两台模拟器并行回放
+
+[首页动图](component-collection-parallel.gif)录于 2026 年 12 月 29 日。两台鸿蒙模拟器分担 ComponentCollection 的不同 Flow。左侧可见[滚动和输入](../../examples/component-collection/flows/04-scroll.yaml)，右侧可见[弹窗交互](../../examples/component-collection/flows/02-dialogs.yaml)。片段长约 26 秒，展示的是一批测试中的部分操作。
+
 ## 多设备回归的两份报告
 
 [分担用例](shard-review.png)来自同一组五条 ComponentCollection 用例。单设备 74.126 秒，双设备 47.994 秒，对应[计时记录](../progress/2026-12-27-device-shards.csv)中的第 11 批和第 1 批。图中用时按秒保留两位小数。

@@ -6,6 +6,10 @@
 
 **用标准 Maestro YAML 编写鸿蒙应用的界面自动化测试。** 在电脑上连接设备，查找控件、点击、输入、滑动和检查结果，保存截图与运行报告。应用改版后可以重复执行同一个 Flow，检查原有操作是否仍然正常。
 
+**两台鸿蒙模拟器并行跑一套回归用例。** 左侧[滚动到输入框](examples/component-collection/flows/04-scroll.yaml)，输入 `panda-scroll` 后收起键盘。右侧同时[检查警告弹窗](examples/component-collection/flows/02-dialogs.yaml)。[查看分片命令和运行报告](docs/device-shards.md#真正执行)
+
+![ComponentCollection 双设备回放，左侧滚动和输入，右侧操作 AlertDialog 弹窗](docs/images/component-collection-parallel.gif)
+
 **同一个按钮，为什么 Flutter 用文字、React Native 用 ID？** 在[计数器样例](examples/frameworks/README.md)中，Flutter 的按钮标识没有出现在系统控件树里，React Native 的两个按钮又恰好同名。v0.2.4 的[录制器](packages/vscode/README.md#录制与回放)会按当前快照核对匹配数，显示目标窗口。用 CSS 操作 ArkWeb 页面时，还能核对绑定的文档。[各框架支持范围](#测试-flutter-和其他三方框架)
 
 **从 v0.2.3 升级，请同时更换 CLI 和 VS Code 插件。** 需要验证刚打出的应用包时，可以[核对 HAP 后直接运行 Flow](docs/user-guide.md#安装后直接运行)。录制和回放共用同一台电脑上的设备占用记录。CI 作业需要中止时，可[按作业 ID 请求停止并核对释放结果](docs/ci.md#停止单设备任务)。
@@ -23,7 +27,7 @@
 ## 交付进度
 
 - **交付时间：** 具备交付条件后提前提交，最晚 2026 年 12 月 23 日。
-- **当前进度**为 **100%**（更新于 2026 年 12 月 28 日 03:13，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
+- **当前进度**为 **100%**（更新于 2026 年 12 月 29 日 20:56，北京时间）。课题交付已完成。下表按验证时使用的版本列出结果。
 
 Maestro 鸿蒙适配、YAML 执行、重试与报告、VSCode 辅助工具和通用 CI 入口已实现。手机固定版本的 HMOS 完整组件套件在同一台真机上 **20/20 轮首次通过，通过率 100%**；未使用 YAML 重试，人工干预、固定输入和执行证据均已复核，所有轮次正常清理。后续修复及平板验证单独记录，不替换这份版本基线。
 
