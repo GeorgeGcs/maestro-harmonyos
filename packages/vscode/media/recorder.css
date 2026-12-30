@@ -68,7 +68,8 @@ html[data-host=vscode] [data-web],html[data-host=web] [data-vscode],
 #mh-workbench .mh-deviceShell{width:fit-content;max-width:94%;min-width:0;line-height:0;padding:5px;background:#1a2433;border-radius:22px;box-shadow:0 9px 22px -5px #0c224435,0 1px 3px #0f244424,inset 0 0 0 2px #414c5d}
 #mh-workbench .mh-display{position:relative;border-radius:17px;overflow:hidden;background:#f1f3f5}
 #mh-workbench .mh-photo{width:auto;height:auto;display:block;max-width:100%;max-height:var(--frame-height,60dvh);user-select:none}
-#mh-workbench .mh-resolution{color:var(--mh-dim);font-size:12px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
+#mh-workbench #layoutBackend{border-left:1px solid currentColor;padding-left:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mh-workbench .mh-resolution{max-width:100%;color:var(--mh-dim);font-size:12px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
 #mh-workbench .mh-mark{position:absolute;inset:0;pointer-events:none}
 #mh-workbench .mh-bound{position:absolute;box-shadow:inset 0 0 0 2px var(--mh-fill);background:color-mix(in srgb,var(--mh-fill) 11%,transparent);border-radius:4px;color:#fff}
 #mh-workbench .mh-bound span{position:absolute;bottom:calc(100% + 5px);right:3px;background:var(--mh-fill);color:white;padding:3px 6px;border-radius:4px;font:12px/1.25 var(--mh-mono);white-space:nowrap;box-shadow:0 1px 4px #12264230}

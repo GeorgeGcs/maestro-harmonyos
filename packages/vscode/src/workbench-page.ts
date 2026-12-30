@@ -134,7 +134,7 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
     <div id="frameWrap" class="mh-deviceShell" hidden><div class="mh-display"><img class="mh-photo" id="runFrame" alt="最近一次运行截图" hidden></div></div>
     <div id="evidenceWrap" class="mh-deviceShell" hidden><div class="mh-display"><img class="mh-photo" id="stepFrame" alt="步骤截图"></div></div>
     <p id="runPreviewStatus" hidden></p>
-    <div class="mh-resolution">${icon('chip',14)}<span id="dimensions"></span></div>
+    <div class="mh-resolution">${icon('chip',14)}<span id="dimensions"></span><span id="layoutBackend" hidden></span></div>
   </div>
   <div class="mh-row device-tools" data-on="record">${tool('launch','启动应用','play')}${tool('back','返回','undo')}</div>
   <div id="photoOptions" data-on="report" class="mh-row"></div>

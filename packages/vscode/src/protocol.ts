@@ -10,6 +10,7 @@ export interface UiNode {
 export interface Snapshot {
   snapshotId: string; width: number; height: number;
   selectorPreviewVersion?: number;
+  layout?: { backend: 'rpc' | 'hdc-inline' | 'hdc-file'; reason: string };
   webContext?: WebContext;
   screenshot: { mimeType: 'image/png'; base64: string }; nodes: UiNode[];
 }
@@ -49,6 +50,12 @@ export function parseSnapshot(value: unknown): Snapshot {
       !string(value.screenshot.base64, MAX_BRIDGE_RESPONSE_BYTES) ||
       !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(value.screenshot.base64) ||
       !Array.isArray(value.nodes) || value.nodes.length > 100000) throw new Error('桥接返回的截图格式无效。');
+  const layout = value.layout;
+  if (layout !== undefined &&
+      (!object(layout) || typeof layout.backend !== 'string' || !['rpc', 'hdc-inline', 'hdc-file'].includes(layout.backend) ||
+       !string(layout.reason, 160) || !/^[A-Za-z0-9_.-]+$/.test(layout.reason))) {
+    throw new Error('桥接返回的取树通道无效。');
+  }
   const ids = new Set<string>();
   for (const node of value.nodes) {
     if (!object(node) || !string(node.nodeId, 300) || ids.has(node.nodeId) ||

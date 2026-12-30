@@ -94,6 +94,21 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     const image = byId(mode === 'report' ? 'stepFrame' : 'runFrame');
     const size = image.hasAttribute('src') && image.complete && image.naturalWidth ? image.naturalWidth+' × '+image.naturalHeight : '';
     const snap = state.snapshot;
+    const channel = mode === 'record' ? snap?.layout : undefined;
+    const transport = byId('layoutBackend');
+    transport.hidden = !channel;
+    if (channel) {
+      const labels = { rpc: 'RPC', 'hdc-inline': 'HDC 直传', 'hdc-file': 'HDC 文件' };
+      const fallback = {
+        listener_missing: '未启动 RPC', listener_unknown: '未确认监听', automatic_rpc_disabled: 'RPC 已禁用',
+        explicit_forward_unavailable: '转发不可用', emulator_lease_unverified: '未确认模拟器会话',
+        session_ownership_unavailable: '未确认会话归属', forward_unverified: '未确认转发',
+        rpc_missing_accessibility: 'RPC 缺少无障碍字段', rpc_budget_too_small: '剩余时间不足',
+      }[channel.reason] || (channel.reason.startsWith('rpc_read_failed_') ? 'RPC 读取失败' : 'RPC 不可用');
+      const note = channel.backend === 'rpc' ? '' : ' · ' + fallback;
+      transport.textContent = labels[channel.backend] + note;
+      transport.title = '本次控件树 · ' + channel.reason;
+    }
     byId('dimensions').parentElement.hidden = mode !== 'record' && !size;
     text('dimensions',mode === 'record' ? (snap ? snap.width+' × '+snap.height : '等待画面') :
       mode === 'debug' && r?.frameTime && r.preview && r.frame ? '最近一帧 · '+new Date(r.frameTime).toLocaleTimeString() : size);

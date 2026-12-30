@@ -20,6 +20,19 @@ test('layout fallback confirms a read but never increments the tap counter', () 
   assert.doesNotMatch(notes, /触发点击重试|效果成功/);
 });
 
+test('accessibility fallback and timeout have distinct explanations without echoing the device response', () => {
+  const counts = summarizeTransport(log('layout=1 rpc=missing_accessibility', 'layout=1 hdc=ok route=rpc_missing_accessibility',
+    'layout=2 hdc=ok route=rpc_missing_accessibility'), 4);
+  assert.equal(counts.incomplete, false);
+  assert.equal(counts.rpcFailed, 1);
+  assert.equal(counts.fallbackOk, 2);
+  assert.match(transportNotes(counts).join(' '), /无障碍/);
+  assert.equal(summarizeTransport(log(fallback, 'layout=1 hdc=ok route=rpc_missing_accessibility'), 4).available, false);
+  const timeout = summarizeTransport(log('layout=1 rpc=failed reason=rpc_read_failed_HdcTimeoutException policy=required'), 4);
+  assert.match(transportNotes(timeout).join(' '), /RPC 取树超时/);
+  assert.equal(timeout.fallbackOk, 0);
+});
+
 test('an unanswered command stays unconfirmed despite a successful layout or a process id', () => {
   for (const event of ['layout=1 rpc=ok', 'layout=1 hdc=ok route=rpc_budget_too_small']) {
     const counts = summarizeTransport(log(request, launch, event), 4);

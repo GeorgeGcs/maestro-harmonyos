@@ -26,6 +26,16 @@ test('rejects stale, unknown, out-of-screen and injected actions before transpor
   assert.throws(() => validateAction({ type: 'inputText', text: 'x\0y' }, snapshot), /无效/);
   assert.deepEqual(validateAction({ type: 'inputText', text: '熊猫 "测试"\n${literal} 🐼' }, snapshot), { type: 'inputText', text: '熊猫 "测试"\n${literal} 🐼' });
 });
+test('layout status is optional and only accepts an identified transport and a reason code', () => {
+  for (const backend of ['rpc', 'hdc-file', 'hdc-inline']) {
+    const layout = { backend, reason: 'listener_missing' };
+    assert.deepEqual(parseSnapshot({ ...snapshot, layout }).layout, layout);
+  }
+  for (const layout of [false, null, {}, { backend: 'ssh', reason: 'ok' }, { backend: 'rpc', reason: '<private>' }]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, layout }), /取树通道/);
+  }
+});
+
 test('rejects malformed screenshots and duplicate node identities', () => {
   assert.deepEqual(parseSnapshot(snapshot), snapshot);
   assert.throws(() => parseSnapshot({ ...snapshot, width: -1 }), /格式无效/);

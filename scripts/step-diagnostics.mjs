@@ -4,7 +4,7 @@
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
 const eventLine = /^step=(0|[1-9]\d{0,8}) (.+)$/;
 const inputLine = /^input=([1-9]\d{0,8}) kind=([A-Z0-9_]{1,64}) (hdc=requested|receipt=confirmed|receipt=rejected|receipt=unknown)$/;
-const layoutLine = /^layout=([1-9]\d{0,8}) (rpc=ok|rpc=failed reason=[\w.-]{1,160} policy=(?:fallback|required)|hdc=(?:ok|failed) route=(?:direct|fallback|rpc_budget_too_small))$/;
+const layoutLine = /^layout=([1-9]\d{0,8}) (rpc=ok|rpc=missing_accessibility|rpc=failed reason=[\w.-]{1,160} policy=(?:fallback|required)|hdc=(?:ok|failed) route=(?:direct|fallback|rpc_missing_accessibility|rpc_budget_too_small))$/;
 export const transportLimit = 32 * 1024;
 const focusLine = /^launch=focus dispatchMs=(\d{1,9}) firstFocusMs=(missing|\d{1,9}) waitMs=(\d{1,9}) samples=(\d{1,9}) timeouts=(\d{1,9}) readErrors=(\d{1,9}) reactivated=(true|false) stable=(true|false)$/;
 
@@ -76,16 +76,28 @@ export function summarizeTransport(text, sequence) {
     if (!layout) { counts.incomplete = true; continue; }
     const [, id, action] = layout;
     const prior = layouts.get(id);
-    if (prior && (prior !== 'fallback' || !action.endsWith('route=fallback'))) return invalid();
+    const accessibilityFallback = action.endsWith('route=rpc_missing_accessibility');
+    if (prior && !(prior === 'fallback' && action.endsWith('route=fallback')) &&
+        !(prior === 'noAccessibility' && accessibilityFallback)) return invalid();
     if (action.startsWith('rpc=')) {
       if (action === 'rpc=ok') counts.rpcOk++;
-      else counts.rpcFailed++;
-      layouts.set(id, action.endsWith('policy=fallback') ? 'fallback' : 'done');
+      else {
+        counts.rpcFailed++;
+        if (action === 'rpc=missing_accessibility') counts.rpcReason = 'accessibility';
+        else if (action.includes(' reason=rpc_read_failed_HdcTimeoutException ')) counts.rpcReason = 'timeout';
+        else if (action.includes(' reason=rpc_read_failed_UitestLayoutException ')) counts.rpcReason = 'invalid';
+      }
+      layouts.set(id, action === 'rpc=missing_accessibility' ? 'noAccessibility' :
+        action.endsWith('policy=fallback') ? 'fallback' : 'done');
     } else {
       const ok = action.startsWith('hdc=ok ');
       if (ok) counts.hdcOk++;
       else counts.hdcFailed++;
-      if (action.endsWith('route=fallback')) {
+      if (accessibilityFallback) {
+        counts.rpcReason = 'accessibility';
+        if (ok) counts.fallbackOk++;
+        else counts.fallbackFailed++;
+      } else if (action.endsWith('route=fallback')) {
         if (prior !== 'fallback') counts.incomplete = true;
         else if (ok) counts.fallbackOk++;
         else counts.fallbackFailed++;
@@ -116,6 +128,9 @@ export function transportNotes(t) {
   if (t.rpcOk || t.rpcFailed || t.hdcOk || t.hdcFailed) {
     notes.push(`读取控件树 · RPC 成功 ${t.rpcOk} 次，失败 ${t.rpcFailed} 次 · HDC 成功 ${t.hdcOk} 次，失败 ${t.hdcFailed} 次。`);
   }
+  if (t.rpcReason === 'timeout') notes.push('RPC 取树超时。检查设备负载和转发连接。');
+  if (t.rpcReason === 'invalid') notes.push('RPC 返回的控件树格式无效。');
+  if (t.rpcReason === 'accessibility') notes.push('当前 RPC 未提供所需的无障碍字段。');
   if (t.fallbackOk || t.fallbackFailed) notes.push(`RPC 失败后改用 HDC 读取控件树，成功 ${t.fallbackOk} 次，失败 ${t.fallbackFailed} 次。切换读取通道不会重发点击。`);
   if (t.incomplete) notes.push((t.omitted ? `日志头部省略了 ${t.omitted} 条记录。` : '部分记录缺失或无法识别。') + '次数仅覆盖可核对的记录。');
   return notes;
