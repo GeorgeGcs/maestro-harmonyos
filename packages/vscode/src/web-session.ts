@@ -11,6 +11,7 @@ import { boundedRead, localFile } from './replay-evidence';
 import { errorMessage, RecorderSession } from './session';
 import { activeFrame, panelCommand, selectorChoices, stepDetail, WorkbenchSource, workbenchState } from './workbench';
 import { recoverRecording } from './workbench-device';
+import { failureDebugPlan } from './failure-debug';
 import { WorkbenchProject } from './workbench-project';
 import type { LocalClient } from './web-server';
 
@@ -151,12 +152,17 @@ export class WebSession implements LocalClient {
   }
 
   private async start(message: Message, signal: AbortSignal) {
-    const previous = message.type === 'rerun' ? this.run : undefined;
+    const fromFailure = message.type === 'debugFailure';
+    const previous = message.type === 'rerun' || fromFailure ? this.run : undefined;
+    if (fromFailure && (message.confirmed !== true || !previous || message.device !== previous.request.connection.deviceId)) {
+      throw new Error('请选回原设备并确认从入口重新执行。');
+    }
+    const failure = fromFailure ? await failureDebugPlan(previous, message.runId, message.stepId) : undefined;
     if (message.type === 'rerun' && (!previous || previous.viewId !== message.runId || !await previous.canRepeat())) {
       throw new Error('上轮结果或设备释放未确认，不能重跑。');
     }
     const { project, tools, moduleName } = this.settings;
-    const debug = message.type === 'debugFile' || !!previous?.debug;
+    const debug = !!failure || message.type === 'debugFile' || !!previous?.debug;
     let input: ReplayInput, connection: Connection;
     let verify: ((signal: AbortSignal) => Promise<void>) | undefined;
     if (message.type === 'replay' || previous?.request.input.yaml !== undefined) {
@@ -170,7 +176,10 @@ export class WebSession implements LocalClient {
         path.relative(this.root,previous.request.input.flowPath).split(path.sep).join('/') : message.file;
       const plan = await project.inputs(name);
       input = {flowPath:plan.flowPath};
-      verify = plan.verify;
+      verify = async signal => {
+        await plan.verify(signal);
+        await failure?.verify(signal);
+      };
       const deviceId = previous?.request.connection.deviceId ?? message.device;
       if (typeof deviceId !== 'string') throw new Error('请选择运行设备。');
       connection = previous?.request.connection ?? {deviceId, appId:'', moduleName, artifactsDir:this.root,
@@ -191,6 +200,7 @@ export class WebSession implements LocalClient {
       source: source => driver!.setBreakpoints(source.key, this.breakpoints(source)),
       stopped: () => this.render(), failed: message => this.notice(message), dirty: () => false,
     },this.settings.watches) : undefined;
+    if (failure) driver!.stopBeforeFailure(failure.route);
     const run = this.run = new InteractiveRun({root:this.root,tools,connection,input},
       () => this.render(), () => {}, () => this.visible && !this.closed, driver);
     run.previewEnabled = debug;
@@ -255,7 +265,7 @@ export class WebSession implements LocalClient {
         await this.files(saved);
         return;
       }
-      case 'debugFile': case 'runFile': case 'replay': case 'rerun': return this.start(message,signal);
+      case 'debugFailure': case 'debugFile': case 'runFile': case 'replay': case 'rerun': return this.start(message,signal);
       case 'browserCheck': {
         const {flowPath,verify} = await project.inputs(message.file,true);
         await verify(signal);
@@ -325,7 +335,7 @@ export class WebSession implements LocalClient {
       return this.perform(message,cancel.signal);
     });
     const preparing = message.type === 'connect' ? '连接中' : message.type === 'browserCheck' ? '检查中' :
-      ['replay','runFile','rerun','debugFile'].includes(message.type) ? '准备运行' : undefined;
+      ['replay','runFile','rerun','debugFile','debugFailure'].includes(message.type) ? '准备运行' : undefined;
     this.pending = { task, cancel, preparing };
     this.render();
     try { await task; }

@@ -2,11 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { createServer, Server, Socket } from 'node:net';
 import { isAbsolute } from 'node:path';
 import { object } from './protocol';
-import { documentFileKey } from './file-path';
+import { documentFileKey, pathKey } from './file-path';
 import { boundedRead, replayFileHash } from './replay-evidence';
 
 export interface DebugLaunch { port: number; token: string }
 export interface DebugSource { file: string; key: string; hash: string; lines: Set<number> }
+export interface DebugTarget { file: string; hash: string; command: string; line: number }
 export interface DebugFrame { source: DebugSource; line: number; command: string }
 export interface DebugPause {
   seq: number; reason: 'entry' | 'pause' | 'breakpoint' | 'step';
@@ -40,6 +41,14 @@ export class FlowDebug {
   private heartbeat?: NodeJS.Timeout;
   private seq = 0;
   private targetDepth = -1;
+  private route?: readonly DebugTarget[];
+  get targetPending(): boolean { return !!this.route; }
+  failureReason?: string;
+
+  stopBeforeFailure(route: readonly DebugTarget[]): void {
+    if (this.server || this.ended || !route.length) throw invalid();
+    this.route = route;
+  }
   private pending?: Omit<DebugPause, 'variables'>;
   private pauseRequested = false;
   private ended = false;
@@ -105,6 +114,7 @@ export class FlowDebug {
 
   private abort(message: string): void {
     if (this.ended) return;
+    this.failureReason = message;
     this.stop();
     this.events.failed(message);
   }
@@ -197,8 +207,18 @@ export class FlowDebug {
     });
     this.seq++;
     const { source, line } = frames[0];
-    const reason = this.pauseRequested ? 'pause' : this.breaks.get(source.key)?.has(line) ? 'breakpoint' :
-      this.seq === 1 && this.stopOnEntry ? 'entry' : frames.length <= this.targetDepth ? 'step' : undefined;
+    let reached = false;
+    if (this.route) {
+      const expected = this.route[this.seq - 1];
+      if (!expected || pathKey(source.file) !== pathKey(expected.file) || source.hash !== expected.hash ||
+          line !== expected.line || frames[0].command !== expected.command) {
+        throw new Error('本次执行路径与失败记录不一致，已在派发下一条命令前停止。');
+      }
+      reached = this.seq === this.route.length;
+      if (reached) this.route = undefined;
+    }
+    const reason = this.pauseRequested ? 'pause' : reached || this.breaks.get(source.key)?.has(line) ? 'breakpoint' :
+      this.seq === 1 && this.stopOnEntry && !this.route ? 'entry' : frames.length <= this.targetDepth ? 'step' : undefined;
     if (!reason) return this.send('run');
     this.pauseRequested = false;
     await this.verify(source);

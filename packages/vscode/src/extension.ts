@@ -18,6 +18,7 @@ import type { FlowDebug } from './flow-debug';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording } from './touch-recording';
+import { failureDebugPlan } from './failure-debug';
 import { hdc, archiveTouch, recoverRecording } from './workbench-device';
 import { activeFrame, panelCommand, selectorChoices, stepDetail, WorkbenchSource, workbenchState } from './workbench';
 import { editor } from './recorder-panel';
@@ -124,6 +125,7 @@ class Recorder implements vscode.Disposable {
   private bridge: BridgeClient | undefined;
   private run?: InteractiveRun;
   private activeDebug?: FlowDebug;
+  private failureLaunch?: { id: string; step: string };
   private debugSession?: vscode.DebugSession;
   private readonly panelSource = new WorkbenchSource();
   private readonly plans = new WeakMap<InteractiveRun, PlannedRun>();
@@ -655,7 +657,24 @@ class Recorder implements vscode.Disposable {
         this.activeDebug = debug;
         this.debugSession = session;
         try {
-          await this.prepare((dir, bridge) => this.flowRequest(dir, [file], device, bridge), root, undefined, debug);
+          const ticket = this.failureLaunch;
+          this.failureLaunch = undefined;
+          const previous = this.run;
+          let target: Awaited<ReturnType<typeof failureDebugPlan>> | undefined;
+          if (session.configuration.failureTarget !== undefined) {
+            if (!ticket || session.configuration.failureTarget !== ticket.id || !previous) throw new Error('请从本轮失败报告重新发起调试。');
+            target = await failureDebugPlan(previous, ticket.id, ticket.step);
+            if (this.run !== previous || pathKey(root) !== pathKey(previous.request.root) ||
+                pathKey(file) !== pathKey(target.entry) || device !== target.device) throw new Error('调试入口或目标设备已变化。');
+            debug.stopBeforeFailure(target.route);
+          }
+          await this.prepare(async (dir, bridge) => {
+            const request = await this.flowRequest(dir, [file], device, bridge);
+            if (!target || !request || !previous) return request;
+            if (request.connection.deviceId !== target.device) throw new Error('请先连接原设备。');
+            return { ...request, connection: previous.request.connection,
+              input: { ...previous.request.input, previousAttemptId: target.previous } };
+          }, root, target?.verify, debug);
           if (this.run?.debug === debug) return { status: this.run.status, released: this.run.releaseConfirmed };
         } finally { this.activeDebug = undefined; this.debugSession = undefined; }
       },
@@ -784,7 +803,7 @@ class Recorder implements vscode.Disposable {
       return request.input.hapPreparation ? this.confirmHap(next) : next;
     });
   }
-  private async prepare(makeRequest: (root: string, debugBridge?: BridgeClient) => Promise<RunRequest | void>, preferredRoot?: string, verify?: () => void, debug?: FlowDebug): Promise<void> {
+  private async prepare(makeRequest: (root: string, debugBridge?: BridgeClient) => Promise<RunRequest | void>, preferredRoot?: string, verify?: (signal: AbortSignal) => void | Promise<void>, debug?: FlowDebug): Promise<void> {
     if (this.busy) throw new Error('请等待当前操作完成。');
     this.open(!!debug);
     this.preparingRun = true;
@@ -818,7 +837,7 @@ class Recorder implements vscode.Disposable {
       const inputs = replayInputs(request.input);
       this.runTask = run.execute(inputs ? async signal => {
         await assertSavedFlowInputs(inputs, request, signal);
-        verify?.();
+        await verify?.(signal);
       } : undefined);
     } catch (error) {
       if (!(this.preparationCancelled && error instanceof Error && error.name === 'AbortError')) throw error;
@@ -1005,6 +1024,26 @@ class Recorder implements vscode.Disposable {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
     switch (message.type) {
       case 'ready': this.displayedRecording = undefined; this.render(); this.refreshSource(true); return;
+      case 'debugFailure': {
+        this.trusted();
+        if (this.busy || this.activeDebug || !this.run || message.confirmed !== true) return;
+        const previous = this.run;
+        const plan = await failureDebugPlan(previous, message.runId, message.stepId);
+        const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(plan.entry));
+        if (!folder || pathKey(folder.uri.fsPath) !== pathKey(previous.request.root)) throw new Error('请打开原工作区。');
+        await assertSavedFlowInputs(plan.entry, previous.request);
+        if (this.busy || this.activeDebug || this.run !== previous) return;
+        const ticket = this.failureLaunch = { id: previous.viewId, step: previous.failure! };
+        try {
+          if (await vscode.debug.startDebugging(folder, { type: 'maestro-harmonyos', name: '调试到失败步骤',
+            request: 'launch', flow: plan.entry, deviceId: plan.device, stopOnEntry: false,
+            fromPanel: true, failureTarget: ticket.id })) return;
+          throw new Error('调试未启动，请检查调试控制台。');
+        } catch (error) {
+          if (this.failureLaunch === ticket) this.failureLaunch = undefined;
+          throw error;
+        }
+      }
       case 'debugFile': {
         if (this.busy) return;
         const root = await this.workspaceRoot();

@@ -38,6 +38,10 @@ test('browser cannot select an unrelated device or take a busy device even with 
   await assert.rejects(session.receive({...connect,device:'unrelated-hardware'}),/选择/);
   await assert.rejects(session.receive(connect),/忙碌/);
   await assert.rejects(session.receive({type:'debugFile',file:'test.yaml',device:connect.device}),/忙碌/);
+  for (const confirmed of [false,true]) {
+    await assert.rejects(session.receive({type:'debugFailure',confirmed,runId:'old',stepId:'step',
+      file:'test.yaml',line:4,device:connect.device}),/原设备/);
+  }
   await assert.rejects(session.receive({type:'connect',appId:'../input'}),/应用包名/);
   assert.equal(calls.filter(name => name === 'deviceStates').length,3);
   assert.doesNotMatch(JSON.stringify(messages),/"connected":true/);

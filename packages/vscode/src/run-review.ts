@@ -12,7 +12,9 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const attemptDirName = /^replay-\d{4}-\d\d-\d\dT[\d-]+Z-[0-9a-f-]{36}$/i;
 const sizeLimit = 16 * 1024 * 1024;
 export type ReviewFlow = { file: string; digest: string; passed: boolean | null; step?: string };
+export interface TraceLocation { file: string; hash: string; offset: number; command: string }
 export interface Review {
+  debugPath?: TraceLocation[];
   attempt: ReplayAttempt;
   status: 'passed' | 'failed' | 'cancelled' | 'unknown' | 'blocked';
   deviceId: string;
@@ -108,10 +110,35 @@ function readTrace(bytes: Buffer, attempt: ReplayAttempt, root: string, files: M
   requireData(!open.size);
   const flow: ReviewFlow = { file, digest: start.flowSha256, passed: interrupted ? null : finished.success };
   if (flow.passed === false) flow.step = failedStep;
-  return { flow, sequences, failed };
+  return { flow, sequences, failed, events };
 }
 
-export async function reviewRun(root: string, attempt: ReplayAttempt): Promise<Review> {
+// Match the failed child to the final reported failure, not a previous attempt
+// at the same line. Ignore generated configuration just like the CLI debugger.
+function debugPrefix(events: unknown[], failed: Set<string>, reported: string, target: string, files: Map<string, string>) {
+  if (!failed.has(target) || !failed.has(reported)) return;
+  const parents = new Set<number>();
+  const pathSteps: TraceLocation[] = [];
+  for (const e of events) {
+    if (!object(e) || e.event !== 'stepStarted') continue;
+    if (e.stepId === reported || typeof e.parentExecutionSequence === 'number' && parents.has(e.parentExecutionSequence)) {
+      parents.add(e.executionSequence as number);
+    }
+    if (e.sourceOrigin === 'generated' || e.commandName === 'ApplyConfigurationCommand') {
+      if (e.stepId === target) return;
+      continue;
+    }
+    const { sourceIdentity: file, sourceSha256: hash, sourceOffset: offset, commandName: command } = e;
+    if (e.sourceOrigin !== 'yaml' || typeof file !== 'string' || !path.isAbsolute(file) ||
+        typeof hash !== 'string' || files.get(pathKey(file)) !== hash ||
+        typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+        typeof command !== 'string' || !/^[\w$]{1,128}$/.test(command)) return;
+    pathSteps.push({ file, hash, offset, command });
+    if (e.stepId === target) return parents.has(e.executionSequence as number) ? pathSteps : undefined;
+  }
+}
+
+export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?: string): Promise<Review> {
   const { attemptDir: dir, attemptId, agent, artifactsDir } = attempt;
   const runId = path.basename(path.dirname(dir));
   requireData(uuid.test(runId) && uuid.test(attemptId) && path.basename(dir) === attemptId);
@@ -202,7 +229,10 @@ export async function reviewRun(root: string, attempt: ReplayAttempt): Promise<R
   for (const [name, digest] of traces) {
     const bytes = await verified(dir, name, digest, Math.min(sizeLimit, budget));
     budget -= bytes.length;
-    const { flow, sequences, failed } = readTrace(bytes, attempt, root, files);
+    const { flow, sequences, failed, events } = readTrace(bytes, attempt, root, files);
+    if (debugStep && flow.passed === false && failed.has(result.failedStepId)) {
+      review.debugPath = debugPrefix(events, failed, result.failedStepId, debugStep, files);
+    }
     requireData(!flows.some(f => f.file === flow.file));
     if (flow.passed === false && failed.has(result.failedStepId)) flow.step = result.failedStepId;
     flows.push(flow);
@@ -211,6 +241,7 @@ export async function reviewRun(root: string, attempt: ReplayAttempt): Promise<R
       steps.set(id, number);
     }
   }
+  if (debugStep && statuses.get(debugStep) !== 'failed') review.debugPath = undefined;
   const failures = flows.filter(f => f.passed === false);
   const incomplete = steps.size !== statuses.size || [...steps.keys()].some(id =>
     !statuses.has(id) || statuses.get(id) === 'unknown' || statuses.get(id) === 'cancelled');

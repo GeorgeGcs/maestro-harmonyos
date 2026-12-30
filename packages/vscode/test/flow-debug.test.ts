@@ -10,7 +10,7 @@ import { FlowDebug, debugWatches } from '../src/flow-debug';
 import { documentFileKey } from '../src/file-path';
 import { replayFileHash } from '../src/replay-evidence';
 
-async function setup(t: TestContext, entry = true) {
+async function setup(t: TestContext, entry = true, pathToFailure = false) {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-debug-'));
   t.after(() => fs.rm(folder, { recursive: true, force: true }));
   const file = path.join(folder, 'main.yaml'), child = path.join(folder, '子流程.yaml');
@@ -20,6 +20,11 @@ async function setup(t: TestContext, entry = true) {
   const debug = new FlowDebug({ dirty: () => false, source() {}, stopped() { paused.dispatchEvent(new Event('stop')); },
     failed(message) { failures.push(message); } }, ['CITY'], entry);
   t.after(() => debug.dispose());
+  if (pathToFailure) {
+    const hash = replayFileHash(bytes), command = 'TapOnElementCommand';
+    debug.stopBeforeFailure([{ file, hash, command, line: 3 }, { file: child, hash, command, line: 4 },
+      { file: child, hash, command, line: 4 }]);
+  }
   const { port, token } = await debug.listen();
   const stranger = net.connect(port, '127.0.0.1');
   stranger.write('{"type":"hello","protocol":1,"token":"wrong"}\n');
@@ -50,6 +55,39 @@ async function setup(t: TestContext, entry = true) {
   }
   return { debug, child, file, step, stop, send, read, bytes, failures, client };
 }
+
+test('failure replay stops only on the failed occurrence and keeps manual breakpoints', async t => {
+  const { debug, file, step, stop, read } = await setup(t, true, true);
+  assert.throws(() => debug.stopBeforeFailure([]));
+  debug.setBreakpoints(await documentFileKey(file), [3]);
+  step(1, 3);
+  await stop(1, 'breakpoint');
+  await debug.resume('continue');
+  assert.deepEqual(await read(), { type: 'run', seq: 1 });
+  step(2, 4, true);
+  assert.deepEqual(await read(), { type: 'run', seq: 2 });
+  assert.equal(debug.targetPending, true);
+  step(3, 4, true);
+  await stop(3, 'breakpoint');
+  assert.equal(debug.targetPending, false);
+  await debug.resume('continue');
+  assert.deepEqual(await read(), { type: 'run', seq: 3 });
+  step(4, 4, true);
+  assert.deepEqual(await read(), { type: 'run', seq: 4 });
+  step(5, 3);
+  await stop(5, 'breakpoint');
+});
+
+test('a changed failure path never grants permission to execute the unexpected command', async t => {
+  const { step, read, failures, client, debug } = await setup(t, true, true);
+  step(1, 3);
+  assert.deepEqual(await read(), { type: 'run', seq: 1 });
+  const end = once(client, 'close');
+  step(2, 4, false);
+  await end;
+  assert.match(failures[0], /路径与失败记录不一致/);
+  assert.equal(debug.failureReason, failures[0]);
+});
 
 test('actual step instances support step into, over, out and live child breakpoints', async t => {
   const { debug, child, step, stop, read } = await setup(t);

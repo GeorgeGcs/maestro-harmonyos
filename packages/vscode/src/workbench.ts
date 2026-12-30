@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { failureDebugPlan } from './failure-debug';
 import type { DebugFrame, Advance } from './flow-debug';
 import type { InteractiveRun } from './interactive-run';
 import { LiveStep, sourceSnapshot } from './live-trace';
@@ -153,7 +154,14 @@ export async function stepDetail(failure: ReplayFailure, run: InteractiveRun | u
   ]);
   const code = yaml?.sha256 && yaml.offset !== undefined && bytes
     ? codeWindow(bytes, yaml.sha256, { offset: yaml.offset }, 4) : undefined;
-  return { links, message: { type: 'stepEvidence', id: run?.viewId, stepId: target,
+  let failureDebug: { line?: number; entry?: string; reason?: string } | undefined;
+  if (run?.failure && target === run.failure && run.status === '失败') {
+    try {
+      const plan = await failureDebugPlan(run, run.viewId, target);
+      failureDebug = { line: plan.route.at(-1)!.line, entry: path.basename(plan.entry) };
+    } catch (error) { failureDebug = { reason: errorMessage(error) }; }
+  }
+  return { links, message: { type: 'stepEvidence', id: run?.viewId, stepId: target, failureDebug,
     stepLabel: selected ? `第 ${index + 1} 步${selected.tryNo ? ` · 第 ${selected.tryNo} 次尝试` : ''}` : undefined,
     reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined),
     code, file: selected?.source && path.basename(selected.source.identity),

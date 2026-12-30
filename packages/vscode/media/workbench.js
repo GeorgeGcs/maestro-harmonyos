@@ -72,6 +72,31 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   on('closeNotice', () => show('notice',false));
   on('undo', () => send('undo'));
   on('debugFile', () => send('debugFile'));
+  let confirmStep;
+  function failureAction(expand = false) {
+    const run = state.run;
+    const target = run?.failure === stepId && run?.id === evidence?.id && evidence?.stepId === stepId && evidence?.failureDebug;
+    const enabled = target?.line && run?.release && !state.busy && !run.active;
+    confirmStep = enabled && expand ? { runId:run.id, stepId } : undefined;
+    show('failureEntry',!!target);
+    show('debugFailure',!!target?.line);
+    disabled('debugFailure',!enabled);
+    byId('debugFailure').setAttribute('aria-expanded',String(!!confirmStep));
+    show('failureBlocked',!!target?.reason);
+    text('failureBlocked',target?.reason || '');
+    show('failureConfirm',!!confirmStep);
+    if (confirmStep) text('failurePrompt','将在 '+run.device+' 从 '+target.entry+' 重新执行，之前的点击与输入都会重做。目标是在 '+
+      evidence.file+' 第 '+target.line+' 行执行前暂停。');
+  }
+  on('debugFailure', () => { failureAction(!confirmStep); if (confirmStep) byId('confirmFailure').focus(); });
+  on('cancelFailure', () => { failureAction(); byId('debugFailure').focus(); });
+  on('confirmFailure', () => {
+    if (!confirmStep || confirmStep.stepId !== stepId || confirmStep.runId !== state.run?.id || state.busy) return;
+    const target = confirmStep;
+    failureAction();
+    disabled('debugFailure',true);
+    send('debugFailure',{...target,confirmed:true});
+  });
   for (const id of ['resume','next','stepIn','stepOut','pause']) on(id, () => {
     const run = state.run;
     if (!run?.active || !run.debug || changing || (id !== 'pause' && !run.pause)) return;
@@ -304,7 +329,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   }
   function loadDetail(step) {
     if (!step || state.busy || state.run?.active || requested === step.id) return;
-    evidence = undefined;
+    evidence = confirmStep = undefined;
     stepId = requested = step.id;
     lastList = undefined;
     send('reportStep',{runId:state.run.id, id:stepId});
@@ -356,6 +381,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         r.release && !r.active ? 'mh-ok':r.active || r.notStarted ? '' : 'mh-danger'],
     ] : []);
     show('stepEvidence',!!data);
+    failureAction(confirmStep?.stepId === stepId && confirmStep?.runId === r?.id);
     byId('diagnosis').classList.toggle('is-bad',item?.state === '失败');
     const image = byId('stepFrame');
     const options = byId('photoOptions');

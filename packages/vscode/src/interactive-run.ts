@@ -120,6 +120,10 @@ export class InteractiveRun {
       else if (data.status === 'passed' && result.exitCode === 0) this.status = '通过';
       else if (data.status === 'failed' && result.exitCode === 1 || data.status === 'blocked') this.status = '失败';
       else this.status = '结果未确认';
+      if (this.debug?.failureReason) this.failureReason = this.debug.failureReason;
+      else if (this.debug?.targetPending && this.status === '通过') {
+        this.failureReason = '本次运行已结束，未到达上次失败的步骤。';
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.releaseConfirmed = !this.spawned;

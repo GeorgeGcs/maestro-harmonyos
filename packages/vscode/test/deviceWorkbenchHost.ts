@@ -67,6 +67,17 @@ window.createWorkbench = send => {
     if (!text('#evidenceHeading').includes('第 4 步') || text('#reportCount') !== '4 / 4') throw Error('Report numbering differs');
     if (!text('#stepDetails').includes('extendedWaitUntil')) throw Error('Expected the YAML command name');
     mark('failed line 8, screenshot and release');
+    if ($('#debugFailure').hidden || $('#failureEntry').hidden) throw Error('Cannot debug this failure: ' + text('#failureBlocked'));
+    click('#debugFailure');
+    if ($('#failureConfirm').hidden || !text('#failurePrompt').includes('第 8 行')) throw Error('Missing restart confirmation');
+    click('#cancelFailure');
+    if (!$('#failureConfirm').hidden || mode() !== 'report') throw Error('Cancel should stay in the report');
+    click('#debugFailure'); click('#confirmFailure');
+    await wait('stop before failed assertion', () => sourceAt('expected-miss.yaml',8) && text('#phase') === '断点暂停');
+    click('#stop');
+    await wait('release after failure debug', () => mode() === 'report' && text('#runStatus').includes('已停止') &&
+      text('#runStatus').includes('已释放'));
+    mark('stopped before failed assertion, released');
     click('nav [data-mode=debug]'); click('#debugFile');
     await wait('debug entry', () => sourceAt('debug.yaml',6));
     click('#next');
@@ -199,6 +210,7 @@ export async function run(): Promise<void> {
     assert.equal(yaml.match(/^- /gm)?.length, 3);
     const runs = path.join(root, 'artifacts','recorder');
     const statuses = [];
+    let failureId: string | undefined, debugLink: string | undefined;
     for (const dir of await fs.readdir(runs)) {
       if (!dir.startsWith('replay-')) continue;
       const agent = path.join(runs,dir,'agent'), records = path.join(agent,'runs');
@@ -207,9 +219,20 @@ export async function run(): Promise<void> {
       const data = JSON.parse(await fs.readFile(path.join(run,attempt,'result.json'),'utf8')).data;
       assert.equal(data.cleanup.state,'complete');
       assert.equal((await fs.stat(path.join(agent,attempt+'.released'))).size,0);
+      if (data.status === 'failed') failureId = attempt;
+      const link = await fs.readFile(path.join(runs,dir,'retest-of.json'),'utf8').catch(() => undefined);
+      if (link) {
+        if (debugLink) assert.fail('More than one failure debug run');
+        assert.equal(data.status,'cancelled');
+        const record = JSON.parse(link);
+        assert.equal(record.attemptId,attempt);
+        debugLink = record.previous;
+      }
       statuses.push(data.status);
     }
-    assert.deepEqual(statuses.sort(),['cancelled','failed','passed','passed']);
+    assert.ok(failureId);
+    assert.equal(debugLink,failureId);
+    assert.deepEqual(statuses.sort(),['cancelled','cancelled','failed','passed','passed']);
     console.log('PASS: packaged workbench recorded, replayed, inspected the expected failure, debugged and stopped.');
   } finally {
     clearTimeout(timer); clearTimeout(ready);

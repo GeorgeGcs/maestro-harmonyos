@@ -54,7 +54,9 @@ async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed',
   });
   const trace = [{ protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted',
     runId, attemptId, flowPath: file, flowSha256: hash(source), flowExecutionId: id },
-  { event: 'stepStarted', stepId, executionSequence: 0, sequence: 0, flowExecutionId: id },
+  { event: 'stepStarted', stepId, executionSequence: 0, sequence: 0, flowExecutionId: id,
+    sourceIdentity: file, sourceSha256: hash(source), sourceOrigin: 'yaml', sourceOffset: source.indexOf('assertTrue'),
+    commandName: 'AssertConditionCommand' },
   { event: outcome === null ? 'stepInterrupted' : 'stepFinished', stepId, executionSequence: 0, outcome, sequence: 1, flowExecutionId: id },
   { event: 'flowFinished', success: passed, sequence: 2, flowExecutionId: id },
   { event: 'traceCompleted', expectedEventCount: 4, sequence: 3, flowExecutionId: id }].map(e => JSON.stringify(e)).join('\n');
@@ -77,6 +79,18 @@ async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed',
   const attempt = await historyAttempt(root, name);
   return { root, attempt, marker, exit, file, name, stepId };
 }
+
+test('failure debug prefix requires the actual failed step and a verified trace', async t => {
+  const { root, attempt, file, stepId } = await fixture(t);
+  const verified = await reviewRun(root, attempt, stepId);
+  assert.equal(verified.reason, undefined);
+  assert.equal(verified.debugPath?.length, 1);
+  assert.equal(verified.debugPath?.[0].file, file);
+  assert.equal(verified.debugPath?.[0].command, 'AssertConditionCommand');
+  assert.equal((await reviewRun(root, attempt, randomUUID())).debugPath, undefined);
+  await fs.appendFile(path.join(attempt.attemptDir, 'flows/a/retry-trace.jsonl'), ' ');
+  await assert.rejects(reviewRun(root, attempt, stepId));
+});
 
 test('review ties evidence to a single entry and schedules only the newly selected workspace file', async t => {
   const { root, attempt, file, name, stepId } = await fixture(t);

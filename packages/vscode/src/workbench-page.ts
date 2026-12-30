@@ -231,6 +231,14 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
     ${band('steps','步骤详情','<small id="reportCount"></small>')}
     <div id="stepDetails" class="mh-read"></div>
     <div id="stepEvidence" hidden aria-labelledby="evidenceHeading">
+      <div id="failureEntry" class="mh-hint" hidden>
+        <button id="debugFailure" class="mh-primary" aria-controls="failureConfirm" aria-expanded="false">调试到失败步骤</button>
+        <p id="failureBlocked" hidden></p>
+        <div id="failureConfirm" hidden><p id="failurePrompt"></p>
+          <div class="mh-row"><button id="confirmFailure" class="mh-primary" aria-describedby="failurePrompt">确认调试</button>
+          <button id="cancelFailure">取消</button></div>
+        </div>
+      </div>
       <div class="mh-hint" id="diagnosis"><b id="evidenceHeading">步骤证据</b><p id="evidenceReason"></p>
       <p id="evidenceTiming" hidden></p>
       <ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul>
