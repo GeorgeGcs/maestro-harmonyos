@@ -20,7 +20,7 @@ if ($LASTEXITCODE) { throw '请核对启动步骤及设备回执' }
 node scripts/shard-series.mjs --input ./launch-check/summary.json --require-success --output ./launch-check.md
 ```
 
-在仓库根目录执行，`$maestro` 指向已构建的 CLI，`$device` 取自 `hdc list targets`。开发分支的[批次报告](../../docs/device-shards.md#把批次绑定到运行环境)按启动前是否出现 `stopApp` 分组。如果排查的是“已经看到首页，为什么按钮还不能点”，可以把 `tabBar0` 换成首个需要点击的业务控件。可见断言通过只代表这个检查已满足，不保证页面中所有控件都已就绪。
+在仓库根目录执行，`$maestro` 指向已构建的 CLI，`$device` 取自 `hdc list targets`。[批次报告](../../docs/device-shards.md#把批次绑定到运行环境)按启动前是否出现 `stopApp` 分组。如果排查的是“已经看到首页，为什么按钮还不能点”，可以把 `tabBar0` 换成首个需要点击的业务控件。可见断言通过只代表这个检查已满足，不保证页面中所有控件都已就绪。
 
 ## 执行前
 

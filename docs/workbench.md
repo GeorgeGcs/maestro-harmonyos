@@ -2,7 +2,7 @@
 
 第一次接触 Maestro，可以先在「操作录制」里点一次控件，看看生成的 YAML。用例写好后，在「运行调试」里进入子 Flow，停在准备执行的命令上。断言失败时，「执行报告」把运行时的源码、截图、日志和清理结果放在同一页。
 
-VS Code 和本地浏览器使用同一套页面和执行逻辑。本文对应源码版，调试需要配套构建的 CLI。已发布的 0.2.4 仍可按[原来的步骤](user-guide.md)录制回放。
+VS Code 和本地浏览器使用同一套页面和执行逻辑。使用同版的 CLI 和 VSIX。v0.2.4 仍可按[原来的步骤](user-guide.md)录制回放。
 
 ## 选择入口
 
@@ -11,6 +11,7 @@ VS Code 和本地浏览器使用同一套页面和执行逻辑。本文对应源
 | 点选控件、检查匹配数量、生成和保存 YAML | 支持，使用编辑器保存对话框 | 支持，新建文件到启动时指定的项目 |
 | 调试入口、进入子 Flow、设置断点、观察变量 | 工作台和 VS Code 原生调试器 | 工作台，暂停后在可执行命令旁设置断点 |
 | 运行结束后看截图、源码和日志 | 可继续跳回编辑器或打开文件 | 可直接查看当前运行的证据 |
+| 调试到失败步骤 | 在已保存的单个入口里重现失败，保留已有断点 | 选择原设备，确认后重跑，停在断言前 |
 | 离线报告 | 从当前运行导出 | 下载 HTML，浏览器关闭后仍可打开 |
 | 手指触摸录制、安装 HAP、测试侧栏、历史复测 | 使用原有插件命令 | 使用插件完成这些操作 |
 
@@ -18,18 +19,34 @@ VS Code 和本地浏览器使用同一套页面和执行逻辑。本文对应源
 
 以下示例使用已安装的 [ComponentCollection](../examples/component-collection/README.md)，包名 `ohos.samples.componentcollection`，启动入口 `MainAbility`。打开应用，回到「组件」首页，确认屏幕上有「按钮与选择」。更换应用时，需要同时替换包名、入口和测试步骤。
 
-需要 JDK 17、Node.js 22.12+、可用的 HDC 和本分支对应的 CLI。按[环境准备和构建 CLI](setup.md)生成 `installDist`。在仓库根目录打开 PowerShell，确保 `JAVA_HOME`、`MAESTRO_HARMONYOS_HDC` 或 PATH 中的工具可用。
+先准备 JDK 17、Node.js 22.12+ 和 HDC。检查 `JAVA_HOME` 和 `MAESTRO_HARMONYOS_HDC`，或将工具加入 PATH。
+
+**使用发行包**　下载并核验 [Windows 便携包和 VSIX](releases/0.2.5.md#附件与安装)。在解压后的便携包根目录打开 PowerShell，将 VSIX 放在当前目录。只使用 VS Code 时，直接安装 VSIX 即可。要在浏览器中使用同一份工作台，执行下列命令。扩展里已经包含运行所需的 Node 依赖。
+
+```powershell
+$cli = (Resolve-Path ./cli).Path
+$project = (Resolve-Path ./source/examples/component-collection/workbench).Path
+$vsix = (Resolve-Path ./maestro-harmonyos-recorder-0.2.5.vsix).Path
+$webDir = Join-Path $PWD 'workbench-0.2.5'
+[IO.Compression.ZipFile]::ExtractToDirectory($vsix, $webDir)
+$web = Join-Path $webDir 'extension/dist/src/web-workbench.js'
+```
+
+只需解压一次。更新版本时使用新的目录，避免混用旧文件。
+
+**从源码构建**　按[环境准备和构建 CLI](setup.md)生成 `installDist`。在仓库根目录执行以下命令。
 
 ```powershell
 $cli = (Resolve-Path ./.upstream/maestro/maestro-cli/build/install/maestro).Path
 $project = (Resolve-Path ./examples/component-collection/workbench).Path
 npm --prefix packages/vscode ci --ignore-scripts
 npm --prefix packages/vscode run compile
+$web = (Resolve-Path ./packages/vscode/dist/src/web-workbench.js).Path
 ```
 
 ### 从 VS Code 打开
 
-1. 在上面的终端执行 `npm --prefix packages/vscode run package`。在 VS Code 的扩展视图选择「从 VSIX 安装」，选择 `packages/vscode/dist` 中刚构建的文件。
+1. 使用发行包时，安装已下载的 VSIX。从源码构建时，在上面的终端执行 `npm --prefix packages/vscode run package`。在 VS Code 的扩展视图选择「从 VSIX 安装」，选择 `packages/vscode/dist` 中刚构建的文件。
 2. 打开并信任 `$project`。按[设置说明](../packages/vscode/README.md#安装与配置)填写 `harmonyosRecorder.cliDirectory` 的绝对路径。要跟随示例查看变量，在用户设置里配置 `"harmonyosRecorder.debugVariables": ["CITY", "output.count"]`。
 3. 执行 **HarmonyOS: 打开流程录制**。从「操作录制」连接设备，或切到「运行调试」点「启动调试」，按提示选择文件和设备。编辑器里改过的入口、子 Flow 和脚本都应先保存。也可以用 [F5、F10 和 F11](../packages/vscode/README.md#在-vs-code-逐步调试-flow)直接调试。
 
@@ -38,7 +55,7 @@ npm --prefix packages/vscode run compile
 在刚才的 PowerShell 中运行下方命令。若项目里已有自己的用例，将 `$project` 改为该项目目录。
 
 ```powershell
-node ./packages/vscode/dist/src/web-workbench.js `
+node "$web" `
   --root "$project" --cli "$cli" `
   --app ohos.samples.componentcollection --ability MainAbility `
   --watch CITY --watch output.count
@@ -48,7 +65,7 @@ node ./packages/vscode/dist/src/web-workbench.js `
 
 - 只选择可信项目。Flow 和它引用的脚本会以当前用户权限在主机上执行。请在执行前检查来自其他人的文件。
 - 用页面内的「刷新设备」「刷新文件」更新列表。**刷新整个标签页、关闭标签页或在终端按 Ctrl+C 会结束本次工作台会话。** 先保存录制草稿，停止运行，等界面确认设备已释放。再次使用时重新运行命令。
-- 测试设备较多时，可用 `--device <HDC 设备 ID>` 限定一台。`--module` 可指定启动模块。未填写 Ability 时由适配层查询应用入口。工具未加入 PATH 时可用 `--java` 和 `--hdc` 指定原生可执行文件。完整参数见 `node ./packages/vscode/dist/src/web-workbench.js --help`。
+- 测试设备较多时，可用 `--device <HDC 设备 ID>` 限定一台。`--module` 可指定启动模块。未填写 Ability 时由适配层查询应用入口。工具未加入 PATH 时可用 `--java` 和 `--hdc` 指定原生可执行文件。完整参数见 `node "$web" --help`。
 - 同一设备在同一时刻只交给一个入口。两边用同一套设备状态目录。自定义时，浏览器的 `--device-state`、VS Code 的 `harmonyosRecorder.deviceStateDirectory` 和已设置的 `MAESTRO_HARMONYOS_SHARED_DEVICE_STATE` 应指向同一目录。若显示「释放未确认」，请先[检查原会话](session-maintenance.md)。
 
 ## 录一条能连续回放的用例
@@ -93,7 +110,13 @@ name: expected-miss
     timeout: 1800
 ```
 
-选择这份文件运行。预期第 4 步失败，定位到第 8 行。在「执行报告」切换「执行前」和「失败时」，确认画面还停在首页，再展开「运行日志」。修复方法是在 `extendedWaitUntil` 之前点击 `tabBar3`，保存后重新选择文件运行。
+选择这份文件运行。预期第 4 步失败，定位到第 8 行。在「执行报告」切换「执行前」和「失败时」，确认画面还停在首页，再展开「运行日志」。接着试一次调试。
+
+1. 选中失败断言，点「调试到失败步骤」。核对提示中的设备、入口文件和暂停行。取消会留在报告页。
+2. 点「确认调试」。应用从入口重新执行，到第 8 行执行前停住。之前的点击、输入、脚本和截图会再次执行，请先确认测试数据能重复使用。已有断点可能先停住，点「继续」即可。
+3. 查看当前画面和调用栈。点「停止」，等报告出现「已释放」。在 `extendedWaitUntil` 前加上对 `tabBar3` 的点击，保存，再点「运行」验证修改。
+
+这个入口只适用于本轮已保存的单文件入口及其静态依赖，且失败原因是已核实的断言。草稿、目录套件、安装任务、设备回执不完整或释放未确认时不会启动。修改过文件就重新运行生成报告。循环或子 Flow 会按执行次序匹配，若分支提前改变，会在不匹配的命令执行前停止。
 
 ![缺少页面跳转时的第 4 步和第 8 行](images/workbench-failure.jpg)
 

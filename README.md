@@ -2,7 +2,7 @@
 
 **用 Maestro YAML 给鸿蒙应用写 UI 回归测试。** 在电脑上运行一条命令，让手机、平板或模拟器打开应用、操作控件、检查页面并保存截图。测试工具装在电脑上，应用无需引入测试 SDK。
 
-[下载 v0.2.4](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.4) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [跑一个 Flow](#跑一个-flow) · [VS Code 录制](#在-vs-code-里录制和回放) · [演示视频](docs/demo.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)
+[下载 v0.2.5](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.5) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [跑一个 Flow](#跑一个-flow) · [VS Code 录制](#在-vs-code-里录制和回放) · [演示视频](docs/demo.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)
 
 ![两台鸿蒙模拟器并行回放 ComponentCollection，左侧滚动和输入，右侧操作警告弹窗](docs/images/component-collection-parallel.gif)
 
@@ -30,11 +30,11 @@ name: component-collection-ci-smoke
 
 | 你要做什么 | 下载什么 |
 | --- | --- |
-| 第一次试用，想先跑示例 | Windows 便携包 `maestro-harmonyos-portable-v0.2.4-windows.zip`，里面有 CLI、示例、脚本和文档 |
-| 已有自己的 YAML 或接入 CI | 独立 CLI `maestro-harmonyos-cli-v0.2.4-windows.zip` |
-| 在 VS Code 里录制、回放和排错 | 上面任选一份，再装同版 `maestro-harmonyos-recorder-0.2.4.vsix` |
+| 第一次试用，想先跑示例 | Windows 便携包 `maestro-harmonyos-portable-v0.2.5-windows.zip`，里面有 CLI、示例、脚本和文档 |
+| 已有自己的 YAML 或接入 CI | 独立 CLI `maestro-harmonyos-cli-v0.2.5-windows.zip` |
+| 在 VS Code 里录制、回放和排错 | 上面任选一份，再装同版 `maestro-harmonyos-recorder-0.2.5.vsix` |
 
-用 `SHA256SUMS` 核对下载文件，解压到新目录。以下命令在 **Windows 便携包的解压根目录**执行。准备 JDK 17，设置 `JAVA_HOME`。配套脚本还需要 Node.js 22.12+ 和 PowerShell 7。[安装与升级](docs/releases/0.2.4.md#附件与安装) · [环境配置](docs/setup.md) · [完整使用指南](docs/user-guide.md) · [在线下载与离线核验](docs/release-verification.md)
+用 `SHA256SUMS` 核对下载文件，解压到新目录。以下命令在 **Windows 便携包的解压根目录**执行。准备 JDK 17，设置 `JAVA_HOME`。配套脚本还需要 Node.js 22.12+ 和 PowerShell 7。[安装与升级](docs/releases/0.2.5.md#附件与安装) · [环境配置](docs/setup.md) · [完整使用指南](docs/user-guide.md) · [在线下载与离线核验](docs/release-verification.md)
 
 ### 不接设备，先检查语法
 
@@ -45,7 +45,7 @@ $flow = '.\source\examples\component-collection\ci-smoke.yaml'
 & $cli check-syntax $flow
 ```
 
-v0.2.4 的 CLI 显示上游 Maestro 版本 `2.14.0`。第二条命令应输出 `Checked 1 file: 0 with errors, 0 errors.`。此时还没有运行应用。
+v0.2.5 的 CLI 显示上游 Maestro 版本 `2.14.0`。第二条命令应输出 `Checked 1 file: 0 with errors, 0 errors.`。此时还没有运行应用。
 
 ### 接上设备，执行用例
 
@@ -72,15 +72,17 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 2. 在命令面板运行 `HarmonyOS: 打开流程录制`。连接设备，启动应用，在截图或控件树里选中目标。先看匹配数，再选「点击控件」或「断言控件可见」。也可以[直接在设备上做手势](packages/vscode/README.md#在-vs-code-里录制真机触摸)。
 3. 保存 YAML，点击「回放流程」。运行时可以看当前行、子 Flow 和重试记录。失败后点选步骤，跳到对应源码、截图和日志。停止后等设备释放，再重跑失败入口。
 
-### VS Code 与本地 Web 工作台（源码版）
+### VS Code 与本地 Web 工作台
 
 在 VS Code 运行 `HarmonyOS: 打开流程录制`，或[从终端启动本地 Web 工作台](docs/workbench.md)。两边都能从截图选控件、保存标准 YAML、在子 Flow 上打断点。执行报告把每一步的耗时、源码、截图和设备释放结果放在一起。要把失败现场发给同事，可导出离线 HTML。
 
 [用 ComponentCollection 跑一次](docs/workbench.md#在子-flow-里停一次) · [模拟器对照记录](docs/progress/2026-12-30-workbench.md)
 
-**源码版调试**　用同一份源码构建 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。已发行的 0.2.4 仍走普通回放。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
+**逐步调试**　使用配套的 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
 
-**源码版录制**　从列表点进详情，面板会根据新出现的控件[建议一条可见断言](packages/vscode/README.md#录制时检查页面变化)。确认后才执行并记录。手指录制可选把断言写成注释。相邻的相同操作也可写成 `repeat`，保留实际次数。
+**从失败步骤开始排查**　选中失败的断言，点「调试到失败步骤」。确认后，工作台在原设备从头运行这个入口，在原先失败的那一次断言执行前暂停。先前的点击、输入会再次执行。若脚本变了，先保存并重新运行。[复现一次第 8 行的断言失败](docs/workbench.md#对照失败现场)
+
+**录制时推荐断言**　从列表点进详情，面板会根据新出现的控件[建议一条可见断言](packages/vscode/README.md#录制时检查页面变化)。确认后才执行并记录。手指录制可选把断言写成注释。相邻的相同操作也可写成 `repeat`，保留实际次数。
 
 [录制与回放](packages/vscode/README.md#录制与回放) · [从测试侧栏运行](packages/vscode/README.md#在测试侧栏运行和复测) · [语法检查和快速修复](packages/vscode/README.md#批量检查快速修复和跳转)
 
@@ -98,7 +100,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 | Flutter | 先看语义节点是否进入系统树 | [计数器](examples/frameworks/README.md#flutter-的语义标识和系统控件-id)的源代码 ID 没有出现在系统树里，改按唯一文字回放通过。手机上也曾用文字切换 My BMW 的「车型」和「热点」 |
 | React Native for OpenHarmony | 同名按钮可用唯一 ID 区分 | [两个按钮文字相同](examples/frameworks/README.md#rnoh-的-id-和文字)，`counter.add` 只命中一个，切换文案后仍能找到 |
 | ArkWeb 和 uni-app H5 | 系统节点可用文字或 ID。使用 `css:` 前需开启网页调试、转发端口并核对目标 WebView | [双 WebView](examples/arkweb-probe/README.md) 和[在独立 ArkWeb 宿主加载的 uni-app H5](examples/frameworks/web/README.md) |
-| uni-app x | 先在系统树中查找源码 ID，未命中再看文字或输入提示 | [开发分支的鸿蒙 VDOM 样例](examples/frameworks/uni-app-x/README.md)中，10 个源码 ID 都没有进入系统树。在 API 22 模拟器上，按文字计数、切换文案、检查禁用前后结果和输入保存均通过 |
+| uni-app x | 先在系统树中查找源码 ID，未命中再看文字或输入提示 | [鸿蒙 VDOM 样例](examples/frameworks/uni-app-x/README.md)中，10 个源码 ID 都没有进入系统树。在 API 22 模拟器上，按文字计数、切换文案、检查禁用前后结果和输入保存均通过 |
 | Canvas、自绘控件 | 没有可读节点时可按相对坐标操作，用页面变化或截图验证 | [限定区域、选择基准和比较差异](examples/visual-regression/README.md) |
 
 ## 从运行报告定位问题
@@ -142,8 +144,10 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
-| 开发分支优化前后，同一台 API 22 模拟器切换页面 | 两个构建各跑两次，均通过并释放设备。每轮读树 14 次降到 9 次，启动应用至截图平均 29.94 秒降到 19.52 秒，耗时缩短 **34.8%** | [9 步 Flow、HDC 直连、逐轮耗时](docs/progress/2026-12-30-flow-debug-and-recording.md#在-deveco-模拟器上计时) |
-| 开发分支与 v0.2.4 同机对照 | 两台 API 22 模拟器分担 5 条 Flow，旧版通过 13/20，开发版通过 18/20。共同通过的 13 对中，单批中位耗时从 98.859 秒降至 85.489 秒，缩短 **13.52%** | [5 条 Flow、并行准备、失败原因及逐批记录](docs/progress/2026-12-29-batches/README.md) |
+| 12 月 31 日，单台 API 22 模拟器，HDC 直连 | 优化前后各 6 次，全部通过。启动应用至截图的中位耗时从 15.469 秒降至 12.864 秒，缩短 **16.84%**。两次点击合计缩短 **20.41%**，每轮 HDC 调用从 44 次降至 26 次 | [9 步 Flow 和逐步耗时](docs/progress/2026-12-31-release-025/README.md#同机切换页签) |
+| 12 月 31 日，两台 API 22 模拟器，RPC 并行跑 5 条 Flow | 优化前后各 6 批，60 次 Flow 首跑通过，24 个分片全部释放。单批中位耗时从 55.588 秒降至 53.572 秒，缩短 **3.63%**，新版在 6 对中快了 5 对 | [分片计划、逐批结果和复算脚本](docs/progress/2026-12-31-release-025/README.md) |
+| 12 月 30 日优化取树次数，同一台 API 22 模拟器切换页面 | 两个构建各跑两次，均通过并释放设备。每轮读树 14 次降到 9 次，启动应用至截图平均 29.94 秒降到 19.52 秒，耗时缩短 **34.8%** | [9 步 Flow、HDC 直连、逐轮耗时](docs/progress/2026-12-30-flow-debug-and-recording.md#在-deveco-模拟器上计时) |
+| 12 月 29 日构建与 v0.2.4 同机对照 | 两台 API 22 模拟器分担 5 条 Flow，旧版通过 13/20，开发版通过 18/20。共同通过的 13 对中，单批中位耗时从 98.859 秒降至 85.489 秒，缩短 **13.52%** | [5 条 Flow、并行准备、失败原因及逐批记录](docs/progress/2026-12-29-batches/README.md) |
 | 两台 API 22 模拟器分担 5 条 Flow | 20 批全部通过，单批中位数 **57.654 秒**，P95 为 59.391 秒。100 次用例执行，40 个会话全部释放 | [v0.2.3 便携包，含逐批记录](docs/progress/2026-12-27-v023-package.md) |
 | 同一台平板执行 HMOS 完整套件 | HDC 取树用时 9 分 33 秒，RPC 取树用时 6 分 03 秒。两次运行的 98 条步骤结果逐条一致 | [单组对照与 RPC 使用条件](docs/development-design.md#rpc-取树) |
 | 鸿蒙手机执行 HMOS 完整套件 | **20/20 首次通过**，共 4 小时 17 分 34 秒，单轮平均约 12 分 52 秒 | [手机固定版本记录](docs/progress/2026-11-05-hdc-cleanup.md#完整套件-20-轮) |

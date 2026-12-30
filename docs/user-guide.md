@@ -164,7 +164,7 @@ $maestroCli = Join-Path (Get-Location) '.upstream/maestro/maestro-cli/build/inst
 
 ### 1. 安装扩展
 
-使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.4.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[GitHub 附件](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.4) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
+使用发行附件时，在 VS Code 扩展视图选择“从 VSIX 安装”，选择与发行版本匹配的 VSIX（本版为 `maestro-harmonyos-recorder-0.2.5.vsix`）。CLI 可选独立分发或便携包内的 `cli` 目录。安装后打开并信任本地测试项目，继续下面的工具配置。[GitHub 附件](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.5) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases)
 
 从源码构建插件时，在仓库根目录执行以下命令。
 
@@ -201,15 +201,17 @@ try {
 
 已经打开的 VSCode 不会自动取得后来在 PowerShell 中设置的环境变量，所以这里直接填写 `javaPath` 和 `hdcPath`。个人路径不要提交到公共仓库。
 
-### 用浏览器录制和调试（源码版）
+### 用浏览器录制和调试
 
 本地 Web 工作台和 VS Code 使用同一套设备会话、回放与调试逻辑。按[启动说明](workbench.md)选择可信的测试项目。连接后从设备画面或控件树生成 YAML，保存再回放。切到「运行调试」可以启动已保存的 Flow。在「执行报告」选择失败步骤，查看对应的源码行、截图和日志，按需导出 HTML。
 
 同一台设备一次只能由一个入口操作。准备从 VS Code 切到浏览器时，先断开录制或等上一轮显示「设备已释放」，再在另一端刷新设备列表。浏览器刷新整页会结束会话，未保存的录制不会保留。
 
-### 调试已保存的 Flow（开发分支）
+### 调试已保存的 Flow
 
-用配套源码构建 CLI 和 VSIX。打开入口 YAML，单击命令行号左侧添加断点，选择 **HarmonyOS: 调试当前 Flow**。默认先停在第一条命令前。F5 继续，F10 单步跳过，F11 进入子 Flow，Shift+F11 返回外层。暂停在下一条命令前生效。默认不显示变量值，确需查看时请在本机用户设置中列出非敏感变量。详见[调试和只读变量](../packages/vscode/README.md#在-vs-code-逐步调试-flow)。
+使用 v0.2.5 配套的 CLI 和 VSIX。打开入口 YAML，单击命令行号左侧添加断点，选择 **HarmonyOS: 调试当前 Flow**。默认先停在第一条命令前。F5 继续，F10 单步跳过，F11 进入子 Flow，Shift+F11 返回外层。暂停在下一条命令前生效。默认不显示变量值，确需查看时请在本机用户设置中列出非敏感变量。详见[调试和只读变量](../packages/vscode/README.md#在-vs-code-逐步调试-flow)。
+
+本轮断言失败后，可以从报告点击「调试到失败步骤」。工作台核对入口、依赖和设备释放记录。确认后从头重跑，之前执行过的操作会重复。处理支付、删除或其他有副作用的场景时，使用可重复操作的测试数据。参见[工作台示例](workbench.md#对照失败现场)。
 
 ### 3. 录制、保存和回放
 
@@ -222,7 +224,7 @@ try {
 
 优先使用唯一 ID 或文字选择器。控件无法唯一定位时，换一个节点，或明确使用“按所选坐标点击”；坐标会受尺寸和布局变化影响。保存后的 YAML 可以手工修改并用 `run-harmonyos.ps1` 运行；面板“回放流程”执行的是面板中的步骤，不会自动读取你另外修改的文件。
 
-使用配套源码版 CLI 和插件时，从列表进入详情或打开弹窗后，可在「选择与操作」里查看[断言建议](../packages/vscode/README.md#录制时检查页面变化)。点「验证并加入断言」会在设备上执行 `assertVisible`。如果页面已变化，刷新后重新选取控件即可。不要重复原来的点击。
+使用 v0.2.5 配套的 CLI 和插件时，从列表进入详情或打开弹窗后，可在「选择与操作」里查看[断言建议](../packages/vscode/README.md#录制时检查页面变化)。点「验证并加入断言」会在设备上执行 `assertVisible`。如果页面已变化，刷新后重新选取控件即可。不要重复原来的点击。
 
 面板底部可选用 `repeat` 表达相邻的相同点击或滑动，预览、保存和回放使用同一份 YAML。取消勾选即可恢复逐条显示。开启「将断言建议写成注释」只影响之后生成或导入的触摸流程。
 
@@ -340,7 +342,7 @@ step=4 layout=1 hdc=ok route=fallback
 
 单独检查命令片段可使用标准输入，或运行 `check-syntax --fragment 文件路径`。语法检查不连接设备，也不执行 JavaScript。被 `runFlow` 引用的子文件仍要有完整的配置和命令段。
 
-v0.2.1 至 v0.2.4 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
+v0.2.1 至 v0.2.5 的 CLI 均使用 Maestro 2.14.0。可以一次检查多个文件，在 JSON 里收集每个文件的错误。下面的命令在适配仓根目录运行。
 
 ```powershell
 $cli = '.\.upstream\maestro\maestro-cli\build\install\maestro\bin\maestro.bat'
@@ -424,7 +426,7 @@ if ($installExit -ne 0 -or $install.status -ne 'installed' -or $install.cleanup 
 
 ### 安装后直接运行
 
-使用 v0.2.4 时，先用 `test --help` 确认 CLI 列出了 `--harmonyos-prepare-hap`。这组参数由运行者明确提供，普通 `test`、录制、语法检查和 Flow 文件本身都不会触发安装。v0.2.3 请用上面的独立命令。
+使用 v0.2.4 或更高版本时，先用 `test --help` 确认 CLI 列出了 `--harmonyos-prepare-hap`。这组参数由运行者明确提供，普通 `test`、录制、语法检查和 Flow 文件本身都不会触发安装。v0.2.3 请用上面的独立命令。
 
 以下命令在同一台测试设备上准备计数器并执行文字用例。将 `$hapPath` 设为本机 HAP 绝对路径，`$versionCode` 为包内整数版本号，`$expectedSha256` 是该构建的 64 位十六进制摘要。用例首页和文字见[样例](../examples/frameworks/README.md)。
 

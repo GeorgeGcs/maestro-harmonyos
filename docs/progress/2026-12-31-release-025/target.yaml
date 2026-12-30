@@ -1,0 +1,20 @@
+appId: ohos.samples.componentcollection
+name: target-reuse
+---
+- launchApp
+- assertVisible:
+    id: tabBar3
+- tapOn:
+    id: tabBar3
+    retryTapIfNoChange: false
+- assertVisible: 弹窗
+- assertNotVisible:
+    id: test_oneButton
+- assertVisible:
+    id: tabBar0
+- tapOn:
+    id: tabBar0
+    retryTapIfNoChange: false
+- assertVisible:
+    id: tabBar3
+- takeScreenshot: final-tabs

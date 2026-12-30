@@ -233,9 +233,9 @@ $env:MAESTRO_HARMONYOS_RECORDING = 'huawei-system'
 
 CLI 和 VS Code 默认在所选设备上检查 UITest 的 `@uitest_socket` 监听。存在监听时，Maestro 登记并建立一个本机 HDC 转发，经 `captureLayout` 读取节点。服务未运行、转发不可用或 RPC 读取失败时，继续使用 HDC 取树。自动模式由设备会话负责核对和移除本次建立的转发。可设置 `MAESTRO_HARMONYOS_LAYOUT_RPC_AUTO=false` 跳过自动探测。
 
-当前开发分支把自动转发拆成三段。查服务和查已有端口合用 2 秒，创建转发和核对新规则各有 2 秒。前面的查询超时就停止创建。创建只派发一次，未确认的规则留给[会话恢复](session-maintenance.md)核对。不要仅凭端口号删除转发。
+自动转发分三段。查服务和查已有端口合用 2 秒，创建转发和核对新规则各有 2 秒。前面的查询超时就停止创建。创建只派发一次，未确认的规则留给[会话恢复](session-maintenance.md)核对。不要仅凭端口号删除转发。
 
-取控件树时，默认模式给 RPC 的时间不超过本次剩余预算的一半，最多 2 秒，以便在需要时改用 HDC。显式要求 RPC 时本次读取可使用剩余预算，最多 4 秒。这个上限只用于布局读取，不延长业务断言的超时，也不重发点击。
+取控件树时，默认模式给 RPC 的时间不超过本次剩余预算的一半，最多 2 秒，以便在需要时改用 HDC。显式要求 RPC 时，单设备最多等 4 秒，多设备并发分片最多等 8 秒。每次读取都受原始剩余时间限制。这个上限只用于布局读取，不延长业务断言的超时，也不重发点击。
 
 本地 x86_64 模拟器有时只提供回环 TCP 服务。使用下方脚本启动已核验的代理时，它会检查原端口空闲、进程号和启动时间，CLI 再核对本轮进程与监听。会话日志显示 `automatic_emulator_forward`。仅限通过 `127.0.0.1:端口` 连接的本地模拟器。不会直接接入启动前就存在的 TCP 服务。多目标准备方法见[在专用模拟器使用 RPC](device-shards.md#在专用模拟器使用-rpc)。
 
@@ -258,7 +258,9 @@ node scripts/with-harmonyos-layout-rpc.mjs --cli-dir $cliDir --device $device --
 
 比较 HDC 与 RPC 时使用同一台设备和同一份 Flow，分别收集后端日志、HDC 取树次数和步骤耗时。RPC 组加 `--require-layout-rpc`，出现转发不可用或 RPC 取树失败时本轮会失败。直接调用 CLI 时可用 `MAESTRO_HARMONYOS_LAYOUT_RPC_REQUIRED=true` 启用同一检查。常规模式仍支持自动回退到 HDC。
 
-源码分支调整了单次取树的等待时间。自动模式最多给 RPC 一半剩余时间，上限 2 秒，留出时间让 HDC 接手。强制 RPC 模式没有回退路径，一次读取可以等到剩余时限，最多 4 秒。例如调用方还剩 3 秒，自动模式最多等 1.5 秒，强制模式最多等 3 秒。两种模式都沿用调用方的截止时间，不会重发点击或输入。日志中的 `budgetMs` 是本次读取的上限。
+日志中的 `budgetMs` 是本次读取的上限。比如调用方还剩 3 秒，自动模式最多等 1.5 秒，强制模式最多等 3 秒。检查 `MAESTRO_LAYOUT` 可以区分 RPC、HDC 随命令返回布局（`hdc-inline`）和 HDC 文件传输（`hdc-file`）。即使设备建立过转发，也要按本次实际取树方式计数。
+
+HDC 默认可以随命令返回不超过 1 MiB 的布局。大文件或缺少 `base64`、`wc`、`sha256sum` 时继续拉取同一次导出的文件。长度、摘要或收尾标记不符，当前读取会失败，避免把截断数据当作页面。要和原文件传输方式对比，在启动 CLI 前设置 `$env:MAESTRO_HARMONYOS_LAYOUT_INLINE = 'false'`，测完执行 `Remove-Item Env:MAESTRO_HARMONYOS_LAYOUT_INLINE`。这项设置不改变 RPC 优先级。
 
 需要量化准备和收尾开销时，参考[两台设备的分批执行与计时](device-shards.md)。`--parallel-preparation` 只适用于两台独立设备。两台都准备好后只执行一次命令，任何一台的准备失败都阻止派发。v0.2.4 便携包仍按原来的方式依次准备。
 

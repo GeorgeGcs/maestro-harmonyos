@@ -44,7 +44,7 @@
 
 每个候选都包含 `source`、单行 `yaml`、`count`、`unique` 和 `matches`。匹配总数在完整树上计算，最多返回 200 个面板能显示的节点 ID。只有唯一命中当前节点才允许直接采用。用户选择后，节点动作可带 `selectorSource`，取值为 `resource-id`、`text`、`hintText` 或 `accessibilityText`。服务端根据快照重建并检查这一项，不能通过指定来源绕过唯一性检查。动作执行后，旧的快照号失效。
 
-源码版编辑器节点还带 `inApp`。节点使用自身或最近祖先声明的 `bundleName`，与连接指定的应用一致时才为 `true`。没有归属信息、字段缺失或归属不同的节点不用于推荐断言。该标记只控制推荐范围，查重仍覆盖完整控件树。`agent.snapshot` 的 v1/v2 返回结构保持不变。
+编辑器节点还带 `inApp`。节点使用自身或最近祖先声明的 `bundleName`，与连接指定的应用一致时才为 `true`。没有归属信息、字段缺失或归属不同的节点不用于推荐断言。该标记只控制推荐范围，查重仍覆盖完整控件树。`agent.snapshot` 的 v1/v2 返回结构保持不变。
 
 扩展只在点击、返回或启动成功后比较前后两个编辑器快照。候选最多核对两个节点，`previewSelector` 不访问设备。接受建议时仍提交 `action`，携带 `type=assertVisible`、`snapshotId`、`nodeId` 和 `selectorSource`。CLI 重新读取布局并确认命中，成功后插件才追加 CLI 返回的 YAML。
 
