@@ -117,6 +117,17 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 [配置鸿测 worker](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent/blob/main/docs/worker-device-execution.md) · [直接调用本地 JSONL 协议](docs/agent-protocol.md) · [Node.js 客户端示例](examples/agent-client/README.md)
 
+### 直接使用仓库里的 Skill
+
+从本仓库的 `integrations/skills/` 选择一个目录，加载到支持本地 Skill 的工具中。保留目录里的脚本，运行这些脚本只需 Python 3.10 以上版本的标准库。回放用例需要适配版 CLI，分析已有报告或复算表格无需连接设备。
+
+| 要做的事 | 加载的 Skill | 示例请求 |
+| --- | --- | --- |
+| 写一条用例 | [maestro-harmonyos-flow](integrations/skills/maestro-harmonyos-flow/SKILL.md) | 查看当前页控件树，写一条输入后保存的 Flow，检查保存结果。 |
+| 定位失败 | [maestro-harmonyos-triage](integrations/skills/maestro-harmonyos-triage/SKILL.md) | 从这份运行目录找到失败步骤，确认设备是否已释放。 |
+| 比较两个版本 | [maestro-harmonyos-benchmark](integrations/skills/maestro-harmonyos-benchmark/SKILL.md) | 用两版都通过的批次比较耗时，另外列出全部批次的通过率。 |
+| 核验发行包 | [maestro-harmonyos-release](integrations/skills/maestro-harmonyos-release/SKILL.md) | 核对源码锁、补丁和这一版下载的六个附件。 |
+
 ## 实测数据
 
 | 场景 | 结果 | 复现条件 |

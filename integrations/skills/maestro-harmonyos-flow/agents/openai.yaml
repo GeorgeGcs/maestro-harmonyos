@@ -1,0 +1,4 @@
+interface:
+  display_name: "鸿蒙 Flow 编写与回放"
+  short_description: "根据真机控件树编写 Maestro 用例，检查语法并核对回放结果"
+  default_prompt: "请用 $maestro-harmonyos-flow 根据当前页面编写最小用例，核对选择器、断言和回放证据。"

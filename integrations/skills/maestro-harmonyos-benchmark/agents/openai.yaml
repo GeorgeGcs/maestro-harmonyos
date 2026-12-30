@@ -1,0 +1,4 @@
+interface:
+  display_name: "Maestro 双版本基准测试"
+  short_description: "在同一套鸿蒙设备与用例上复核两个版本的通过率和配对耗时"
+  default_prompt: "请用 $maestro-harmonyos-benchmark 核对新旧版本的运行条件、全部通过率和共同成功批次的耗时。"

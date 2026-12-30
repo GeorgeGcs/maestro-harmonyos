@@ -1,0 +1,4 @@
+interface:
+  display_name: "Maestro 多仓同步与发行核验"
+  short_description: "核对鸿蒙源码分支、适配补丁、Windows 构建和公开发行附件"
+  default_prompt: "请用 $maestro-harmonyos-release 检查源码与补丁是否一致，并区分已合入、构建通过和可下载的版本。"

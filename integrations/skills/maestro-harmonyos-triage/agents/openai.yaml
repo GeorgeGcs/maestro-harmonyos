@@ -1,0 +1,4 @@
+interface:
+  display_name: "鸿蒙回放失败定位"
+  short_description: "关联失败步骤、截图与会话记录，判断失败原因及设备能否继续使用"
+  default_prompt: "请用 $maestro-harmonyos-triage 分析这次运行的首个失败步骤，区分操作失败与清理异常。"
