@@ -4,6 +4,7 @@ import { createWriteStream } from 'node:fs';
 import { execFile, spawn, ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
+import type { DebugLaunch } from './flow-debug';
 import { Connection } from './protocol';
 import { HapPreparation, hapArgs, HapReceiptError, verifyHapReceipt } from './hap-preparation';
 import { Launch } from './bridge';
@@ -211,7 +212,7 @@ export async function replayFlow(root: string, settings: ToolSettings, connectio
 
 export async function runFlow(root: string, settings: ToolSettings, connection: Connection, input: ReplayInput,
   log: (text: string) => void, onProcess: (process: ChildProcess | null) => void, signal?: AbortSignal,
-  onAttempt?: (attempt: ReplayAttempt) => Promise<void>): Promise<ReplayFailure & { exitCode: number }> {
+  onAttempt?: (attempt: ReplayAttempt) => Promise<void>, debug?: DebugLaunch): Promise<ReplayFailure & { exitCode: number }> {
   const check = () => { if (signal?.aborted) throw new Error('任务已停止，未启动新的回放。'); };
   check();
   const artifactsDir = await createRunDirectory(root, 'replay');
@@ -227,6 +228,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   const launch = await javaLaunch(root, settings, ['--device', connection.deviceId, 'test',
     '--test-output-dir', artifactsDir, '--harmonyos-agent-output', agent,
     '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId,
+    ...(debug ? ['--harmonyos-debug-port', String(debug.port)] : []),
     ...hapArgs(input.hapPreparation, artifactsDir),
     ...(input.env ?? []).flatMap(entry => ['-e', entry]), '--', flow, ...(input.additionalFlows ?? [])], connection);
   if (settings.hostRecordingFfmpeg) {
@@ -253,7 +255,14 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
   log(`回放产物：${artifactsDir}\n`);
   const output = createWriteStream(path.join(artifactsDir, 'cli.log'), { flags: 'wx' });
   const { args, options } = syntax.javaArguments(launch);
-  const child = spawn(launch.executable, args, { cwd: root, env: launch.env, ...options, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const spawnOptions = { cwd: root, env: launch.env, ...options, shell: false, windowsHide: true };
+  const child = debug ? spawn(launch.executable, args, { ...spawnOptions, stdio: 'pipe' })
+    : spawn(launch.executable, args, { ...spawnOptions, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (debug && child.stdin) {
+    // An early CLI rejection closes stdin. The normal exit/result path reports it.
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(debug.token + '\n');
+  }
   let stopping: Promise<string> | undefined;
   const stop = () => stopping ??= stopOwnProcess(child);
   const flushed = new Promise<void>((resolve, reject) => {

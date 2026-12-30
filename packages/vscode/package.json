@@ -17,7 +17,8 @@
   ],
   "main": "./dist/src/extension.js",
   "activationEvents": [
-    "onLanguage:yaml"
+    "onLanguage:yaml",
+    "onDebugResolve:maestro-harmonyos"
   ],
   "files": [
     "dist/src/*.js",
@@ -46,7 +47,33 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "breakpoints": [{ "language": "yaml" }],
+    "debuggers": [
+      {
+        "type": "maestro-harmonyos",
+        "label": "HarmonyOS Flow",
+        "languages": ["yaml"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["flow"],
+            "properties": {
+              "flow": { "type": "string", "default": "${file}", "description": "入口 YAML 文件" },
+              "deviceId": { "type": "string", "description": "可选，留空时选择设备" },
+              "stopOnEntry": { "type": "boolean", "default": true, "description": "在首条 YAML 命令前暂停" }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "maestro-harmonyos", "request": "launch", "name": "调试 HarmonyOS Flow", "flow": "${file}" }
+        ]
+      }
+    ],
     "commands": [
+      {
+        "command": "harmonyosRecorder.debugFlow",
+        "title": "HarmonyOS: 调试当前 Flow",
+        "icon": "$(debug-alt)"
+      },
       {
         "command": "harmonyosRecorder.open",
         "title": "HarmonyOS: 打开流程录制"
@@ -144,6 +171,13 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "harmonyosRecorder.debugFlow",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.ya?ml$/i",
+          "group": "navigation@9"
+        }
+      ],
       "explorer/context": [
         {
           "command": "harmonyosRecorder.checkSelected",
@@ -270,6 +304,15 @@
           "type": "boolean",
           "default": false,
           "description": "Use Maestro to check saved local YAML files with an appId header and show errors in Problems. Requires a configured CLI."
+        },
+        "harmonyosRecorder.debugVariables": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": { "type": "string", "pattern": "^(?:output\\.)?[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+          "description": "只读查看允许显示的非敏感变量，例如 CITY、output.count。只读取本机用户设置，默认不传值。"
         },
         "harmonyosRecorder.flowEnvironment": {
           "type": "array",

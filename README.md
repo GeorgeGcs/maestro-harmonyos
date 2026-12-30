@@ -72,6 +72,8 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 2. 在命令面板运行 `HarmonyOS: 打开流程录制`。连接设备，启动应用，在截图或控件树里选中目标。先看匹配数，再选「点击控件」或「断言控件可见」。也可以[直接在设备上做手势](packages/vscode/README.md#在-vs-code-里录制真机触摸)。
 3. 保存 YAML，点击「回放流程」。运行时可以看当前行、子 Flow 和重试记录。失败后点选步骤，跳到对应源码、截图和日志。停止后等设备释放，再重跑失败入口。
 
+**源码版调试**　用同一份源码构建 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。已发行的 0.2.4 仍走普通回放。
+
 [录制与回放](packages/vscode/README.md#录制与回放) · [从测试侧栏运行](packages/vscode/README.md#在测试侧栏运行和复测) · [语法检查和快速修复](packages/vscode/README.md#批量检查快速修复和跳转)
 
 ## 测试 Flutter 和其他三方框架

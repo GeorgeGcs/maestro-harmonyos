@@ -17,13 +17,16 @@ function unsupported(error: unknown): boolean {
 }
 
 /** Status is informational. Only the matching CLI session or touch reservation owns a device. */
-export async function queryDeviceChoices(bridge: Transport): Promise<DeviceChoice[]> {
+export async function queryDeviceChoices(bridge: Transport, requireDebug = false): Promise<DeviceChoice[]> {
   let legacy = false;
   const reply = await bridge.request('deviceStates').catch(async error => {
     if (!unsupported(error)) throw error;
     legacy = true;
     return bridge.request('devices');
   });
+  if (requireDebug && (!object(reply) || reply.flowDebugVersion !== 1)) {
+    throw new Error('当前 CLI 未确认支持 Flow 调试，请配置与插件配套的 CLI。普通运行仍可使用。');
+  }
   const seen = new Set<string>();
   return parseDevices(reply).map(entry => {
     if (seen.has(entry.id)) throw new Error('设备列表中出现重复的设备标识。');

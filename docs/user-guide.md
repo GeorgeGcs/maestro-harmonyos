@@ -201,6 +201,10 @@ try {
 
 已经打开的 VSCode 不会自动取得后来在 PowerShell 中设置的环境变量，所以这里直接填写 `javaPath` 和 `hdcPath`。个人路径不要提交到公共仓库。
 
+### 调试已保存的 Flow（开发分支）
+
+用配套源码构建 CLI 和 VSIX。打开入口 YAML，单击命令行号左侧添加断点，选择 **HarmonyOS: 调试当前 Flow**。默认先停在第一条命令前。F5 继续，F10 单步跳过，F11 进入子 Flow，Shift+F11 返回外层。暂停在下一条命令前生效。默认不显示变量值，确需查看时请在本机用户设置中列出非敏感变量。详见[调试和只读变量](../packages/vscode/README.md#在-vs-code-逐步调试-flow)。
+
 ### 3. 录制、保存和回放
 
 1. 从命令面板执行 **HarmonyOS: 打开流程录制**，连接设备并确认应用和 Ability。

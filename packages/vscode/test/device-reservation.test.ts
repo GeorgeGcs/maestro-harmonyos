@@ -30,6 +30,15 @@ function fixture(overrides: Record<string, unknown> = {}) {
   return {bridge,calls,close:()=>terminal?.(new Error('end of pipe'))};
 }
 
+test('debug support is negotiated with device discovery without affecting ordinary runs', async () => {
+  const legacy = fixture();
+  await assert.rejects(queryDeviceChoices(legacy.bridge, true), /普通运行仍可使用/);
+  assert.ok((await queryDeviceChoices(legacy.bridge)).length);
+  const current = fixture({deviceStates:{flowDebugVersion:1, devices:[]}});
+  assert.deepEqual(await queryDeviceChoices(current.bridge, true), []);
+  assert.deepEqual(current.calls, ['deviceStates']);
+});
+
 test('read-only picker distinguishes offline, CI ownership, and recoverable touch', async () => {
   const {bridge,calls}=fixture();
   const items = await queryDeviceChoices(bridge);

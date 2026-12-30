@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { runFlow, ReplayAttempt, ReplayInput, ToolSettings } from './launcher';
 import { Connection, object } from './protocol';
+import type { FlowDebug } from './flow-debug';
 import { LiveTrace, readPreview, RunProgress } from './live-trace';
 import { boundedRead, localFile, record } from './replay-evidence';
 
@@ -51,7 +52,8 @@ export class InteractiveRun {
   private readonly startup = new AbortController();
 
   constructor(readonly request: RunRequest, private readonly change: () => void,
-    private readonly log: (text: string) => void, private readonly visible: () => boolean) {}
+    private readonly log: (text: string) => void, private readonly visible: () => boolean,
+    readonly debug?: FlowDebug) {}
 
   get active(): boolean { return this.status === '正在启动' || this.status === '正在执行' || this.status === '正在停止'; }
 
@@ -84,6 +86,7 @@ export class InteractiveRun {
   async execute(verifyBeforeLaunch?: (signal: AbortSignal) => Promise<void>): Promise<void> {
     try {
       const { root, tools, connection, input } = this.request;
+      const channel = await this.debug?.listen();
       const result = await runFlow(root, tools, connection, input, this.log, process => {
         if (process?.pid) {
           this.spawned = true;
@@ -96,7 +99,7 @@ export class InteractiveRun {
         this.timer = setInterval(() => { void this.poll(); }, 300);
         await this.syncPreview();
         await verifyBeforeLaunch?.(this.startup.signal);
-      });
+      }, channel);
       if (this.timer) clearInterval(this.timer);
       await this.monitor;
       await this.poll();
@@ -127,6 +130,7 @@ export class InteractiveRun {
       }
       this.log(`${message}\n`);
     } finally {
+      this.debug?.dispose();
       if (this.timer) clearInterval(this.timer);
       if (this.stopDeadline) clearTimeout(this.stopDeadline);
       this.canStop = false;
@@ -141,6 +145,7 @@ export class InteractiveRun {
     const starting = this.status === '正在启动';
     this.stopping = true;
     this.status = '正在停止';
+    this.debug?.stop();
     this.change();
     if (starting) this.startup.abort();
     else if (this.attempt) {

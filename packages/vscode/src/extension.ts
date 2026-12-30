@@ -14,6 +14,8 @@ import { openReplayLink } from './evidence-editor';
 import { saveBaseline } from './visual-baseline';
 import { pickCalibration } from './calibration-view';
 import { InteractiveRun, RunRequest } from './interactive-run';
+import { registerFlowDebugger } from './flow-debug-adapter';
+import type { FlowDebug } from './flow-debug';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
@@ -31,6 +33,7 @@ import { documentFileKey, matchesDocumentPath, pathKey } from './file-path';
 let recorder: Recorder | undefined;
 export function activate(context: vscode.ExtensionContext): { getStatus(): { panelOpen: boolean; connected: boolean; busy: boolean; steps: number }; getFlowCounts(): { suites: number; entries: number } } {
   recorder = new Recorder(context);
+  recorder.registerDebugger();
   context.subscriptions.push(recorder.impact, recorder.tests,
     vscode.commands.registerCommand('harmonyosRecorder.history', () => recorder!.handle(() => recorder!.tests.history())),
     vscode.commands.registerCommand('harmonyosRecorder.impact', (uri?: vscode.Uri | vscode.Uri[], selected?: vscode.Uri[]) =>
@@ -120,6 +123,7 @@ class Recorder implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private bridge: BridgeClient | undefined;
   private run?: InteractiveRun;
+  private activeDebug?: FlowDebug;
   private readonly plans = new WeakMap<InteractiveRun, PlannedRun>();
   private runTask?: Promise<void>;
   private evidenceLinks: ReplayEvidenceLink[] = [];
@@ -191,10 +195,11 @@ class Recorder implements vscode.Disposable {
       this.render();
     }
   }
-  open(): void {
+  open(beside = false): void {
     this.trusted();
-    if (this.panel) { this.panel.reveal(); return; }
-    this.panel = vscode.window.createWebviewPanel('harmonyosRecorder', '鸿蒙流程录制', vscode.ViewColumn.One,
+    if (this.panel) { this.panel.reveal(undefined, beside); return; }
+    this.panel = vscode.window.createWebviewPanel('harmonyosRecorder', '鸿蒙流程录制',
+      beside ? { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true } : vscode.ViewColumn.One,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')] });
     this.panel.webview.html = this.html(this.panel.webview);
     this.panel.webview.onDidReceiveMessage(message => { void this.handle(() => this.message(message)); });
@@ -213,8 +218,8 @@ class Recorder implements vscode.Disposable {
       hdcPath: config.get<string>('hdcPath', ''), hostRecordingFfmpeg: config.get<string>('hostRecordingFfmpeg', ''),
       hostRecordingDeduplicateFrames: config.get<boolean | null>('hostRecordingDeduplicateFrames') ?? undefined };
   }
-  private async chooseDevice(bridge: BridgeClient, placeHolder: string, requested?: string, inspect = false): Promise<string | undefined> {
-    const devices = await queryDeviceChoices(bridge);
+  private async chooseDevice(bridge: BridgeClient, placeHolder: string, requested?: string, inspect = false, debug = false): Promise<string | undefined> {
+    const devices = await queryDeviceChoices(bridge, debug);
     if (!devices.length) throw new Error('未找到设备，请检查 HDC、USB 调试和设备授权。');
     const own = this.session.state.connected ? this.session.replayConnection?.deviceId : undefined;
     if (own) {
@@ -655,6 +660,24 @@ class Recorder implements vscode.Disposable {
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
   }
+  registerDebugger(): void {
+    registerFlowDebugger(this.context, {
+      change: () => this.render(),
+      stop: async debug => { if (this.activeDebug === debug) await this.stop(); },
+      run: async (file, device, debug) => {
+        this.trusted();
+        if (this.activeDebug || this.busy) throw new Error('请先结束当前设备操作。');
+        const root = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))?.uri.fsPath;
+        if (!root) throw new Error('请先打开包含入口 Flow 的本地工作区。');
+        this.activeDebug = debug;
+        try {
+          await this.prepare((dir, bridge) => this.flowRequest(dir, [file], device, bridge), root, undefined, debug);
+          if (this.run?.debug === debug) return { status: this.run.status, released: this.run.releaseConfirmed };
+        } finally { this.activeDebug = undefined; }
+      },
+    });
+  }
+
   async pickFlow(withHap = false): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
@@ -688,7 +711,7 @@ class Recorder implements vscode.Disposable {
     return { ...request, input: { ...request.input, hapPreparation: config } };
   }
 
-  private async flowRequest(root: string, files: string[], device?: string): Promise<RunRequest | undefined> {
+  private async flowRequest(root: string, files: string[], device?: string, debugBridge?: BridgeClient): Promise<RunRequest | undefined> {
     const uri = vscode.Uri.file(root);
     const tools = this.settings(uri);
     const [flowPath, ...additionalFlows] = files;
@@ -699,11 +722,11 @@ class Recorder implements vscode.Disposable {
     const previous = this.session.state.connected ? this.session.replayConnection : undefined;
     let deviceId = previous?.deviceId;
     if (device && deviceId && device !== deviceId) throw new Error('当前录制设备和目标设备不同，请先断开录制会话。');
-    if (!deviceId) {
-      const discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
+    if (!deviceId || debugBridge) {
+      const discovery = debugBridge ?? new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
       try {
-        deviceId = await this.chooseDevice(discovery, '选择运行设备', device);
-      } finally { await discovery.dispose(); }
+        deviceId = await this.chooseDevice(discovery, '选择运行设备', deviceId ?? device, false, !!debugBridge);
+      } finally { if (!debugBridge) await discovery.dispose(); }
     }
     if (!deviceId) return;
     if (this.run?.request.connection.deviceId === deviceId && !await this.run.canReuseDevice()) {
@@ -777,25 +800,33 @@ class Recorder implements vscode.Disposable {
       return request.input.hapPreparation ? this.confirmHap(next) : next;
     });
   }
-  private async prepare(makeRequest: (root: string) => Promise<RunRequest | void>, preferredRoot?: string, verify?: () => void): Promise<void> {
+  private async prepare(makeRequest: (root: string, debugBridge?: BridgeClient) => Promise<RunRequest | void>, preferredRoot?: string, verify?: () => void, debug?: FlowDebug): Promise<void> {
     if (this.busy) throw new Error('请等待当前操作完成。');
-    this.open();
+    this.open(!!debug);
     this.preparingRun = true;
     this.preparationCancelled = false;
     this.preparingInputs = new AbortController();
     this.render();
+    let discovery: BridgeClient | undefined;
     try {
-      const request = await makeRequest(preferredRoot ?? await this.workspaceRoot());
+      const root = preferredRoot ?? await this.workspaceRoot();
+      if (debug) {
+        const tools = this.settings(vscode.Uri.file(root));
+        discovery = new BridgeClient(await javaLaunch(root, tools, ['harmonyos-bridge']), text => this.output.append(text));
+      }
+      const request = await makeRequest(root, discovery);
       if (!request || this.preparationCancelled || this.disposed) return;
       await this.session.disconnect();
       const bridge = this.bridge;
       this.bridge = undefined;
       await bridge?.dispose();
       if (this.preparationCancelled || this.disposed) return;
-      await this.verifyBeforeUse(request.root, request.tools, request.connection.deviceId);
+      await this.verifyBeforeUse(request.root, request.tools, request.connection.deviceId, discovery);
+      await discovery?.dispose();
+      discovery = undefined;
       if (this.preparationCancelled || this.disposed) return;
       const run = new InteractiveRun(request, () => { this.render(); this.decorate(); }, text => this.output.append(text),
-        () => this.panel?.visible === true);
+        () => this.panel?.visible === true, debug);
       this.run = run;
       this.clearEvidence();
       this.highlightRequest = '';
@@ -806,7 +837,12 @@ class Recorder implements vscode.Disposable {
       } : undefined);
     } catch (error) {
       if (!(this.preparationCancelled && error instanceof Error && error.name === 'AbortError')) throw error;
-    } finally { this.preparingInputs = undefined; this.preparingRun = false; this.render(); }
+    } finally {
+      await discovery?.dispose();
+      this.preparingInputs = undefined;
+      this.preparingRun = false;
+      this.render();
+    }
     await this.touchTask;
     await this.runTask;
   }
@@ -950,7 +986,7 @@ class Recorder implements vscode.Disposable {
   }
   private async decorateCurrent(revision: number): Promise<void> {
     const run = this.run, attempt = run?.attempt;
-    const step = run?.active ? run.progress.current : undefined;
+    const step = run?.active && !run.debug ? run.progress.current : undefined;
     const source = step?.source;
     const bytes = source && attempt ? await this.sourceBytes(attempt.attemptDir, source) : undefined;
     if (this.disposed || revision !== this.decorationRevision) return;
@@ -1093,7 +1129,7 @@ class Recorder implements vscode.Disposable {
       busy: this.busy, stepCount: steps.length, yaml: recordingChanged ? this.session.yaml() : undefined,
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
-      run: this.run ? { status: this.run.status, active: this.run.active, canStop: this.run.active,
+      run: this.run ? { status: this.run.debug?.paused ? '已暂停' : this.run.status, active: this.run.active, canStop: this.run.active,
         canPreview: this.run.canStop,
         release: this.run.releaseConfirmed, notStarted: this.run.notStarted,
         progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
