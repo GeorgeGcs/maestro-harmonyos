@@ -1,0 +1,111 @@
+# 录制、调试和报告工作台
+
+第一次接触 Maestro，可以先在「操作录制」里点一次控件，看看生成的 YAML。用例写好后，在「运行调试」里进入子 Flow，停在准备执行的命令上。断言失败时，「执行报告」把运行时的源码、截图、日志和清理结果放在同一页。
+
+VS Code 和本地浏览器使用同一套页面和执行逻辑。本文对应源码版，调试需要配套构建的 CLI。已发布的 0.2.4 仍可按[原来的步骤](user-guide.md)录制回放。
+
+## 选择入口
+
+| 要做的事 | VS Code | 本地浏览器 |
+| --- | --- | --- |
+| 点选控件、检查匹配数量、生成和保存 YAML | 支持，使用编辑器保存对话框 | 支持，新建文件到启动时指定的项目 |
+| 调试入口、进入子 Flow、设置断点、观察变量 | 工作台和 VS Code 原生调试器 | 工作台，暂停后在可执行命令旁设置断点 |
+| 运行结束后看截图、源码和日志 | 可继续跳回编辑器或打开文件 | 可直接查看当前运行的证据 |
+| 离线报告 | 从当前运行导出 | 下载 HTML，浏览器关闭后仍可打开 |
+| 手指触摸录制、安装 HAP、测试侧栏、历史复测 | 使用原有插件命令 | 使用插件完成这些操作 |
+
+### 准备应用和 CLI
+
+以下示例使用已安装的 [ComponentCollection](../examples/component-collection/README.md)，包名 `ohos.samples.componentcollection`，启动入口 `MainAbility`。打开应用，回到「组件」首页，确认屏幕上有「按钮与选择」。更换应用时，需要同时替换包名、入口和测试步骤。
+
+需要 JDK 17、Node.js 22.12+、可用的 HDC 和本分支对应的 CLI。按[环境准备和构建 CLI](setup.md)生成 `installDist`。在仓库根目录打开 PowerShell，确保 `JAVA_HOME`、`MAESTRO_HARMONYOS_HDC` 或 PATH 中的工具可用。
+
+```powershell
+$cli = (Resolve-Path ./.upstream/maestro/maestro-cli/build/install/maestro).Path
+$project = (Resolve-Path ./examples/component-collection/workbench).Path
+npm --prefix packages/vscode ci --ignore-scripts
+npm --prefix packages/vscode run compile
+```
+
+### 从 VS Code 打开
+
+1. 在上面的终端执行 `npm --prefix packages/vscode run package`。在 VS Code 的扩展视图选择「从 VSIX 安装」，选择 `packages/vscode/dist` 中刚构建的文件。
+2. 打开并信任 `$project`。按[设置说明](../packages/vscode/README.md#安装与配置)填写 `harmonyosRecorder.cliDirectory` 的绝对路径。要跟随示例查看变量，在用户设置里配置 `"harmonyosRecorder.debugVariables": ["CITY", "output.count"]`。
+3. 执行 **HarmonyOS: 打开流程录制**。从「操作录制」连接设备，或切到「运行调试」点「启动调试」，按提示选择文件和设备。编辑器里改过的入口、子 Flow 和脚本都应先保存。也可以用 [F5、F10 和 F11](../packages/vscode/README.md#在-vs-code-逐步调试-flow)直接调试。
+
+### 从本机浏览器打开
+
+在刚才的 PowerShell 中运行下方命令。若项目里已有自己的用例，将 `$project` 改为该项目目录。
+
+```powershell
+node ./packages/vscode/dist/src/web-workbench.js `
+  --root "$project" --cli "$cli" `
+  --app ohos.samples.componentcollection --ability MainAbility `
+  --watch CITY --watch output.count
+```
+
+在本机浏览器打开终端打印的完整地址。启动地址只能使用一次，五分钟内有效。程序只监听 `127.0.0.1`，默认自动分配端口。不要把链接放进日志或转发给别人。
+
+- 只选择可信项目。Flow 和它引用的脚本会以当前用户权限在主机上执行。请在执行前检查来自其他人的文件。
+- 用页面内的「刷新设备」「刷新文件」更新列表。**刷新整个标签页、关闭标签页或在终端按 Ctrl+C 会结束本次工作台会话。** 先保存录制草稿，停止运行，等界面确认设备已释放。再次使用时重新运行命令。
+- 测试设备较多时，可用 `--device <HDC 设备 ID>` 限定一台。`--module` 可指定启动模块。未填写 Ability 时由适配层查询应用入口。工具未加入 PATH 时可用 `--java` 和 `--hdc` 指定原生可执行文件。完整参数见 `node ./packages/vscode/dist/src/web-workbench.js --help`。
+- 同一设备在同一时刻只交给一个入口。两边用同一套设备状态目录。自定义时，浏览器的 `--device-state`、VS Code 的 `harmonyosRecorder.deviceStateDirectory` 和已设置的 `MAESTRO_HARMONYOS_SHARED_DEVICE_STATE` 应指向同一目录。若显示「释放未确认」，请先[检查原会话](session-maintenance.md)。
+
+## 录一条能连续回放的用例
+
+1. 在「操作录制」选中设备，填写应用包名并连接。点击画面上的「全局方法」可以选中文字节点。在控件树中选 `tabBar3` 可以改用父控件 ID。看右侧的匹配数量，确认是一个，再点「点击控件」。
+2. 页面进入全局方法列表，右侧会建议检查「弹窗」。核对中间预览后选择「加入断言」。这会在设备上检查目标，通过后把 `assertVisible` 追加到草稿。若建议不同，手动选中文字并断言可见。
+3. 从控件树选择 `tabBar0`，点击回到首页。跳过多余建议，保存为 `tabs.yaml`。浏览器会在项目根目录新建文件，重名时要求换名。撤销只移除最后一条草稿记录，设备画面保持不变。
+4. 点「回放」直接执行草稿。要回放磁盘上修改后的内容，在「运行调试」选择文件再点「运行」。上面三步都在应用内执行，起点和终点相同，适合复测。
+
+![选中全局方法后预览可见断言](images/workbench-recorder.jpg)
+
+## 在子 Flow 里停一次
+
+选 [debug.yaml](../examples/component-collection/workbench/debug.yaml) 作为入口，点「启动调试」。[child.yaml](../examples/component-collection/workbench/child.yaml) 由主文件调用。
+
+| 位置 | 操作和预期结果 |
+| --- | --- |
+| 主文件第 6 行 | 停在 `launchApp` 之前。点两次「跳过」，每次等下一条命令停住 |
+| 主文件第 8 行 | `output.count` 变成 1。「进入」后停在子文件第 3 行 |
+| 子文件第 3 行 | 在第 5 行 `tapOn` 左侧点出红点，再点「继续」 |
+| 子文件第 5 行 | 首页尚未切换。点调用栈可核对主文件第 8 行和子文件第 5 行 |
+| 主文件第 9 行 | 从子文件点「跳出」，确认页面已切换，再点「继续」完成断言和截图 |
+
+![子流程断点和两层调用栈](images/workbench-debug.jpg)
+
+右上角可切换[深色界面](images/workbench-debug-dark.jpg)。预览是异步采集的最近一帧，时间显示在画面下方。暂停要等正在执行的命令结束。调试变量只读，默认不观察额外变量。图中额外观察了示例中的占位字段 `PASSWORD`，用来检查遮盖效果。不要把真实密码写进用例。
+
+## 对照失败现场
+
+要复现下面的报告，在上述示例项目里新建一个单独文件 `expected-miss.yaml`。不要加入正常回归套件。先确认应用重新启动会回到「组件」首页。这个样例刻意省略切到「全局方法」的点击。
+
+```yaml
+appId: ohos.samples.componentcollection
+name: expected-miss
+---
+- launchApp
+- assertVisible:
+    id: tabBar3
+- takeScreenshot: before-check
+- extendedWaitUntil:
+    visible: 弹窗
+    timeout: 1800
+```
+
+选择这份文件运行。预期第 4 步失败，定位到第 8 行。在「执行报告」切换「执行前」和「失败时」，确认画面还停在首页，再展开「运行日志」。修复方法是在 `extendedWaitUntil` 之前点击 `tabBar3`，保存后重新选择文件运行。
+
+![缺少页面跳转时的第 4 步和第 8 行](images/workbench-failure.jpg)
+
+每次运行在项目下的 `artifacts/recorder/` 建独立目录。步骤详情只展示能核对到本次运行的证据。长流程面板展示最近的步骤记录，完整历史看运行产物。需要分享时可从当前运行导出离线 HTML。**截图、日志、运行路径和用例原文可能含有私有信息，分享前请检查。** 导出的 HTML 可以离线查阅，启动调试和控制设备仍需要本地服务或插件。
+
+## 常见情况
+
+| 现象 | 处理 |
+| --- | --- |
+| 文件没有列出 | 从包含用例和依赖的最小项目目录启动。文件列表跳过链接、生成目录和除 `.maestro` 外的隐藏目录，最多列 600 个 YAML，扫描深度上限 12 |
+| 无法确认依赖 | 使用项目内可核对的静态 YAML 和 JS 路径。Web 入口单文件上限 4 MiB，单次最多核对 200 个文件、合计 64 MiB |
+| 设备正在使用 | 回到持有会话的窗口断开录制或停止运行。释放后点「刷新设备」。仍可先在「运行调试」离线检查语法 |
+| 没有源码或截图 | 核查本次运行目录是否保留，文件是否已被修改。缺少可验证的文件时，面板不会拿当前编辑器内容替代原始证据 |
+
+[模拟器实测记录](progress/2026-12-30-workbench.md) · [VS Code 插件说明](../packages/vscode/README.md)

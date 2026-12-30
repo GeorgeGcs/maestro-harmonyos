@@ -72,6 +72,12 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 2. 在命令面板运行 `HarmonyOS: 打开流程录制`。连接设备，启动应用，在截图或控件树里选中目标。先看匹配数，再选「点击控件」或「断言控件可见」。也可以[直接在设备上做手势](packages/vscode/README.md#在-vs-code-里录制真机触摸)。
 3. 保存 YAML，点击「回放流程」。运行时可以看当前行、子 Flow 和重试记录。失败后点选步骤，跳到对应源码、截图和日志。停止后等设备释放，再重跑失败入口。
 
+### VS Code 与本地 Web 工作台（源码版）
+
+在 VS Code 运行 `HarmonyOS: 打开流程录制`，或[从终端启动本地 Web 工作台](docs/workbench.md)。两边都能从截图选控件、保存标准 YAML、在子 Flow 上打断点。执行报告把每一步的耗时、源码、截图和设备释放结果放在一起。要把失败现场发给同事，可导出离线 HTML。
+
+[用 ComponentCollection 跑一次](docs/workbench.md#在子-flow-里停一次) · [模拟器对照记录](docs/progress/2026-12-30-workbench.md)
+
 **源码版调试**　用同一份源码构建 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。已发行的 0.2.4 仍走普通回放。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
 
 **源码版录制**　从列表点进详情，面板会根据新出现的控件[建议一条可见断言](packages/vscode/README.md#录制时检查页面变化)。确认后才执行并记录。手指录制可选把断言写成注释。相邻的相同操作也可写成 `repeat`，保留实际次数。

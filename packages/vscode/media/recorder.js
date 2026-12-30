@@ -1,19 +1,21 @@
 (() => {
   'use strict';
-  const vscode = acquireVsCodeApi();
+  const host = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : window.createLocalTransport();
   const element = id => document.getElementById(id);
   let state = { connected: false, busy: false, snapshot: null, steps: [], yaml: '' };
   let selectedNode = null;
   let selectedPoint = null;
   let lastSnapshotId = null;
   let selectorPreview = null;
-  const send = (type, extra = {}) => vscode.postMessage({ type, ...extra });
+  const send = (type, extra = {}) => host.postMessage({ type, ...extra });
+  const workbench = window.createWorkbench(send, host.controls);
   const action = data => { if (state.connected && !state.busy) send('action', { action: data }); };
   const selectNode = (node, point = null) => {
     selectedNode = node;
     selectedPoint = point;
     selectorPreview = null;
     paintSelection(); paintSelectorPreview(); buttons();
+    workbench.selection(selectedNode, selectedPoint, undefined, true);
     if (node && state.snapshot) send('previewSelector', { snapshotId: state.snapshot.snapshotId, nodeId: node.nodeId });
   };
   function label(node) { return node.text || node.hintText || node.resourceId || node.accessibilityText || node.className || node.nodeId; }
@@ -51,47 +53,19 @@
     element('exportEvidence').hidden = !state.canExportEvidence;
     element('exportEvidence').disabled = state.busy || state.exportingEvidence;
     element('artifacts').disabled = !state.artifactsDir && !state.run?.artifacts;
+    host.controls?.();
   }
   function paintRun(run) {
-    element('runStatus').textContent = !run ? '尚未运行' : run.notStarted ? '检查未通过，未占用设备' :
+    element('runStatus').textContent = state.preparing ? state.preparing + '…' : !run ? '尚未运行' : run.notStarted ? '检查未通过，未占用设备' :
       run.status + (run.active ? '' : run.release ? ' · 设备已释放' : ' · 设备释放未确认');
     element('runReason').textContent = run?.failureReason || '';
-    element('runReason').hidden = !element('runReason').textContent;
+    element('runReason').hidden = !!state.preparing || !element('runReason').textContent;
     element('runPreview').checked = !!run?.preview;
     element('runPreviewStatus').hidden = !run?.preview || !!run.frame;
     element('runFrame').hidden = !run?.preview || !run.frame;
     const src = run?.preview && run.frame ? 'data:image/png;base64,' + run.frame : '';
     if (src && element('runFrame').getAttribute('src') !== src) element('runFrame').src = src;
     if (!src) element('runFrame').removeAttribute('src');
-    if (!run) return;
-    const flows = element('runFlows'), steps = element('runSteps');
-    const key = JSON.stringify([run.progress.flows, run.progress.steps]);
-    if (flows.dataset.key === key) return;
-    flows.dataset.key = key;
-    flows.replaceChildren(); steps.replaceChildren();
-    for (const flow of run.progress.flows) {
-      const li = document.createElement('li');
-      li.textContent = flow.name + ' · ' + flow.state;
-      const children = document.createElement('ul');
-      for (const step of flow.subflows) {
-        const item = document.createElement('li');
-        item.textContent = `#${step.sequence + 1} ${step.child || '子 Flow'} · ${step.state}`;
-        if (step.tryNo) item.textContent += ` · 第 ${step.tryNo} 次尝试`;
-        children.append(item);
-      }
-      if (children.childElementCount) li.append(children);
-      flows.append(li);
-    }
-    for (const step of run.progress.steps) {
-      const li = document.createElement('li');
-      const button = document.createElement('button');
-      button.className = 'secondary runStep';
-      button.textContent = `#${step.sequence + 1} ${step.command.replace(/Command$/, '')} · ${step.state}`;
-      if (step.tryNo) button.textContent += ` · 第 ${step.tryNo} 次尝试`;
-      button.disabled = !step.source && step.state !== '失败';
-      button.addEventListener('click', () => send('runStep', { id: step.id }));
-      li.append(button); steps.append(li);
-    }
   }
   function paintSelection() {
     const highlight = element('highlight');
@@ -134,6 +108,7 @@
       button.addEventListener('click', () => {
         selectorPreview.selected = candidate;
         paintSelection(); paintSelectorPreview(); buttons();
+        workbench.selection(selectedNode, selectedPoint, candidate);
         list.querySelector('[aria-pressed="true"]')?.focus();
       });
       item.append(button); list.append(item);
@@ -184,6 +159,9 @@
   element('swipe').addEventListener('click', () => action({ type: 'swipe', direction: element('direction').value, duration: 600 }));
   element('screenshot').addEventListener('click', () => action({ type: 'takeScreenshot', name: element('screenshotName').value }));
   window.addEventListener('message', event => {
+    if (host.local && (event.origin !== window.location.origin || event.source !== window)) return;
+    if (!event.data || typeof event.data !== 'object') return;
+    if (['notice','workbenchSource'].includes(event.data.type)) { workbench.message(event.data); return; }
     if (event.data?.type === 'selectorPreview') {
       const { snapshotId, nodeId, candidates } = event.data;
       if (snapshotId === state.snapshot?.snapshotId && nodeId === selectedNode?.nodeId) {
@@ -191,11 +169,13 @@
           candidates.find(candidate => candidate.unique && candidate.source === event.data.preferred) ||
           candidates.find(candidate => candidate.unique) || candidates[0] };
         paintSelection(); paintSelectorPreview(); buttons();
+        workbench.selection(selectedNode, selectedPoint, selectorPreview.selected);
       }
       return;
     }
     if (event.data?.type === 'clearEvidence' || event.data?.type === 'stepEvidence') {
       const evidence = event.data;
+      if (evidence.id && evidence.id !== state.run?.id) return;
       const panel = element('stepEvidence');
       panel.hidden = evidence.type === 'clearEvidence';
       element('evidenceHeading').textContent = evidence.stepLabel ? `步骤证据 · ${evidence.stepLabel}` : '步骤证据';
@@ -229,12 +209,11 @@
         faults.append(item);
       }
       faults.hidden = !faults.childElementCount;
-      element('evidenceSource').textContent = evidence.source || '';
-      element('evidenceSource').hidden = !evidence.source;
       element('evidenceLog').textContent = evidence.log || '';
-      element('evidenceLog').hidden = !evidence.log;
-      for (const [id, items] of [['comparisonImages', evidence.comparison], ['evidenceImages', evidence.images]]) {
-        const gallery = element(id);
+      element('logBox').hidden = !evidence.log;
+      {
+        const items = evidence.comparison;
+        const gallery = element('comparisonImages');
         gallery.replaceChildren();
         for (const item of items || []) {
           const frame = document.createElement('figure');
@@ -260,7 +239,7 @@
         button.addEventListener('click', () => send('openEvidence', { index, request: evidence.request }));
         links.append(button);
       }
-      if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
+      workbench.message(evidence);
       return;
     }
     if (!event.data || event.data.type !== 'state') return;
@@ -269,7 +248,7 @@
     element('webTitle').textContent = state.web?.title ?? '';
     element('webDetail').textContent = state.checkingWeb ? '正在核对当前页面…' : state.web?.detail ?? '';
     element('inspectWeb').hidden = !state.web?.inspect;
-    element('status').textContent = state.message;
+    element('status').textContent = state.preparing ? state.preparing + '…' : state.message;
     element('touchStatus').textContent = state.touch?.status ?? '';
     element('touchHints').checked = !!state.touchHints;
     element('groupTouch').checked = element('groupRepeated').checked = !!state.groupRepeated;
@@ -281,6 +260,12 @@
     element('stepCount').textContent = `${state.stepCount} 步`;
     element('screen').hidden = !state.snapshot;
     element('empty').hidden = !!state.snapshot;
+    if (!state.snapshot) {
+      element('emptyTitle').textContent = !state.connected ? '连接设备后显示画面' :
+        state.busy ? '正在更新设备画面…' : '设备已连接，暂未取得画面';
+      element('emptyHint').textContent = !state.connected ? '在截图或控件树里选择目标，执行操作生成 YAML。' :
+        state.busy ? '画面更新后可以继续选择控件。' : '请检查应用是否在前台，再点「刷新」。';
+    }
     element('dimensions').textContent = state.snapshot ? `${state.snapshot.width} × ${state.snapshot.height}` : '';
     if (lastSnapshotId !== state.snapshot?.snapshotId) {
       selectedNode = null; selectedPoint = null; selectorPreview = null;
@@ -301,6 +286,7 @@
     }
     element('nodeCount').textContent = state.snapshot ? `(${state.snapshot.nodes.length})` : '';
     paintRun(state.run); paintSelection(); buttons();
+    workbench.update(state);
   });
   buttons(); send('ready');
 })();

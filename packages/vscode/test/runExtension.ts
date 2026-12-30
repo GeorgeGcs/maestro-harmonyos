@@ -5,6 +5,8 @@ import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
 async function main(): Promise<void> {
   const root = path.resolve(__dirname, '../..');
   const packaged = process.argv[2] && path.resolve(process.argv[2]);
+  const expectBusy = !!packaged && process.argv[3] === '--device-busy';
+  const deviceWorkbench = expectBusy || !!packaged && process.argv[3] === '--device-workbench';
   const deviceDebug = !!packaged && process.argv[3] === '--device-debug';
   const executable = process.env.VSCODE_EXECUTABLE_PATH || (packaged
     ? await downloadAndUnzipVSCode({ version: '1.95.3', cachePath: path.join(root, 'dist', 'vscode-test'), timeout: 30000 })
@@ -13,8 +15,8 @@ async function main(): Promise<void> {
   const isolated = await fs.mkdtemp(path.join(root, 'dist', 'extension-host-'));
   await fs.mkdir(path.join(isolated, 'workspace'), { recursive: true });
   await runTests({ vscodeExecutablePath: executable, extensionDevelopmentPath: packaged || root,
-    extensionTestsPath: path.join(__dirname, deviceDebug ? 'deviceDebugHost.js' : packaged ? 'packagedExtensionHost.js' : 'extensionHost.js'),
-    extensionTestsEnv: packaged ? { MAESTRO_TEST_PACKAGED_EXTENSION: packaged } : undefined,
+    extensionTestsPath: path.join(__dirname, deviceWorkbench ? 'deviceWorkbenchHost.js' : deviceDebug ? 'deviceDebugHost.js' : packaged ? 'packagedExtensionHost.js' : 'extensionHost.js'),
+    extensionTestsEnv: packaged ? { MAESTRO_TEST_PACKAGED_EXTENSION: packaged, MAESTRO_TEST_EXPECT_BUSY: expectBusy ? '1' : '0' } : undefined,
     launchArgs: [path.join(isolated, 'workspace'), '--user-data-dir', path.join(isolated, 'user-data'), '--extensions-dir', path.join(isolated, 'extensions'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-updates'] });
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

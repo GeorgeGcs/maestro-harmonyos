@@ -52,6 +52,22 @@ v0.2.4 起可在命令面板选择 **HarmonyOS: 准备 HAP 后运行 YAML 或套
 
 在 Flow 中输入命令或将鼠标移到命令名上，可查看实验功能的设备条件及限制。比如 `setPermissions` 会提示最低 API、调试签名和权限类别。悬停不连接设备，也不会把相同的选择器文字当成命令。实际执行仍由 CLI、应用和设备能力决定。
 
+## 录制、调试与报告工作台（源码版）
+
+用本分支的 CLI 和扩展执行 **HarmonyOS: 打开流程录制**。顶部的三个页签共用同一次运行。
+
+- **操作录制**　从截图或控件树选中目标，核对匹配数量后点击。页面变化时可预览建议断言，点“加入断言”才会执行。撤销只改草稿，不会撤销设备上的操作。
+- **运行调试**　选择已保存的入口，启动调试。单击代码行号旁的断点区，可以停在子 Flow 内。暂停时可同时查看 YAML、调用栈、只读变量和最近的设备画面。预览帧与命令异步采集。
+- **执行报告**　点选步骤核对源码、耗时和可用截图。失败时可以查看原因、日志和导出 HTML。看到设备已释放后再重跑。
+
+不打开 VS Code 也可以在本机浏览器使用这三个页面。先在 `packages/vscode` 执行 `npm ci --ignore-scripts` 和 `npm run compile`，再启动一次性会话。路径请换成本机可信项目和本分支的 CLI 分发目录。
+
+```powershell
+node dist/src/web-workbench.js --root D:/smoke --cli D:/maestro-cli
+```
+
+浏览器入口只监听 `127.0.0.1`，请勿分享终端打印的链接。Flow 和脚本以当前用户权限运行。关闭或刷新页面会结束本次会话，请先保存草稿。真机触摸录制、HAP 安装和历史回放仍从插件操作。完整示例见仓库 `docs/workbench.md`。
+
 ## 在 VS Code 逐步调试 Flow
 
 使用同一次源码构建的插件和 CLI，打开本地项目并保存入口和子 Flow。已发行的 0.2.4 可继续普通回放，调试需要支持 `--harmonyos-debug-port` 的 CLI。
@@ -279,5 +295,14 @@ npm run test:extension
 ```
 
 此命令不下载编辑器，测试用户目录和扩展目录放在 `dist/extension-host/`。它检查扩展激活、命令注册、面板创建、YAML 语言和关闭，不代替真机录制回放。实际设备与 Webview 端到端结果记录在仓库 `docs/progress/`。
+
+如需通过已打包扩展测试工作台，在专用测试设备上安装 ComponentCollection，回到“组件”首页，并配置上述 CLI 路径。测试会点击设备并产生一条预期失败的断言。将 VSIX 解压至单独目录后运行以下命令。
+
+```powershell
+$env:MAESTRO_TEST_DEBUG_DEVICE = '<HDC 设备 ID>'
+node dist/test/runExtension.js D:/vsix/extension --device-workbench
+```
+
+`--device-debug` 可单独验证 VS Code 原生调试。`--device-busy` 用于本地 Web 已占用同一设备时的互斥检查，需在 Web 点“连接”后单独执行。
 
 运行时没有额外 npm 依赖。TypeScript、VSCode 类型、ExtensionHost 测试器和 VSIX 打包器仅作为锁定版本的开发依赖；VSIX 仅包含编译后的运行代码、静态面板文件、片段和许可证。

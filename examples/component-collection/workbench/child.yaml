@@ -1,0 +1,7 @@
+appId: ohos.samples.componentcollection
+---
+- assertVisible:
+    id: tabBar3
+- tapOn:
+    id: tabBar3
+    retryTapIfNoChange: false

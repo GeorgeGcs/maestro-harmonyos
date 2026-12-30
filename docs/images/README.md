@@ -1,5 +1,9 @@
 # 文档图片来源
 
+## 录制、调试和失败报告
+
+[操作录制](workbench-recorder.jpg)、[断点暂停](workbench-debug.jpg)、[深色界面](workbench-debug-dark.jpg)和[失败步骤](workbench-failure.jpg)截自 2026 年 12 月 30 日的本地 Web 工作台。窗口为 1280 × 720，左侧运行的是 HarmonyOS API 22 模拟器上的 [ComponentCollection](../../examples/component-collection/README.md)。录制图展示点击后系统建议检查的文字，调试图展示执行点击前的状态。失败图来自刻意省略点击的独立用例。图片按原始字节保留。[测试过程](../progress/2026-12-30-workbench.md)
+
 ## 两台模拟器并行回放
 
 [首页动图](component-collection-parallel.gif)录于 2026 年 12 月 29 日。两台鸿蒙模拟器分担 ComponentCollection 的不同 Flow。左侧可见[滚动和输入](../../examples/component-collection/flows/04-scroll.yaml)，右侧可见[弹窗交互](../../examples/component-collection/flows/02-dialogs.yaml)。片段长约 26 秒，展示的是一批测试中的部分操作。

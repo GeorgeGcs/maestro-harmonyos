@@ -13,7 +13,7 @@ export class OperationStopped extends Error { constructor() { super('任务已�
 interface Operation { signal: AbortSignal; current(): boolean; check(error?: unknown): void }
 
 export class RecorderSession {
-  readonly state: SessionState = { connected: false, busy: false, snapshot: null, steps: [], groupRepeated: false, appId: '', message: '连接手机后开始录制。', artifactsDir: null };
+  readonly state: SessionState = { connected: false, busy: false, snapshot: null, steps: [], groupRepeated: false, appId: '', message: '连接设备后开始录制。', artifactsDir: null };
   connection: Connection | undefined;
   private transport: Transport | undefined;
   private unsubscribe: (() => void) | undefined;
@@ -202,6 +202,19 @@ export class RecorderSession {
     this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
     this.state.connected = false; this.state.busy = false; this.forgetScreen();
     this.state.message = `${errorMessage(error)} 已断开，可检查手机后重新连接；录制步骤仍保留。`;
+    this.changed(this.state);
+  }
+
+  /** Edits the draft only. The action may have changed the device, so do not regroup across it. */
+  undo(): void {
+    if (this.state.busy) throw new Error('请等待当前操作完成。');
+    if (!this.state.steps.length) return;
+    this.state.steps.pop();
+    for (const index of this.groupBreaks) if (index > this.state.steps.length) this.groupBreaks.delete(index);
+    this.groupBreaks.add(this.state.steps.length);
+    this.state.suggestion = undefined;
+    this.state.replayFailure = undefined;
+    this.state.message = '已移除最后一步，设备画面保持当前状态。';
     this.changed(this.state);
   }
 

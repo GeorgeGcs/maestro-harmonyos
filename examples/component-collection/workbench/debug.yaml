@@ -1,0 +1,10 @@
+appId: ohos.samples.componentcollection
+env:
+  CITY: Hangzhou
+  PASSWORD: dummy
+---
+- launchApp
+- evalScript: ${output.count = 1}
+- runFlow: child.yaml
+- assertVisible: 弹窗
+- takeScreenshot: debug-finished

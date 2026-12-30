@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { BridgeClient } from './bridge';
 import { readHapSetting } from './hap-preparation';
@@ -9,7 +8,7 @@ import { queryDeviceChoices, requireSelectable, reserveTouch } from './device-re
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, replayInputs, suiteInputs, ToolSettings } from './launcher';
 import { Connection, object, string } from './protocol';
 import { RecorderSession, OperationStopped, errorMessage } from './session';
-import { boundedRead, localFile, logTail, replayEvidence, replayFileHash, ReplayEvidenceLink, stepImages, verifiedYamlLine } from './replay-evidence';
+import { boundedRead, localFile, replayFileHash, ReplayEvidenceLink, verifiedYamlLine } from './replay-evidence';
 import { openReplayLink } from './evidence-editor';
 import { saveBaseline } from './visual-baseline';
 import { pickCalibration } from './calibration-view';
@@ -18,9 +17,10 @@ import { registerFlowDebugger } from './flow-debug-adapter';
 import type { FlowDebug } from './flow-debug';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
-import { TouchRecording, verifyTouchIdle } from './touch-recording';
-import { preferredChoice, previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
-import { webHint } from './web-context';
+import { TouchRecording } from './touch-recording';
+import { hdc, archiveTouch, recoverRecording } from './workbench-device';
+import { activeFrame, panelCommand, selectorChoices, stepDetail, WorkbenchSource, workbenchState } from './workbench';
+import { editor } from './recorder-panel';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
 import { hasFlowHeader, registerMaestroCompletion, registerMaestroDefinitions, registerMaestroFixes } from './yaml-completion';
@@ -124,6 +124,8 @@ class Recorder implements vscode.Disposable {
   private bridge: BridgeClient | undefined;
   private run?: InteractiveRun;
   private activeDebug?: FlowDebug;
+  private debugSession?: vscode.DebugSession;
+  private readonly panelSource = new WorkbenchSource();
   private readonly plans = new WeakMap<InteractiveRun, PlannedRun>();
   private runTask?: Promise<void>;
   private evidenceLinks: ReplayEvidenceLink[] = [];
@@ -154,6 +156,7 @@ class Recorder implements vscode.Disposable {
   private syntaxRevision = 0;
   private readonly syntaxChecks = new Map<string, { job: AbortController; changed: Set<vscode.TextDocument> }>();
   private readonly editorListeners = [
+    vscode.debug.onDidChangeBreakpoints(() => this.refreshSource(true)),
     vscode.window.onDidChangeVisibleTextEditors(() => this.decorate()),
     vscode.workspace.onDidChangeTextDocument(() => this.decorate()),
     vscode.workspace.onDidChangeTextDocument(event => {
@@ -192,6 +195,7 @@ class Recorder implements vscode.Disposable {
     try { this.trusted(); return await action(); }
     catch (error) {
       if (error instanceof OperationStopped) return;
+      void this.panel?.webview.postMessage({ type:'notice', message: errorMessage(error) });
       this.output.appendLine(errorMessage(error));
       void vscode.window.showErrorMessage(errorMessage(error));
       this.render();
@@ -200,11 +204,9 @@ class Recorder implements vscode.Disposable {
   open(beside = false): void {
     this.trusted();
     if (this.panel) { this.panel.reveal(undefined, beside); return; }
-    this.panel = vscode.window.createWebviewPanel('harmonyosRecorder', '鸿蒙流程录制',
-      beside ? { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true } : vscode.ViewColumn.One,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')] });
-    this.panel.webview.html = this.html(this.panel.webview);
-    this.panel.webview.onDidReceiveMessage(message => { void this.handle(() => this.message(message)); });
+    this.panel = editor.create(this.context, beside, message => {
+      void this.handle(() => this.message(message));
+    });
     this.panel.onDidChangeViewState(() => { void this.run?.syncPreview().catch(error => this.output.appendLine(errorMessage(error))); this.render(); });
     this.panel.onDidDispose(() => {
       this.panel = undefined;
@@ -228,7 +230,7 @@ class Recorder implements vscode.Disposable {
       const active = devices.find(d => d.label === own && d.status === 'busy');
       if (active) active.description = '当前面板已连接 · 开始录制前会先断开';
     }
-    const chosen = requested ? devices.find(d => d.label === requested) : await vscode.window.showQuickPick(devices, { placeHolder });
+    const chosen = requested ? devices.find(d => d.label === requested) : await editor.pickDevice(devices, placeHolder);
     if (!chosen) {
       if (requested) throw new Error('原设备未连接，已取消复测。');
       return;
@@ -278,11 +280,11 @@ class Recorder implements vscode.Disposable {
           try { await reservation.release(); } finally { await guard.dispose(); }
           return;
         }
-        recorder = new TouchRecording(this.hdc(tools), deviceId, appId,
+        recorder = new TouchRecording(hdc(tools), deviceId, appId,
           () => { if (!this.touchStopped) { this.touchStatus = '正在录制，请在测试应用内点击或滑动。'; this.render(); } },
           count => { if (!this.touchStopped) { this.touchStatus = `正在录制 · 已识别 ${count} 次点击或滑动`; this.render(); } },
           error => this.output.appendLine(errorMessage(error)),
-          (events, layouts) => this.archiveTouch(artifactsDir, events, layouts), reservation.token);
+          (events, layouts) => archiveTouch(artifactsDir, events, layouts), reservation.token);
       } catch (error) {
         reservation?.abandon();
         await guard.dispose();
@@ -366,17 +368,6 @@ class Recorder implements vscode.Disposable {
     }
     await this.prepare(async () => request);
   }
-  private hdc(tools: ToolSettings): string {
-    return tools.hdcPath || process.env.MAESTRO_HARMONYOS_HDC || 'hdc';
-  }
-  private async archiveTouch(directory: string, events: Buffer, layouts: TouchLayouts): Promise<void> {
-    await fs.writeFile(path.join(directory, 'uitest-record.log'), events, { flag: 'wx', flush: true });
-    if (layouts.initial || Object.keys(layouts.after).length) {
-      await fs.writeFile(path.join(directory, 'uitest-layouts.json'), JSON.stringify({
-        schemaVersion: 1, recordSha256: replayFileHash(events), layouts,
-      }), { flag: 'wx', flush: true });
-    }
-  }
   private reportRetainedTouch(file: string): string {
     const message = `录制超过 4 MiB，设备已释放。原始记录保留在设备 ${file}`;
     this.output.appendLine(message);
@@ -390,13 +381,9 @@ class Recorder implements vscode.Disposable {
     } finally { if (!connected) await bridge.dispose(); }
   }
   private async recoverTouch(root: string, tools: ToolSettings, deviceId: string, owner?: string): Promise<void> {
-    let savedFile: string | undefined;
-    const result = await verifyTouchIdle(this.hdc(tools), deviceId, async (events, layouts) => {
-      const directory = await createRunDirectory(root, 'touch-recovery');
-      savedFile = path.join(directory, 'uitest-record.log');
-      await this.archiveTouch(directory, events, layouts);
-      this.output.appendLine(`恢复的 UITest 记录：${savedFile}`);
-    }, owner);
+    const result = await recoverRecording(root, tools, deviceId, owner);
+    const { savedFile } = result;
+    if (savedFile) this.output.appendLine(`恢复的 UITest 记录：${savedFile}`);
     if (!result.recovered) return;
     this.touchStatus = result.retainedPath ? this.reportRetainedTouch(result.retainedPath)
       : savedFile ? '遗留录制已释放。原始记录已保存，可从命令面板导入。' : '空的遗留录制已清理，设备已释放。';
@@ -629,21 +616,12 @@ class Recorder implements vscode.Disposable {
       if (!chosen) return;
       await this.verifyBeforeUse(root, this.settings(), chosen, this.bridge);
       check();
-      const config = vscode.workspace.getConfiguration('harmonyosRecorder');
-      const appId = await vscode.window.showInputBox({ title: '测试应用 bundle 名称', value: this.session.state.appId || config.get<string>('appId', ''), ignoreFocusOut: true,
-        validateInput: value => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value) ? null : '请输入 bundle 名称，例如 org.example.app' });
+      const app = await editor.app(this.session.state.appId, check);
       check();
-      if (!appId) return;
-      const abilityName = await vscode.window.showInputBox({ title: '启动 Ability', value: config.get<string>('abilityName', ''), ignoreFocusOut: true,
-        placeHolder: '留空自动查找，也可填写 Ability 名称',
-        validateInput: value => !value.trim() || /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value.trim()) ? null : '请输入有效的 Ability 名称' });
-      check();
-      if (abilityName === undefined) return;
-      const moduleName = config.get<string>('moduleName', '').trim() || undefined;
-      if (moduleName && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(moduleName)) throw new Error('moduleName 配置无效。');
+      if (!app) return;
       const artifactsDir = await createRunDirectory(root, 'capture');
       check();
-      await this.session.connect(this.bridge, { deviceId: chosen, appId, abilityName: abilityName.trim() || undefined, moduleName, artifactsDir });
+      await this.session.connect(this.bridge, { deviceId: chosen, ...app, artifactsDir });
     } finally {
       if (attempt === this.connectionAttempt) {
         this.connecting = false;
@@ -656,7 +634,7 @@ class Recorder implements vscode.Disposable {
     if (this.busy) throw new Error('请等待当前操作完成后保存。');
     if (!this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
     const root = await this.workspaceRoot();
-    const destination = await vscode.window.showSaveDialog({ title: '保存标准 Maestro YAML', defaultUri: vscode.Uri.file(path.join(root, 'recorded-flow.yaml')), filters: { YAML: ['yaml', 'yml'] } });
+    const destination = await editor.save(path.join(root, 'recorded-flow.yaml'));
     if (!destination) return;
     await saveRecordedFlow(destination, this.session.yaml());
   }
@@ -669,16 +647,17 @@ class Recorder implements vscode.Disposable {
     registerFlowDebugger(this.context, {
       change: () => this.render(),
       stop: async debug => { if (this.activeDebug === debug) await this.stop(); },
-      run: async (file, device, debug) => {
+      run: async (file, device, debug, session) => {
         this.trusted();
         if (this.activeDebug || this.busy) throw new Error('请先结束当前设备操作。');
         const root = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))?.uri.fsPath;
         if (!root) throw new Error('请先打开包含入口 Flow 的本地工作区。');
         this.activeDebug = debug;
+        this.debugSession = session;
         try {
           await this.prepare((dir, bridge) => this.flowRequest(dir, [file], device, bridge), root, undefined, debug);
           if (this.run?.debug === debug) return { status: this.run.status, released: this.run.releaseConfirmed };
-        } finally { this.activeDebug = undefined; }
+        } finally { this.activeDebug = undefined; this.debugSession = undefined; }
       },
     });
   }
@@ -833,6 +812,7 @@ class Recorder implements vscode.Disposable {
       const run = new InteractiveRun(request, () => { this.render(); this.decorate(); }, text => this.output.append(text),
         () => this.panel?.visible === true, debug);
       this.run = run;
+      run.previewEnabled = !!debug;
       this.clearEvidence();
       this.highlightRequest = '';
       const inputs = replayInputs(request.input);
@@ -865,34 +845,10 @@ class Recorder implements vscode.Disposable {
     if (!failure || this.busy) return;
     const request = ++this.evidenceRequest;
     const legacy = this.session.state.replayFailure;
-    const target = stepId ?? run?.failure;
-    const selected = run?.progress.steps.find(step => step.id === target);
-    const { links, reason, elapsedMs, elementWaits, transportNotes, faultSummaries } = await replayEvidence(failure, target, stepId === undefined);
-    const yaml = links.find(link => link.offset !== undefined);
-    const log = links.find(link => link.label.startsWith('日志')) ?? links.find(link => link.label === '回放控制台日志');
-    const [sourceBytes, previews, logPreview] = await Promise.all([
-      yaml ? boundedRead(yaml.file, 4 * 1024 * 1024).catch(() => undefined) : undefined,
-      stepImages(links),
-      log ? logTail(log).catch(error => errorMessage(error)) : undefined,
-    ]);
+    const { links, message } = await stepDetail(failure, run, stepId);
     if (request !== this.evidenceRequest || run !== this.run || (!run && legacy !== this.session.state.replayFailure) || this.busy) return;
-    let source: string | undefined;
-    if (yaml && sourceBytes && replayFileHash(sourceBytes) === yaml.sha256) {
-      const text = sourceBytes.toString('utf8');
-      const line = text.slice(0, yaml.offset).split('\n').length;
-      source = text.split('\n').slice(Math.max(0, line - 3), line + 3)
-        .map((value, index) => {
-          const current = Math.max(1, line - 2) + index;
-          return `${current === line ? '▶' : ' '} ${current}  ${value}`;
-        }).join('\n');
-    }
     this.evidenceLinks = links;
-    await this.panel?.webview.postMessage({ type: 'stepEvidence', request, source,
-      stepLabel: selected ? `第 ${selected.sequence + 1} 步${selected.tryNo ? ` · 第 ${selected.tryNo} 次尝试` : ''}` : undefined,
-      reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined), elapsedMs, elementWaits, transportNotes, faultSummaries,
-      log: logPreview,
-      ...previews,
-      links: links.map(link => link.label) });
+    await this.panel?.webview.postMessage({ ...message, request });
   }
   private clearEvidence(): void {
     ++this.evidenceRequest;
@@ -1034,10 +990,53 @@ class Recorder implements vscode.Disposable {
       return;
     }
   }
+  private refreshSource(force = false, frameIndex?: number): void {
+    const panel = this.panel;
+    if (!panel) return;
+    void this.panelSource.update(this.run, message => {
+      if (this.panel === panel) void panel.webview.postMessage(message);
+    }, source => vscode.debug.breakpoints.flatMap(bp =>
+      bp instanceof vscode.SourceBreakpoint && bp.enabled && !bp.condition && !bp.hitCondition && !bp.logMessage &&
+      pathKey(bp.location.uri.fsPath) === pathKey(source.file) ? [bp.location.range.start.line + 1] : []),
+    frameIndex, force).catch(error => this.output.appendLine(errorMessage(error)));
+  }
+
   private async message(message: unknown): Promise<void> {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
     switch (message.type) {
-      case 'ready': this.displayedRecording = undefined; this.render(); return;
+      case 'ready': this.displayedRecording = undefined; this.render(); this.refreshSource(true); return;
+      case 'debugFile': {
+        if (this.busy) return;
+        const root = await this.workspaceRoot();
+        const uri = await editor.debugFile(root);
+        if (uri && !this.busy) await vscode.commands.executeCommand('harmonyosRecorder.debugFlow', uri, true);
+        return;
+      }
+      case 'debugControl': {
+        const action = panelCommand(this.run, message.runId, message.seq, message.action);
+        if (this.debugSession && this.activeDebug === this.run?.debug) {
+          await this.debugSession.customRequest(action, { threadId: 1, workbenchSeq: message.seq });
+        }
+        return;
+      }
+      case 'debugSource':
+      case 'breakpoint': {
+        const frame = activeFrame(this.run, message.runId, message.seq, message.index);
+        if (!frame) return;
+        if (message.type === 'debugSource') { this.refreshSource(true, Number(message.index)); return; }
+        const line = message.line;
+        if (typeof line !== 'number' || !frame.source.lines.has(line)) return;
+        const matching = vscode.debug.breakpoints.filter(bp => bp instanceof vscode.SourceBreakpoint &&
+          pathKey(bp.location.uri.fsPath) === pathKey(frame.source.file) && bp.location.range.start.line === line - 1);
+        if (matching.some(bp => !!bp.condition || !!bp.hitCondition || !!bp.logMessage || !bp.enabled)) {
+          throw new Error('请在编辑器中管理已停用或带条件的断点。');
+        }
+        if (matching.length) vscode.debug.removeBreakpoints(matching);
+        else vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(
+          vscode.Uri.file(frame.source.file), new vscode.Position(line - 1, 0)))]);
+        return;
+      }
+      case 'undo': if (!this.busy) this.session.undo(); return;
       case 'connect': await this.connect(); return;
       case 'disconnect': await this.session.disconnect(); return;
       case 'refresh': await this.session.refresh(); return;
@@ -1071,14 +1070,10 @@ class Recorder implements vscode.Disposable {
       case 'copySelector': {
         const snapshot = this.session.state.snapshot;
         if (this.busy || !snapshot || snapshot.snapshotId !== message.snapshotId) return;
-        const node = snapshot.nodes.find(item => item.nodeId === message.nodeId);
-        if (!node) return;
-        const candidates = snapshot.selectorPreviewVersion === 1
-          ? readSelectorPreview(await this.bridge?.request('previewSelector', {
-              snapshotId: snapshot.snapshotId, nodeId: node.nodeId,
-            }), snapshot, node)
-          : previewSelectors(snapshot.nodes, node);
-        if (this.busy || this.session.state.snapshot !== snapshot) return;
+        if (!this.bridge) return;
+        const preview = await selectorChoices(this.bridge, snapshot, message.nodeId);
+        if (!preview || this.busy || this.session.state.snapshot !== snapshot) return;
+        const { candidates } = preview;
         if (message.type === 'copySelector') {
           const match = candidates.find(candidate => candidate.yaml === message.yaml && candidate.unique);
           if (match) {
@@ -1086,8 +1081,7 @@ class Recorder implements vscode.Disposable {
             void vscode.window.showInformationMessage('已复制 Maestro 选择器。');
           }
         } else {
-          await this.panel?.webview.postMessage({ type: 'selectorPreview', snapshotId: snapshot.snapshotId, nodeId: node.nodeId,
-            candidates, preferred: preferredChoice(node, candidates)?.source, note: selectionNote(node, candidates) });
+          await this.panel?.webview.postMessage(preview);
         }
         return;
       }
@@ -1111,9 +1105,11 @@ class Recorder implements vscode.Disposable {
           this.render();
         }
         return;
+      case 'reportStep':
       case 'runStep': {
+        if (message.runId && message.runId !== this.run?.viewId) return;
         const step = this.run?.progress.steps.find(item => item.id === message.id);
-        if (step?.source && step.state !== '失败') await this.showSource(step.source);
+        if (message.type === 'runStep' && step?.source && step.state !== '失败') await this.showSource(step.source);
         if (step && !this.busy) await this.showReplayFailure(step.id);
         return;
       }
@@ -1134,69 +1130,27 @@ class Recorder implements vscode.Disposable {
   private render(): void {
     const panel = this.panel;
     if (!panel) return;
-    const { replayFailure, steps, ...state } = this.session.state;
+    const state = this.session.state, { steps } = state;
     if (!state.snapshot || (object(this.webCheck) && this.webCheck.snapshotId !== state.snapshot.snapshotId)) this.webCheck = undefined;
-    const web = webHint(state.snapshot?.webContext, state.snapshot?.snapshotId, this.webCheck);
     const recording = this.displayedRecording;
     const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length ||
       recording.steps !== steps || recording.groupRepeated !== state.groupRepeated;
-    const sent = panel.webview.postMessage({ type: 'state', ...state, hasReplayFailure: !!replayFailure,
-      web, checkingWeb: this.checkingWeb, touchHints: this.touchHints,
-      busy: this.busy, stepCount: steps.length, yaml: recordingChanged ? this.session.yaml() : undefined,
-      canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
+    const sent = panel.webview.postMessage({
+      ...workbenchState(this.session, this.run, {
+        visible: panel.visible, busy: this.busy, includeYaml: recordingChanged,
+        webCheck: this.webCheck, checkingWeb: this.checkingWeb, exporting: this.exportingEvidence,
+        preparing: this.connecting ? '连接中' : this.preparingRun && !this.run?.active ? '准备运行' : undefined,
+        project: this.root ? path.basename(this.root) : vscode.workspace.workspaceFolders?.[0]?.name,
+      }),
+      touchHints: this.touchHints,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
-      run: this.run ? { status: this.run.debug?.paused ? '已暂停' : this.run.status, active: this.run.active, canStop: this.run.active,
-        canPreview: this.run.canStop,
-        release: this.run.releaseConfirmed, notStarted: this.run.notStarted,
-        progress: this.run.progress, failure: this.run.failure, failureReason: this.run.failureReason,
-        preview: this.run.previewEnabled, artifacts: !!this.run.attempt,
-        frame: this.run.previewEnabled && panel.visible ? this.run.frame : undefined } : undefined });
+    });
+    this.refreshSource();
     if (recordingChanged) {
       const update = this.displayedRecording = { appId: state.appId, count: steps.length, steps, groupRepeated: state.groupRepeated };
       void sent.then(delivered => {
         if (!delivered && this.displayedRecording === update) this.displayedRecording = undefined;
       });
     }
-  }
-  private html(webview: vscode.Webview): string {
-    const nonce = randomBytes(24).toString('hex');
-    const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'recorder.js'));
-    const geometry = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'geometry.js'));
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'recorder.css'));
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${css}"><title>鸿蒙流程录制</title></head><body>
-<header><h1>鸿蒙流程录制</h1><p>在画面中选择控件，再执行操作。成功步骤会写入标准 YAML。</p></header>
-<nav aria-label="会话"><button id="connect">连接设备</button><button id="disconnect">断开</button><button id="refresh">刷新画面</button><button id="launch">启动应用</button><button id="back">返回</button><button id="stop" class="secondary">停止任务</button></nav>
-<section id="webContext" hidden><strong id="webTitle"></strong><div id="webDetail" role="status"></div><button id="inspectWeb" class="secondary" hidden>核对网页</button></section>
-<section class="flow"><h2>真机触摸录制</h2><div class="row"><button id="startTouch">开始录制</button><button id="stopTouch">停止并生成 YAML</button><button id="checkTouchSyntax">检查录制 YAML</button><button id="replayTouch">回放触摸流程</button></div>
-<div class="row recordingOptions"><label><input type="checkbox" id="touchHints"> 将断言建议写成注释</label>
-<label><input type="checkbox" id="groupTouch"> 用 repeat 保留重复次数（与面板同步）</label></div>
-<p id="touchStatus" role="status"></p></section>
-<section class="flow"><h2>运行与证据</h2><div class="row">
-<button id="runFile">运行 YAML 或套件</button><button id="runFileWithHap" class="secondary">准备 HAP 后运行</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
-<button id="saveBaseline" class="secondary">将 PNG 另存为视觉基准</button><button id="calibrate" class="secondary">校准视觉断言阈值</button><label><input id="runPreview" type="checkbox"> 预览设备画面</label></div>
-<p id="runStatus" role="status">尚未运行</p><p id="runReason" hidden></p><ul id="runFlows"></ul>
-<details open><summary>最近步骤</summary><ul id="runSteps"></ul></details>
-<section id="stepEvidence" hidden aria-labelledby="evidenceHeading"><h3 id="evidenceHeading">步骤证据</h3><p id="evidenceReason"></p>
-<p id="evidenceTiming" hidden></p><ul id="evidenceTransport" aria-label="设备操作与取树" hidden></ul>
-<ul id="evidenceWaits" hidden></ul><ul id="evidenceFaults" aria-label="系统故障" hidden></ul><pre id="evidenceSource" hidden></pre>
-<div id="comparisonImages" class="gallery" role="group" aria-label="视觉断言对比" hidden></div><p id="comparisonNote" hidden></p>
-<div id="evidenceImages" class="gallery" hidden></div><pre id="evidenceLog" aria-label="日志末尾摘要" hidden></pre><div class="row" id="evidenceLinks"></div></section>
-<p id="runPreviewStatus" hidden>等待执行过程中的截图。</p><img id="runFrame" alt="最近一次运行截图" hidden></section>
-<p id="status" role="status" aria-live="polite">连接手机后开始录制。</p><div class="workspace"><section class="device"><h2>设备画面 <span id="dimensions"></span></h2><p id="empty">连接设备后显示截图。每次操作后自动刷新。</p><div id="imageWrap"><img id="screen" alt="当前鸿蒙设备截图" hidden><div id="highlight" hidden></div><div id="point" hidden></div></div></section>
-<section class="controls"><h2>选择与操作</h2>
-<section id="assertionHint" aria-label="录制断言建议" hidden><strong>建议检查新页面</strong>
-<div id="hintReason" role="status"></div><pre id="hintYaml"></pre>
-<div class="row"><button id="acceptHint">验证并加入断言</button><button id="dismissHint" class="secondary">忽略</button></div></section>
-<p id="selection">尚未选择控件</p>
-<div id="selectorPreview" hidden aria-label="当前控件树中的选择器匹配"><div id="selectorNote" role="status"></div><ul id="selectorCandidates"></ul><button id="copySelector" class="secondary" disabled>复制选择器</button></div>
-<div class="row"><button id="tap">点击控件</button><button id="assertNode">断言控件可见</button><button id="coordinate" class="secondary">按所选坐标点击</button></div>
-<label for="input">输入文字（先点击输入框）</label><textarea id="input" rows="2" maxlength="8192" placeholder="要输入的文字"></textarea><button id="inputAction">输入并记录</button>
-<label for="assertText">可见文字断言</label><input id="assertText" maxlength="8192" placeholder="预期页面文字"><button id="assertTextAction">检查并记录</button>
-<div class="row"><label for="direction">滑动方向</label><select id="direction"><option value="UP">向上</option><option value="DOWN">向下</option><option value="LEFT">向左</option><option value="RIGHT">向右</option></select><button id="swipe">滑动</button></div>
-<div class="row"><input id="screenshotName" value="recorded-screen" aria-label="截图名称" title="最多 80 位，以字母或数字开头，可使用字母、数字、下划线和短横线，无需扩展名。" maxlength="80"><button id="screenshot">保存截图步骤</button></div>
-<details><summary>控件树 <span id="nodeCount"></span></summary><div id="nodes" role="list"></div></details></section></div>
-<section class="flow"><div class="row"><h2>已录制流程 <span id="stepCount">0 步</span></h2><button id="save">保存 YAML</button><button id="replay">回放流程</button><button id="replayFailure" hidden>查看回放失败</button><button id="clear" class="secondary">新建流程</button><button id="artifacts" class="secondary">打开产物</button></div>
-<label><input type="checkbox" id="groupRepeated"> 把相邻相同的控件点击或滑动写成 repeat（保留执行次数）</label>
-<textarea id="yaml" readonly rows="10" aria-label="录制的 YAML"></textarea></section><footer>可用面板记录操作，也可开启真机触摸录制来采集点击和滑动。回放会先释放录制会话，结束后可重新连接。两种方式都不需要开启系统录屏。</footer><script nonce="${nonce}" src="${geometry}"></script><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
 }

@@ -1,0 +1,464 @@
+// Both shells receive the same presentation messages. Source, filenames and device text are untrusted.
+window.createWorkbench = function createWorkbench(send, hostControls) {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const root = byId('mh-workbench');
+  const layout = root.querySelector('.mh-layout');
+  const narrow = () => root.clientWidth <= 565;
+  const node = (tag, cls = '', text = '') => {
+    const item = document.createElement(tag);
+    if (cls) item.className = cls;
+    if (text !== '') item.textContent = text;
+    return item;
+  };
+  const btn = (cls, handler, label) => {
+    const button = node('button', cls);
+    button.type = 'button';
+    button.addEventListener('click', handler);
+    if (label) button.setAttribute('aria-label', label);
+    return button;
+  };
+  const symbol = (kind, label = '') => {
+    const shape = { pass: 'M8 12l3 3 5-6', fail: 'M9 9l6 6m0-6-6 6', current: 'M9 12h6m-3-3 3 3-3 3' }[kind] || '';
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [key, value] of Object.entries({ viewBox:'0 0 24 24', width:16, height:16, fill:'none',
+      stroke:'currentColor', 'stroke-width':1.8, 'stroke-linecap':'round', 'stroke-linejoin':'round' })) svg.setAttribute(key, value);
+    svg.setAttribute('class', kind);
+    if (label) { svg.setAttribute('aria-label',label); svg.setAttribute('role','img'); }
+    else svg.setAttribute('aria-hidden','true');
+    const line = document.createElementNS(ns, 'path');
+    line.setAttribute('d', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0' + shape);
+    svg.append(line);
+    return svg;
+  };
+  const text = (id, value) => { byId(id).textContent = value ?? ''; };
+  const disabled = (id, when) => { byId(id).disabled = !!when; };
+  const show = (id, visible) => { byId(id).hidden = !visible; };
+  const info = label => node('div', 'mh-meta', label);
+  const seconds = ms => Number.isFinite(ms) ? (ms / 1000).toFixed(2) + ' s' : '—';
+  const fields = (id, rows) => {
+    byId(id).replaceChildren(...rows.filter(([,v]) => v !== undefined && v !== '').map(([key, value, cls]) => {
+      const entry = node('div');
+      entry.append(node('small','',key), node('code',cls,String(value)));
+      return entry;
+    }));
+  };
+  const command = value => (value || '').replace(/Command$/, '').replace(/^./, ch => ch.toLowerCase());
+  const names = { launchApp:'启动应用', assertVisible:'检查控件可见', assertNotVisible:'检查控件消失', assertCondition:'检查断言',
+    tapOn:'点击控件', tapOnElement:'点击控件', tapOnPoint:'点击坐标', runFlow:'进入子流程', takeScreenshot:'保存截图',
+    extendedWaitUntil:'等待条件', inputText:'输入文字', swipe:'滑动', scroll:'滚动', back:'返回', evalScript:'执行表达式',
+    waitForAnimationToEnd:'等待动画结束', pressKey:'按键', eraseText:'清空文字' };
+  const actionName = name => names[command(name)] || command(name);
+  const on = (id, fn) => byId(id).addEventListener('click',fn);
+  let state = {};
+  let mode = 'record';
+  let source, evidence, selected, stepId, requested, lastKey, lastList, lastRecorded;
+  let runId, wasActive, wasConnected, previousHint, changing;
+  const panes = root.querySelectorAll('.mh-switch button');
+  function pane(next) {
+    layout.dataset.pane = next;
+    for (const button of panes) button.setAttribute('aria-pressed', String(button.dataset.pane === next));
+  }
+  function switchTo(next, automatic = false) {
+    mode = root.dataset.mode = next;
+    for (const button of root.querySelectorAll('nav button')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    pane(mode === 'record' ? 'screen' : 'editor');
+    lastKey = lastList = undefined;
+    if (!automatic) display();
+  }
+  for (const button of root.querySelectorAll('nav button')) button.addEventListener('click', () => switchTo(button.dataset.mode));
+  for (const button of panes) button.addEventListener('click', () => pane(button.dataset.pane));
+  on('closeNotice', () => show('notice',false));
+  on('undo', () => send('undo'));
+  on('debugFile', () => send('debugFile'));
+  for (const id of ['resume','next','stepIn','stepOut','pause']) on(id, () => {
+    const run = state.run;
+    if (!run?.active || !run.debug || changing || (id !== 'pause' && !run.pause)) return;
+    changing = true;
+    toolbar();
+    send('debugControl',{ runId:run.id, seq:run.pause?.seq, action:id === 'resume' ? 'continue' : id });
+  });
+  const board = root.querySelector('.mh-board');
+  const fit = () => {
+    if (board.clientHeight) board.style.setProperty('--frame-height', Math.max(90,board.clientHeight-72) + 'px');
+  };
+  new ResizeObserver(fit).observe(board);
+  for (const id of ['screen','runFrame','stepFrame']) byId(id).addEventListener('load', () => {
+    const image = byId(id);
+    image.closest('.mh-deviceShell').classList.toggle('landscape',image.naturalWidth > image.naturalHeight);
+    if ((id === 'stepFrame' && mode === 'report') || (id === 'runFrame' && mode === 'debug')) resolution();
+  });
+  function resolution() {
+    const r = state.run;
+    const image = byId(mode === 'report' ? 'stepFrame' : 'runFrame');
+    const size = image.hasAttribute('src') && image.complete && image.naturalWidth ? image.naturalWidth+' × '+image.naturalHeight : '';
+    const snap = state.snapshot;
+    byId('dimensions').parentElement.hidden = mode !== 'record' && !size;
+    text('dimensions',mode === 'record' ? (snap ? snap.width+' × '+snap.height : '等待画面') :
+      mode === 'debug' && r?.frameTime && r.preview && r.frame ? '最近一帧 · '+new Date(r.frameTime).toLocaleTimeString() : size);
+  }
+  function toolbar() {
+    const r = state.run, draft = mode === 'record';
+    const connected = draft && state.connected;
+    const busy = state.busy, touch = state.touch?.active;
+    const current = state.preparing || (draft ? connected || touch ? '录制中' : state.stepCount ? '已断开' : '未连接' :
+      r?.pause ? ({breakpoint:'断点暂停',entry:'入口暂停',step:'单步暂停',pause:'已暂停'})[r.pause.reason] :
+      r?.notStarted ? '未占用设备' : r?.status || '尚未运行');
+    const badge = byId('phase');
+    const ok = current === '通过' && r.release;
+    badge.textContent = current;
+    badge.className = 'mh-state ' + (ok ? 'is-ok' :
+      current === '失败' || current === '结果未确认' || current === '录制中' ? 'is-bad' :
+      ['尚未运行','未连接','已断开','已停止'].includes(current) ? 'is-dim' : '');
+    const project = state.project || state.appId || 'Maestro';
+    text('projectName',project); byId('projectName').title = state.appId || project;
+    text('deviceLabel',draft ? state.device || '未连接' : r?.device || '未选择');
+    show('webBar', !r?.active && !connected);
+    show('online',connected || !draft && r?.active);
+    show('connect',!connected); show('disconnect',connected); show('refresh',connected);
+    show('undo',state.stepCount); disabled('undo',busy || !state.stepCount);
+    show('startTools',!r?.active); disabled('debugFile',busy);
+    show('debugTools',r?.active && r.debug);
+    show('resume',r?.pause); show('pause',!r?.pause);
+    for (const id of ['resume','next','stepIn','stepOut','pause']) {
+      disabled(id, changing || !r?.active || r.status === '正在停止' || id !== 'pause' && !r.pause ||
+        id === 'stepOut' && r.pause?.frames.length < 2);
+    }
+    show('stop',(!state.exportingEvidence && busy) || r?.active || touch);
+    show('rerun',r && !r.active);
+    show('imageWrap',draft && state.snapshot);
+    show('frameWrap',mode === 'debug' && r?.preview && r.frame);
+    show('evidenceWrap',mode === 'report' && byId('stepFrame').hasAttribute('src'));
+    show('empty',draft && !state.snapshot);
+    text('screenLabel',mode === 'report' ? '步骤截图' : '设备画面');
+    show('runPreviewStatus',!draft && byId('frameWrap').hidden && byId('evidenceWrap').hidden);
+    text('runPreviewStatus',mode === 'report' ? (requested ? '正在核对步骤证据…' : '此步骤暂无可用截图') :
+      !r ? '选择 Flow 后运行或调试。' : !r.preview ? '运行时打开预览可查看设备画面。' :
+      r.active ? '等待下一帧画面…' : '本次运行没有预览帧。');
+    const f = r?.pause?.frames[0];
+    text('position', draft ? state.appId : f ? f.file+' · 第 '+f.line+' 行' :
+      r ? r.name : '');
+    resolution();
+    // Changing tabs also repaints the toolbar. Re-apply the local file and device selection guards.
+    hostControls?.();
+  }
+  function yamlTokens(value, target) {
+    const match = /^(\s*(?:- )?)([a-zA-Z][\w.-]*)(:?)(.*)$/.exec(value);
+    if (!match) { target.textContent = value; return; }
+    const [,prefix,key,colon,rest] = match;
+    target.append(prefix,node('span',prefix.includes('-')?'yc':'yk',key),colon,node('span','yv',rest));
+  }
+  function paintCode(target, code, cls, bindings) {
+    target.replaceChildren();
+    if (!code) return;
+    const frag = document.createDocumentFragment();
+    let current;
+    code.lines.forEach((value,i) => {
+      const line = code.first + i;
+      const active = line === code.line;
+      const row = node('div','mh-line'+(active?' '+cls:''));
+      const marked = bindings?.breakpoints?.includes(line);
+      const gutter = bindings?.locations?.includes(line) ?
+        btn('mh-bp', () => send('breakpoint',{ runId:bindings.id, seq:bindings.seq, index:bindings.index, line }),
+          (marked?'移除':'设置')+'第 '+line+' 行断点') : node('span','mh-bp');
+      if (marked) gutter.append(node('span','mh-point'));
+      else if (active) gutter.textContent = '→';
+      const field = node('code');
+      yamlTokens(value,field);
+      row.append(gutter,node('span','mh-ln',line),field);
+      if (active) { current = row; if (marked) row.append(node('span','mh-arrow','→')); }
+      frag.append(row);
+    });
+    target.append(frag);
+    if (current) current.scrollIntoView({block:'nearest'});
+  }
+  function draftCode() {
+    const yaml = byId('yaml').value;
+    if (lastRecorded === yaml && lastKey === 'draft') return;
+    lastKey = 'draft'; lastRecorded = yaml;
+    const lines = yaml.trimEnd().split('\n');
+    const commands = lines.flatMap((value,i) => {
+      const m = /^-\s+([a-zA-Z]+)\b/.exec(value);
+      return m ? [{line:i+1, command:m[1]}] : [];
+    });
+    const current = commands.at(-1)?.line || 0;
+    const showLine = line => {
+      const first = Math.max(1,line-130);
+      paintCode(byId('sourceCode'),{ first,line,lines:lines.slice(first-1,first+215) },'is-focus');
+    };
+    const list = byId('recorded');
+    list.replaceChildren();
+    if (!commands.length) {
+      byId('sourceCode').replaceChildren(info('在设备画面中选择控件，执行成功后会在这里生成标准 Maestro YAML。'));
+      list.append(info('暂无录制步骤'));
+    } else {
+      showLine(current);
+      for (const item of commands.slice(-200)) {
+        const button = btn('mh-step',() => showLine(item.line));
+        button.append(symbol('pass'),node('span','',actionName(item.command)),node('small','',item.command));
+        list.append(button);
+      }
+      list.scrollTop = list.scrollHeight;
+    }
+  }
+  function changeSource(index) {
+    const r = state.run;
+    if (r?.pause?.frames[index]) send('debugSource',{ runId:r.id, seq:r.pause.seq, index });
+  }
+  function executionSteps() {
+    return state.run?.progress.steps || [];
+  }
+  function debugView() {
+    const r = state.run, pause = r?.pause, active = r?.progress.current;
+    const valid = source && source.id === r?.id && (pause ? source.seq === pause.seq :
+      active && !source.seq && source.step === active.id) ? source : undefined;
+    const index = valid?.index ?? 0;
+    const frames = pause?.frames || [];
+    const frame = frames[index];
+    const key = JSON.stringify([r?.id,pause?.seq,active?.id,valid?.index,valid?.breakpoints,!!valid?.code,r?.active]);
+    if (key !== lastKey) {
+      lastKey = key;
+      const tabs = byId('sourceTabs'), stack = byId('stack'), code = byId('sourceCode');
+      tabs.replaceChildren(); stack.replaceChildren();
+      text('stackCount',frames.length ? frames.length+' 层' : '');
+      if (!frames.length) {
+        tabs.append(node('span','mh-tab',valid?.file || r?.name || 'Flow 源码'));
+        stack.append(info(r?.active ? '暂停后可查看调用栈。' : '调试开始后可逐步进入子流程。'));
+      }
+      frames.forEach((f,i) => {
+        const tab = btn('',() => changeSource(i));
+        tab.textContent = f.file;
+        tab.title = f.file + ':' + f.line;
+        tab.setAttribute('aria-pressed', String(i === index));
+        tabs.prepend(tab);
+        const entry = btn('mh-step'+(i === index ? ' is-active':''),() => changeSource(i));
+        entry.append(node('span','',i === index?'→':'↳'), node('span','',f.file),node('small','','L'+f.line));
+        stack.append(entry);
+      });
+      tabs.append(node('small','mh-type','YAML'));
+      if (valid?.code) paintCode(code,valid.code,'is-current',valid);
+      else code.replaceChildren(info(!r ? '选择「启动调试」，在第一条命令执行前停住。点击命令左侧空白处可设置断点。' :
+        !r.active ? '本次执行已结束，在执行报告中选择步骤查看对应源码。' :
+        valid ? '无法核对当前源码，已暂停展示。' :
+        pause || active ? '正在核对源码…' : '正在等待下一条命令…'));
+      const vars = Object.entries(pause?.variables || {});
+      fields('variables',vars.map(([name,value]) => [name, value === '[redacted]' ? '••••••' : value ?? '未定义或非标量',
+        value === '[redacted]' ? 'mh-quiet':'mh-string']));
+      if (!vars.length) byId('variables').append(node('div','muted',pause ? '本次未配置监视变量。' : '暂停时显示只读变量。'));
+      const current = valid?.code;
+      const fragment = current?.lines.slice(current.line-current.first,current.line-current.first+5) || [];
+      const content = [];
+      for (const value of fragment) {
+        if (content.length && /^\s*-\s+/.test(value)) break;
+        content.push(value);
+      }
+      const match = content.join('\n').match(/^\s*(id|text|point|direction):\s*(.+)$/m);
+      const cmd = frame?.command || active?.command;
+      fields('debugTarget',[
+        ['命令',cmd && command(cmd)],['位置',frame ? frame.file+':'+frame.line : valid?.file],
+        ['定位表达式',match && match[0].trim() || ''],['状态',frame ? index === 0 ? '执行前暂停' : '父流程' : active?.state || r?.status || '未启动'],
+      ]);
+    }
+    const steps = executionSteps();
+    const signature = JSON.stringify([r?.id,r?.active,steps,frames,r?.progress.flows]);
+    if (signature === lastList) return;
+    lastList = signature;
+    const flowList = byId('runFlows');
+    flowList.hidden = !r || r.progress.flows.length <= 1;
+    flowList.replaceChildren(...(r?.progress.flows || []).map(f => node('li','',f.name+' · '+f.state)));
+    const list = byId('runSteps');
+    const rows = steps.map(step => {
+      const stepButton = btn('mh-step'+(step.state === '失败' ? ' is-bad' : step.state === '运行中' ? ' is-current' : ''),
+        () => send('runStep',{runId:r.id, id:step.id}));
+      stepButton.disabled = (!step.source && step.state !== '失败') || (r.active && document.documentElement.dataset.host === 'web');
+      stepButton.title = step.command+' · '+step.state+(stepButton.disabled ? ' · 运行结束后查看证据' : '');
+      stepButton.append(symbol(step.state === '通过'?'pass':step.state === '失败'?'fail':'current',step.state),
+        node('span','',(step.depth ? '↳ ' : '')+actionName(step.command)+(step.tryNo ? ' · 尝试 '+step.tryNo : '')),
+        node('small','',step.child || step.source || step.state));
+      return stepButton;
+    });
+    if (pause) {
+      const next = node('div','mh-step is-current');
+      next.append(symbol('current','暂停'),node('span','',actionName(frames[0].command)),node('small','',frames[0].file+':'+frames[0].line));
+      rows.push(next);
+    }
+    text('stepProgress',rows.length ? (r?.progress.recent ? '最近 ' : '')+ rows.length + ' 项' : '');
+    list.replaceChildren(...(rows.length ? rows : [info('等待 Flow 执行')]));
+    list.scrollTop = list.scrollHeight;
+  }
+  function loadDetail(step) {
+    if (!step || state.busy || state.run?.active || requested === step.id) return;
+    evidence = undefined;
+    stepId = requested = step.id;
+    lastList = undefined;
+    send('reportStep',{runId:state.run.id, id:stepId});
+  }
+  function reportView() {
+    const r = state.run;
+    const steps = executionSteps();
+    if (!stepId && steps.length && !r.active && !state.busy) {
+      loadDetail(steps.find(item => item.id === r.failure) || steps.findLast(item => item.state === '失败') || steps.at(-1));
+    }
+    const item = steps.find(s => s.id === stepId);
+    const data = evidence?.stepId === stepId ? evidence : undefined;
+    const key = JSON.stringify([r?.id,r?.status,steps,stepId,requested,data?.request,state.busy]);
+    if (lastList === key) return;
+    lastList = key;
+    const list = byId('reportSteps');
+    const longest = Math.max(1,...steps.map(s => s.elapsedMs || 0));
+    const rows = steps.map(step => {
+      const row = btn('mh-step'+(step.state === '失败' ? ' is-bad' : '')+(step.id === stepId?' is-selected':''),() => {
+        loadDetail(step); display(); if (narrow()) pane('info');
+      });
+      row.disabled = state.busy || r.active;
+      row.title = (step.source || '')+' · '+ step.state;
+      row.setAttribute('aria-pressed',String(step.id === stepId));
+      const chart = node('span','mh-cost');
+      const bar = node('i');
+      bar.style.width = (100 * (step.elapsedMs || 0) / longest)+'%';
+      if (step.elapsedMs !== undefined) chart.append(bar);
+      row.append(symbol(step.state === '通过'?'pass':step.state === '失败'?'fail':'current',step.state),
+        node('span','',(step.depth ? '↳ ' : '')+actionName(step.command)+(step.tryNo ? ' · 尝试 '+step.tryNo : '')),
+        chart,node('small','',seconds(step.elapsedMs)));
+      return row;
+    });
+    list.replaceChildren(...(rows.length ? rows : [info(r?.failureReason || '回放或调试结束后，在这里选择步骤查看证据。')]));
+    byId('reportFile').replaceChildren(node('span','',item?.source || r?.name || '执行记录'),
+      node('small','', steps.length ? (r?.progress.recent ? '最近 ' : '共 ')+steps.length+' 步' : ''));
+    text('reportCount',item ? (steps.indexOf(item)+1)+' / '+steps.length : '');
+    text('sourceLine',data?.code ? '第 '+data.code.line+' 行' : '');
+    const code = byId('reportCode');
+    if (data?.code) paintCode(code,data.code,item?.state === '失败'?'is-failed':'is-focus');
+    else code.replaceChildren(info(requested?'正在核对完整性…':'暂无对应源码。'));
+    const yamlCommand = data?.code?.lines[data.code.line - data.code.first]?.match(/^\s*-\s*([\w-]+)(?:\s*:|\s*$)/)?.[1];
+    fields('stepDetails',[
+      ['命令',yamlCommand || (item && command(item.command))],['状态',item?.state,item?.state === '失败' ? 'mh-danger' : ''],
+      ['文件',item?.source],['行号',data?.code?.line],['耗时',item ? seconds(data?.elapsedMs ?? item.elapsedMs) : ''],
+    ]);
+    fields('cleanup', r ? [
+      ['结果',r.status],['设备',r.active ? '执行中' : r.notStarted ? '未占用' : r.release ? '已释放':'释放未确认',
+        r.release && !r.active ? 'mh-ok':r.active || r.notStarted ? '' : 'mh-danger'],
+    ] : []);
+    show('stepEvidence',!!data);
+    byId('diagnosis').classList.toggle('is-bad',item?.state === '失败');
+    const image = byId('stepFrame');
+    const options = byId('photoOptions');
+    options.replaceChildren();
+    const images = data?.images || [];
+    if (!images.length) image.removeAttribute('src');
+    else {
+      const pick = index => {
+        image.src = images[index].image;
+        image.alt = images[index].label;
+        for (const [i,button] of Array.from(options.children).entries()) button.setAttribute('aria-pressed',String(i === index));
+      };
+      if (images.length > 1) images.forEach((entry,i) => {
+        const button = btn('',() => pick(i));
+        button.textContent = entry.label;
+        options.append(button);
+      });
+      pick(images.length - 1);
+    }
+  }
+  function draftView() {
+    draftCode();
+    const snap = state.snapshot;
+    const hint = state.suggestion;
+    const hinted = hint && snap?.nodes.find(n => n.nodeId === hint.nodeId);
+    const target = selected?.node || hinted;
+    const candidate = selected?.candidate;
+    const name = target?.text || target?.resourceId || target?.hintText || target?.className || '';
+    const marker = byId('highlight');
+    const label = byId('targetLabel');
+    if (hinted && !selected?.node && !selected?.point) {
+      const { left,top,right,bottom } = hinted.bounds;
+      const x = Math.max(0,left), y = Math.max(0,top);
+      marker.hidden = false;
+      marker.style.left = 100*x/snap.width+'%';
+      marker.style.top = 100*y/snap.height+'%';
+      marker.style.width = 100*Math.max(0,Math.min(right,snap.width)-x)/snap.width+'%';
+      marker.style.height = 100*Math.max(0,Math.min(bottom,snap.height)-y)/snap.height+'%';
+    }
+    label.textContent = target?.resourceId || name;
+    label.hidden = !label.textContent;
+    marker.classList.toggle('top', !!target && target.bounds.top < snap.height*.07);
+    marker.classList.toggle('start', !!target && target.bounds.left < snap.width*.33);
+    const way = candidate?.source || (target === hinted && hint?.selectorSource);
+    const choices = { 'resource-id':'控件 ID', text:'文字', hintText:'提示', accessibilityText:'无障碍文本' };
+    fields('locator',target ? [
+      ['定位方式',choices[way] || '待选择'],['控件 ID',target.resourceId],['文字',target.text],
+      ['类型',target.className],['匹配数量',candidate ? candidate.count+' 个' : hinted ? '1 个' : '', candidate?.unique || hinted ? 'mh-ok':''],
+    ] : []);
+    show('selection', !target || !!selected?.node);
+    show('selectionTools',!!selected?.node || !!selected?.point);
+    show('pending',hint);
+    text('hintTitle', hinted ? '检查「'+(hinted.text || hinted.resourceId || hinted.className)+'」' : '检查新页面');
+    text('matchCount',candidate ? (candidate.unique ? '唯一匹配' : '需确认') : '');
+    text('recordName',state.recordName || '录制草稿');
+  }
+  function display() {
+    if (mode === 'record') draftView();
+    else if (mode === 'debug') debugView();
+    else reportView();
+    toolbar();
+    fit();
+  }
+  function notice(message) {
+    text('noticeText', message);
+    byId('notice').classList.toggle('is-ok', /^(已保存到|选择器已复制|检查通过)/.test(message));
+    show('notice',!!message);
+  }
+  byId('findNode').addEventListener('input',() => {
+    const pattern = byId('findNode').value.toLowerCase().trim();
+    for (const button of byId('nodes').children) button.hidden = !(button.title+' '+button.textContent).toLowerCase().includes(pattern);
+  });
+  pane('screen');
+  return {
+    update(value) {
+      const r = value.run;
+      if (r?.pause?.seq !== state.run?.pause?.seq || r?.id !== runId || !r?.active) changing = false;
+      state = value;
+      if (r?.id !== runId) {
+        show('notice',false);
+        runId = r?.id;
+        source = evidence = requested = stepId = lastKey = lastList = undefined;
+        if (r) switchTo(r.active?'debug':'report',true);
+      }
+      if (r && wasActive && !r.active) switchTo('report',true);
+      if (!wasConnected && value.connected) switchTo('record',true);
+      if (value.suggestion && value.suggestion.snapshotId !== previousHint && mode === 'record' && narrow()) pane('info');
+      previousHint = value.suggestion?.snapshotId;
+      wasConnected = value.connected;
+      wasActive = r?.active;
+      if (!value.snapshot || selected?.snapshot !== value.snapshot.snapshotId) {
+        selected = undefined;
+        byId('findNode').value = '';
+      }
+      display();
+    },
+    selection(target,point,candidate,clicked) {
+      selected = { node:target, point, candidate, snapshot:state.snapshot?.snapshotId };
+      if (mode === 'record') {
+        draftView();
+        if (clicked && narrow() && (point || target)) pane('info');
+      }
+    },
+    message(message) {
+      if (message.type === 'workbenchSource' && message.id === runId &&
+        (message.seq === undefined || message.seq === state.run?.pause?.seq)) {
+        source = message; display();
+      } else if (message.type === 'notice') {
+        changing = false; requested = undefined;
+        notice(message.message); toolbar();
+      } else if (message.type === 'clearEvidence') {
+        evidence = requested = stepId = undefined;
+      } else if (message.type === 'stepEvidence' && message.id === runId) {
+        if (requested && requested !== message.stepId) return;
+        evidence = message; requested = undefined; stepId = message.stepId;
+        if (mode !== 'report') switchTo('report',true);
+        lastList = undefined; display();
+      }
+    },
+  };
+};

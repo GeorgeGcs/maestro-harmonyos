@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { snapshot } from './snapshot';
+import { workbenchPage } from '../src/workbench-page';
 
 class Control {
   handlers = new Map<string, () => void>();
@@ -23,13 +24,13 @@ class Control {
 
 test('the recorder webview binds current controls, sends only the proposal id, and keeps manual selector choice', async () => {
   const media = await readFile(path.join(__dirname, '../../media/recorder.js'), 'utf8');
-  const template = await readFile(path.join(__dirname, '../../src/extension.ts'), 'utf8');
+  const template = workbenchPage('vscode','sample', name => name, 'local');
   const controls = new Map([...template.matchAll(/\bid="([\w-]+)"/g)].map(m => [m[1], new Control()]));
   const get = (id: string) => { assert.ok(controls.has(id), 'Missing webview control ' + id); return controls.get(id)!; };
   const sent: any[] = [];
   let dispatch!: (event: { data: any }) => void;
   runInNewContext(media, {
-    window: {addEventListener(_event: string, listener: typeof dispatch) { dispatch = listener; }},
+    window: {createWorkbench: () => ({update() {}, selection() {}, message() {}}), addEventListener(_event: string, listener: typeof dispatch) { dispatch = listener; }},
     document: {getElementById: get, createElement: () => new Control()},
     acquireVsCodeApi: () => ({ postMessage(msg: unknown) { sent.push(structuredClone(msg)); } }),
   });
@@ -61,4 +62,10 @@ test('the recorder webview binds current controls, sends only the proposal id, a
   assert.ok(get('assertionHint').hidden);
   assert.ok(get('acceptHint').disabled && get('groupTouch').disabled);
   assert.equal(get('hintYaml').textContent,'');
+  dispatch({data:{...state, snapshot:null, busy:true}});
+  assert.equal(get('emptyTitle').textContent, '正在更新设备画面…');
+  dispatch({data:{...state, snapshot:null, busy:false}});
+  assert.match(get('emptyHint').textContent, /刷新/);
+  dispatch({data:{...state, connected:false, snapshot:null}});
+  assert.equal(get('emptyTitle').textContent, '连接设备后显示画面');
 });

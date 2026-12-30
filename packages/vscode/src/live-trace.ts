@@ -10,7 +10,7 @@ const cursorBytes = 64;
 
 export interface StepSource { identity: string; snapshot: string; sha256: string; offset: number }
 export interface LiveStep {
-  id: string; sequence: number; command: string; source?: StepSource;
+  id: string; sequence: number; command: string; source?: StepSource; elapsedMs?: number;
   state: string; child?: string; tryNo?: number; parent?: number; depth: number;
 }
 interface Flow {
@@ -67,6 +67,7 @@ export class LiveTrace {
   private readonly flows = new Map<string, Flow>();
   private readonly recent: LiveStep[] = [];
   private readonly running = new Set<LiveStep>();
+  private readonly startedAt = new WeakMap<LiveStep, number>();
 
   constructor(private readonly attempt: string) {}
 
@@ -170,12 +171,23 @@ export class LiveTrace {
       }
       flow.steps.set(sequence, step);
       this.running.add(step);
+      if (typeof event.elapsedNanos === 'number' && Number.isSafeInteger(event.elapsedNanos) && event.elapsedNanos >= 0) {
+        this.startedAt.set(step, event.elapsedNanos);
+      }
       this.recent.unshift(step);
-      if (this.recent.length > 16) this.recent.pop();
+      if (this.recent.length > 200) this.recent.pop();
     } else {
       const step = flow.steps.get(sequence);
       if (step?.id !== id) return;
-      if (event.event === 'stepInterrupted' || event.event === 'stepFinished') this.running.delete(step);
+      if (event.event === 'stepInterrupted' || event.event === 'stepFinished') {
+        this.running.delete(step);
+        const start = this.startedAt.get(step);
+        if (start !== undefined && typeof event.elapsedNanos === 'number' &&
+            Number.isSafeInteger(event.elapsedNanos) && event.elapsedNanos >= start) {
+          step.elapsedMs = Math.round((event.elapsedNanos - start) / 1e6);
+          this.startedAt.delete(step);
+        }
+      }
       if (event.event === 'stepInterrupted') step.state = '已中断';
       if (event.event === 'stepFinished') {
         step.state = event.outcome === 'Failed' ? '失败' : event.outcome === 'Completed' ? '通过' : '跳过';

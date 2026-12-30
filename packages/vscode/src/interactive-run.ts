@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { runFlow, ReplayAttempt, ReplayInput, ToolSettings } from './launcher';
 import { Connection, object } from './protocol';
@@ -30,6 +31,8 @@ async function verifiedNotStarted(attempt: ReplayAttempt, data: Record<string, u
 }
 
 export class InteractiveRun {
+  readonly viewId = randomUUID();
+  get frameUpdatedAt(): number | undefined { return this.frame ? this.frameVersion : undefined; }
   status: RunStatus = '正在启动';
   progress: RunProgress = { flows: [], steps: [] };
   canStop = false;

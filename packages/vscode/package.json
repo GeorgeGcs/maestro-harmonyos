@@ -367,6 +367,7 @@
   },
   "scripts": {
     "compile": "tsc -p . && node copy-evidence-exporter.mjs",
+    "workbench": "node dist/src/web-workbench.js",
     "test": "npm run compile && node --test dist/test/*.test.js",
     "test:extension": "npm run compile && node dist/test/runExtension.js",
     "vscode:prepublish": "npm run compile",

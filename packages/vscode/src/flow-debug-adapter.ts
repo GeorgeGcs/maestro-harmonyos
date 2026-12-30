@@ -8,7 +8,7 @@ import { object } from './protocol';
 const type = 'maestro-harmonyos';
 const threadId = 1;
 interface Hooks {
-  run(file: string, device: string | undefined, debug: FlowDebug): Promise<{ status: string; released: boolean } | undefined>;
+  run(file: string, device: string | undefined, debug: FlowDebug, session: vscode.DebugSession): Promise<{ status: string; released: boolean } | undefined>;
   stop(debug: FlowDebug): Promise<void>;
   change(): void;
 }
@@ -28,12 +28,12 @@ class FlowAdapter implements vscode.DebugAdapter {
   private lastId = 0;
   private sequence = 0;
   private debug?: FlowDebug;
-  private launch?: { file: string; device?: string };
+  private launch?: { file: string; device?: string; panel: boolean };
   private started = false;
   private ended = false;
   private queue = Promise.resolve();
 
-  constructor(private readonly hooks: Hooks) {}
+  constructor(private readonly hooks: Hooks, private readonly session: vscode.DebugSession) {}
 
   private event(event: string, body: object = {}): void {
     this.messages.fire({ type: 'event', seq: ++this.sequence, event, body });
@@ -45,7 +45,10 @@ class FlowAdapter implements vscode.DebugAdapter {
 
   private stopped(pause: DebugPause): void {
     this.hooks.change();
-    this.event('stopped', { threadId, reason: pause.reason, allThreadsStopped: true });
+    // A panel-started debug session already shows its own source and stack. Opening
+    // a native editor in its column also suspends the visible-only frame stream.
+    this.event('stopped', { threadId, reason: pause.reason, allThreadsStopped: true,
+      preserveFocusHint: this.launch?.panel || undefined });
   }
 
   handleMessage(message: Request): void {
@@ -68,7 +71,7 @@ class FlowAdapter implements vscode.DebugAdapter {
     this.started = true;
     const { file, device } = this.launch!;
     try {
-      const run = await this.hooks.run(file, device, this.debug!);
+      const run = await this.hooks.run(file, device, this.debug!, this.session);
       if (run) this.output(`Flow ${run.status}，${run.released ? '设备已释放' : '未确认设备释放，请查看回放面板'}。`);
       this.event('exited', { exitCode: run?.status === '通过' && run.released ? 0 : 1 });
     } catch (error) {
@@ -102,7 +105,7 @@ class FlowAdapter implements vscode.DebugAdapter {
       }
       if (args.deviceId !== undefined && (typeof args.deviceId !== 'string' || !args.deviceId.trim())) throw new Error('请指定有效的 deviceId。');
       const variables = debugWatches(vscode.workspace.getConfiguration('harmonyosRecorder').inspect('debugVariables')?.globalValue ?? []);
-      this.launch = { file, device: args.deviceId as string | undefined };
+      this.launch = { file, device: args.deviceId as string | undefined, panel: args.fromPanel === true };
       this.debug = new FlowDebug({
         source: source => {
           for (const bp of this.breaks.get(source.key) ?? []) {
@@ -119,6 +122,7 @@ class FlowAdapter implements vscode.DebugAdapter {
     const debug = this.debug;
     if (!debug) throw new Error('请先启动 Flow 调试。');
     const pause = debug.paused;
+    if (args.workbenchSeq !== undefined && args.workbenchSeq !== pause?.seq) throw new Error('暂停位置已变化。');
     switch (command) {
       case 'configurationDone': case 'setExceptionBreakpoints': return {};
       case 'threads': return { threads: [{ id: threadId, name: 'HarmonyOS Flow' }] };
@@ -180,14 +184,14 @@ class FlowAdapter implements vscode.DebugAdapter {
 
 export function registerFlowDebugger(context: vscode.ExtensionContext, hooks: Hooks): void {
   context.subscriptions.push(
-    vscode.commands.registerCommand('harmonyosRecorder.debugFlow', async (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('harmonyosRecorder.debugFlow', async (uri?: vscode.Uri, fromPanel = false) => {
       const file = uri ?? vscode.window.activeTextEditor?.document.uri;
       if (file?.scheme !== 'file' || !/\.ya?ml$/i.test(file.fsPath)) {
         await vscode.window.showErrorMessage('请先打开一个本地 YAML 文件。');
         return;
       }
       return vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(file),
-        { type, name: '调试 HarmonyOS Flow', request: 'launch', flow: file.fsPath, stopOnEntry: true });
+        { type, name: '调试 HarmonyOS Flow', request: 'launch', flow: file.fsPath, stopOnEntry: true, fromPanel: fromPanel === true });
     }),
     vscode.debug.registerDebugConfigurationProvider(type, {
       resolveDebugConfiguration(_folder, config) {
@@ -198,7 +202,7 @@ export function registerFlowDebugger(context: vscode.ExtensionContext, hooks: Ho
       },
     }),
     vscode.debug.registerDebugAdapterDescriptorFactory(type, {
-      createDebugAdapterDescriptor: () => new vscode.DebugAdapterInlineImplementation(new FlowAdapter(hooks)),
+      createDebugAdapterDescriptor: session => new vscode.DebugAdapterInlineImplementation(new FlowAdapter(hooks, session)),
     }),
   );
 }

@@ -4,6 +4,12 @@
 
 参考应用仓库为 `HarmonyOS_Samples/component-collection`，[官方仓库固定提交](https://atomgit.com/HarmonyOS_Samples/component-collection/commit/38a78a4aedfbf332ecc5da768b55d28d416474f0)为 `38a78a4aedfbf332ecc5da768b55d28d416474f0`。2026-12-03 已核对官方仓库 API 返回的完整提交号。每台设备实际安装的签名 HAP 及本地改动仍需按该批次分别登记。页面位于 `entry/src/main/ets/pages/`，中文资源位于 `entry/src/main/resources/zh_CN/element/string.json`。应用由使用者自行构建、签名并安装，本目录不包含 HAP、签名文件或设备配置。
 
+## 调试子 Flow
+
+从 [debug.yaml](workbench/debug.yaml) 启动，单步到第 8 行的 `runFlow`，进入 [child.yaml](workbench/child.yaml)。在子文件第 5 行停住时，设备还在首页。执行点击后，主文件第 9 行检查「弹窗」是否出现。第 10 行保存截图。`PASSWORD: dummy` 是演示变量遮盖的占位值，不能换成真实密码。
+
+[VS Code 和浏览器操作步骤](../../docs/workbench.md)使用相同的两份 YAML，运行时只选 `debug.yaml` 作为入口。此示例不参加 `flows` 目录的批量计时。
+
 ## 启动耗时怎么量
 
 [启动观察](launch/observe.yaml)在同一次执行中做两次启动。第一次先显式停止应用，第二次设置 `stopApp: false`，两次都检查首页的 `tabBar0` 并保留截图。该入口单独放在 `launch` 目录，不参与 `flows` 五条用例的批量对照。
