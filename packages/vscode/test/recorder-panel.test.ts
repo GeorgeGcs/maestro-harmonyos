@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import * as path from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { snapshot } from './snapshot';
+
+class Control {
+  handlers = new Map<string, () => void>();
+  children: Control[] = [];
+  disabled = false; hidden = false; checked = false; value = ''; textContent = '';
+  dataset = {}; style = {}; classList = { toggle() {} };
+  addEventListener(event: string, handler: () => void) { this.handlers.set(event, handler); }
+  emit(event = 'click') { this.handlers.get(event)!(); }
+  appendChild(item: Control) { this.children.push(item); }
+  append(item: Control) { this.appendChild(item); }
+  replaceChildren() { this.children = []; }
+  querySelectorAll() { return this.children; }
+  querySelector() { return null; }
+  removeAttribute() {}
+  setAttribute() {}
+}
+
+test('the recorder webview binds current controls, sends only the proposal id, and keeps manual selector choice', async () => {
+  const media = await readFile(path.join(__dirname, '../../media/recorder.js'), 'utf8');
+  const template = await readFile(path.join(__dirname, '../../src/extension.ts'), 'utf8');
+  const controls = new Map([...template.matchAll(/\bid="([\w-]+)"/g)].map(m => [m[1], new Control()]));
+  const get = (id: string) => { assert.ok(controls.has(id), 'Missing webview control ' + id); return controls.get(id)!; };
+  const sent: any[] = [];
+  let dispatch!: (event: { data: any }) => void;
+  runInNewContext(media, {
+    window: {addEventListener(_event: string, listener: typeof dispatch) { dispatch = listener; }},
+    document: {getElementById: get, createElement: () => new Control()},
+    acquireVsCodeApi: () => ({ postMessage(msg: unknown) { sent.push(structuredClone(msg)); } }),
+  });
+  assert.deepEqual(sent.pop(), {type:'ready'});
+  const state = {type:'state', connected:true, stepCount:2, snapshot:{...snapshot,selectorPreviewVersion:1},
+    suggestion:{snapshotId:'frame-1',reason:'页面变化',yaml:'- assertVisible: 保存'}, groupRepeated:true};
+  dispatch({data:{...state,yaml:'retained'}});
+  assert.equal(get('hintYaml').textContent, state.suggestion.yaml);
+  assert.equal(get('assertionHint').hidden,false);
+  assert.ok(get('groupTouch').checked && get('groupRepeated').checked);
+  get('acceptHint').emit();
+  assert.deepEqual(sent.pop(),{type:'acceptHint',snapshotId:'frame-1'});
+  get('dismissHint').emit();
+  assert.deepEqual(sent.pop(),{type:'dismissHint',snapshotId:'frame-1'});
+  get('groupTouch').checked=false; get('groupTouch').emit('change');
+  assert.deepEqual(sent.pop(),{type:'groupRepeated',enabled:false});
+  get('touchHints').checked=true; get('touchHints').emit('change');
+  assert.deepEqual(sent.pop(),{type:'touchHints',enabled:true});
+  get('nodes').children[0].emit();
+  const candidates = ['resource-id','text'].map(source => ({ source, unique:true, matches:['0'], count:1, yaml:source }));
+  dispatch({data:{type:'selectorPreview', candidates, preferred:'text', snapshotId:'frame-1', nodeId:'0'}});
+  get('tap').emit();
+  assert.equal(sent.pop().action.selectorSource,'text');
+  get('selectorCandidates').children[0].children[0].emit();
+  get('tap').emit();
+  assert.equal(sent.pop().action.selectorSource,'resource-id');
+  dispatch({data:{...state,busy:true,suggestion:undefined}});
+  assert.equal(get('yaml').value,'retained');
+  assert.ok(get('assertionHint').hidden);
+  assert.ok(get('acceptHint').disabled && get('groupTouch').disabled);
+  assert.equal(get('hintYaml').textContent,'');
+});

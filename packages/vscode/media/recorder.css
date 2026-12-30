@@ -17,6 +17,10 @@ label { display: block; margin: 16px 0 6px; }
 #status { border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-textBlockQuote-background); padding: 10px 12px; line-height: 1.6; min-height: 40px; overflow-wrap: anywhere; }
 #status.busy { border-left-color: var(--vscode-progressBar-background); }
 #webContext:not([hidden]) { margin-block: 8px; padding: 8px 12px; border: 1px solid var(--vscode-panel-border); line-height: 1.55; }
+#assertionHint { margin-bottom: 14px; padding: 10px 12px; border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-textBlockQuote-background); }
+#hintReason { margin-block: 5px; color: var(--vscode-descriptionForeground); }
+#hintYaml { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--vscode-textPreformat-foreground); }
+.recordingOptions label { margin-block: 10px 2px; }
 #webDetail { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 #inspectWeb { margin-top: 6px; }
 .workspace { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(290px, 1fr); gap: 24px; align-items: start; }

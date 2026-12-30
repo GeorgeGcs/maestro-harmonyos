@@ -72,7 +72,9 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 2. 在命令面板运行 `HarmonyOS: 打开流程录制`。连接设备，启动应用，在截图或控件树里选中目标。先看匹配数，再选「点击控件」或「断言控件可见」。也可以[直接在设备上做手势](packages/vscode/README.md#在-vs-code-里录制真机触摸)。
 3. 保存 YAML，点击「回放流程」。运行时可以看当前行、子 Flow 和重试记录。失败后点选步骤，跳到对应源码、截图和日志。停止后等设备释放，再重跑失败入口。
 
-**源码版调试**　用同一份源码构建 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。已发行的 0.2.4 仍走普通回放。
+**源码版调试**　用同一份源码构建 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。已发行的 0.2.4 仍走普通回放。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
+
+**源码版录制**　从列表点进详情，面板会根据新出现的控件[建议一条可见断言](packages/vscode/README.md#录制时检查页面变化)。确认后才执行并记录。手指录制可选把断言写成注释。相邻的相同操作也可写成 `repeat`，保留实际次数。
 
 [录制与回放](packages/vscode/README.md#录制与回放) · [从测试侧栏运行](packages/vscode/README.md#在测试侧栏运行和复测) · [语法检查和快速修复](packages/vscode/README.md#批量检查快速修复和跳转)
 
@@ -134,6 +136,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
+| 开发分支优化前后，同一台 API 22 模拟器切换页面 | 两个构建各跑两次，均通过并释放设备。每轮读树 14 次降到 9 次，启动应用至截图平均 29.94 秒降到 19.52 秒，耗时缩短 **34.8%** | [9 步 Flow、HDC 直连、逐轮耗时](docs/progress/2026-12-30-flow-debug-and-recording.md#在-deveco-模拟器上计时) |
 | 开发分支与 v0.2.4 同机对照 | 两台 API 22 模拟器分担 5 条 Flow，旧版通过 13/20，开发版通过 18/20。共同通过的 13 对中，单批中位耗时从 98.859 秒降至 85.489 秒，缩短 **13.52%** | [5 条 Flow、并行准备、失败原因及逐批记录](docs/progress/2026-12-29-batches/README.md) |
 | 两台 API 22 模拟器分担 5 条 Flow | 20 批全部通过，单批中位数 **57.654 秒**，P95 为 59.391 秒。100 次用例执行，40 个会话全部释放 | [v0.2.3 便携包，含逐批记录](docs/progress/2026-12-27-v023-package.md) |
 | 同一台平板执行 HMOS 完整套件 | HDC 取树用时 9 分 33 秒，RPC 取树用时 6 分 03 秒。两次运行的 98 条步骤结果逐条一致 | [单组对照与 RPC 使用条件](docs/development-design.md#rpc-取树) |

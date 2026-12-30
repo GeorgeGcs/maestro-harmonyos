@@ -1,20 +1,24 @@
 import { Action, Connection, Snapshot, Transport, composeFlow, object, parseSnapshot, validateAction } from './protocol';
+import { AssertionHint, groupRepeatedSteps, Page, pageChange, recordingPage } from './recording-assist';
+import { readSelectorPreview } from './selector-preview';
 import { ReplayFailure } from './replay-evidence';
 
 export interface SessionState {
   connected: boolean; busy: boolean; snapshot: Snapshot | null; steps: string[];
   appId: string; message: string; artifactsDir: string | null;
   replayFailure?: ReplayFailure;
+  suggestion?: AssertionHint; groupRepeated: boolean;
 }
 export class OperationStopped extends Error { constructor() { super('任务已停止。'); this.name = 'OperationStopped'; } }
 interface Operation { signal: AbortSignal; current(): boolean; check(error?: unknown): void }
 
 export class RecorderSession {
-  readonly state: SessionState = { connected: false, busy: false, snapshot: null, steps: [], appId: '', message: '连接手机后开始录制。', artifactsDir: null };
+  readonly state: SessionState = { connected: false, busy: false, snapshot: null, steps: [], groupRepeated: false, appId: '', message: '连接手机后开始录制。', artifactsDir: null };
   connection: Connection | undefined;
   private transport: Transport | undefined;
   private unsubscribe: (() => void) | undefined;
   private generation = 0;
+  private readonly groupBreaks = new Set<number>();
   private cancellation: AbortController | undefined;
   private stopping?: Promise<void>;
   constructor(private readonly changed: (state: SessionState) => void, private readonly lateError = (_error: unknown) => {}) {}
@@ -30,6 +34,7 @@ export class RecorderSession {
       const result = await transport.request('connect', connection);
       operation.check();
       if (!object(result) || result.deviceId !== connection.deviceId || result.appId !== connection.appId) throw new Error('连接结果与所选应用或设备不一致。');
+      this.groupBreaks.add(this.state.steps.length);
       this.connection = connection;
       this.state.connected = true;
       this.state.appId = connection.appId;
@@ -42,7 +47,8 @@ export class RecorderSession {
   async refresh(): Promise<void> {
     await this.perform(async operation => {
       this.ensureConnected();
-      this.state.snapshot = null;
+      this.groupBreaks.add(this.state.steps.length);
+      this.forgetScreen();
       const result = await this.transport!.request('snapshot');
       operation.check();
       this.state.snapshot = parseSnapshot(result);
@@ -53,8 +59,12 @@ export class RecorderSession {
   async action(value: unknown): Promise<void> {
     await this.perform(async operation => {
       this.ensureConnected();
-      const action: Action = validateAction(value, this.state.snapshot);
-      this.state.snapshot = null;
+      const screen = this.state.snapshot;
+      const action: Action = validateAction(value, screen);
+      if (!screen) this.groupBreaks.add(this.state.steps.length);
+      const previous = screen?.selectorPreviewVersion === 1 && ['tapOn', 'launchApp', 'back'].includes(action.type)
+        ? recordingPage(screen.nodes) : undefined;
+      this.forgetScreen();
       const result = await this.transport!.request('action', action);
       operation.check();
       if (!object(result) || typeof result.yaml !== 'string' || result.yaml.length > 65536 || !result.yaml.trimStart().startsWith('- ')) {
@@ -64,7 +74,58 @@ export class RecorderSession {
       this.state.message = `已完成并记录第 ${this.state.steps.length} 步。`;
       this.changed(this.state);
       await this.refreshAfterSuccess('操作已完成并记入 YAML', operation);
+      if (previous) await this.suggest(previous, operation);
     });
+  }
+
+  private forgetScreen(): void {
+    this.state.snapshot = null;
+    this.state.suggestion = undefined;
+  }
+
+  private async suggest(before: Page, operation: Operation): Promise<void> {
+    const screen = this.state.snapshot;
+    if (screen?.selectorPreviewVersion !== 1) return;
+    const change = pageChange(before, recordingPage(screen.nodes));
+    if (!change) return;
+    this.groupBreaks.add(this.state.steps.length);
+    // previewSelector only consults this frame, including hidden duplicates. No HDC read.
+    // Limit work when the best matches are ambiguous. A hint never retries the original action.
+    for (const candidate of change.candidates.slice(0, 2)) {
+      const node = screen.nodes.find(n => n.nodeId === candidate.nodeId);
+      if (!node) continue;
+      try {
+        const reply = await this.transport!.request('previewSelector', { snapshotId: screen.snapshotId, nodeId: node.nodeId });
+        operation.check();
+        const choice = readSelectorPreview(reply, screen, node).find(c => c.source === candidate.source && c.unique);
+        if (!choice) continue;
+        this.state.suggestion = { snapshotId: screen.snapshotId, nodeId: node.nodeId, selectorSource: candidate.source,
+          reason: change.reason, yaml: `- assertVisible:\n    ${choice.yaml}` };
+        return;
+      } catch (error) {
+        operation.check(error);
+        this.state.message += ' 未能核对建议选择器，可手动选择控件。';
+        return;
+      }
+    }
+  }
+
+  async respondToHint(snapshotId: unknown, accept: boolean): Promise<void> {
+    const hint = this.state.suggestion;
+    if (this.state.busy || !hint || hint.snapshotId !== snapshotId || this.state.snapshot?.snapshotId !== snapshotId) return;
+    if (!accept) {
+      this.state.suggestion = undefined;
+      this.changed(this.state);
+      return;
+    }
+    // Never execute YAML sent by the webview. The bridge rechecks the live layout before asserting.
+    await this.action({ type: 'assertVisible', snapshotId, nodeId: hint.nodeId, selectorSource: hint.selectorSource });
+  }
+
+  setGrouping(enabled: boolean): void {
+    if (this.state.busy || this.state.groupRepeated === enabled) return;
+    this.state.groupRepeated = enabled;
+    this.changed(this.state);
   }
 
   async disconnect(): Promise<void> { await this.perform(operation => this.disconnectInside(operation)); }
@@ -90,7 +151,7 @@ export class RecorderSession {
 
   private async disconnectInside(operation: Operation): Promise<void> {
     if (this.state.connected && this.transport) {
-      this.state.snapshot = null;
+      this.forgetScreen();
       const result = await this.transport.request('disconnect');
       operation.check();
       if (!object(result) || result.disconnected !== true) throw new Error('设备会话未确认释放，不能开始回放。');
@@ -99,7 +160,7 @@ export class RecorderSession {
     const transport = this.transport;
     this.unsubscribe?.(); this.unsubscribe = undefined;
     this.state.connected = false;
-    this.state.snapshot = null;
+    this.forgetScreen();
     this.state.message = '设备已断开；录制步骤仍保留。';
     try { await transport?.dispose(); }
     finally { if (this.transport === transport) this.transport = undefined; }
@@ -112,7 +173,7 @@ export class RecorderSession {
     this.cancellation = undefined;
     const transport = this.transport;
     this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
-    this.state.connected = false; this.state.busy = true; this.state.snapshot = null;
+    this.state.connected = false; this.state.busy = true; this.forgetScreen();
     this.state.message = '正在停止录制会话。';
     // The device picker can already own a bridge before connect hands it to the session.
     const stopping = this.stopping = Promise.resolve().then(async () => {
@@ -139,7 +200,7 @@ export class RecorderSession {
     ++this.generation;
     this.cancellation?.abort(error); this.cancellation = undefined;
     this.unsubscribe?.(); this.unsubscribe = undefined; this.transport = undefined;
-    this.state.connected = false; this.state.busy = false; this.state.snapshot = null;
+    this.state.connected = false; this.state.busy = false; this.forgetScreen();
     this.state.message = `${errorMessage(error)} 已断开，可检查手机后重新连接；录制步骤仍保留。`;
     this.changed(this.state);
   }
@@ -147,11 +208,16 @@ export class RecorderSession {
   clear(): void {
     if (this.state.busy) throw new Error('当前任务尚未结束。');
     this.state.steps = [];
+    this.groupBreaks.clear();
+    this.state.suggestion = undefined;
     this.state.replayFailure = undefined;
     this.state.message = '已新建空流程。';
     this.changed(this.state);
   }
-  yaml(): string { return this.state.appId ? composeFlow(this.state.appId, this.state.steps) : ''; }
+  yaml(): string {
+    const { appId, steps, groupRepeated } = this.state;
+    return appId ? composeFlow(appId, groupRepeated ? groupRepeatedSteps(steps, this.groupBreaks) : steps) : '';
+  }
   private ensureConnected(): void { if (!this.state.connected || !this.transport) throw new Error('请先连接设备。'); }
   private async refreshAfterSuccess(prefix: string, operation: Operation): Promise<void> {
     try {
@@ -160,7 +226,7 @@ export class RecorderSession {
       this.state.snapshot = parseSnapshot(result);
     } catch (error) {
       operation.check(error);
-      this.state.snapshot = null; this.state.message = `${prefix}，但画面刷新失败。请手动刷新，不要重复该操作。${errorMessage(error)}`;
+      this.forgetScreen(); this.state.message = `${prefix}，但画面刷新失败。请手动刷新，不要重复该操作。${errorMessage(error)}`;
     }
   }
   private async perform(action: (operation: Operation) => Promise<void>): Promise<void> {

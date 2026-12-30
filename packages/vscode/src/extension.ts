@@ -19,7 +19,7 @@ import type { FlowDebug } from './flow-debug';
 import { sourceSnapshot, StepSource } from './live-trace';
 import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-import';
 import { TouchRecording, verifyTouchIdle } from './touch-recording';
-import { previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
+import { preferredChoice, previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
 import { webHint } from './web-context';
 import { FlowCheck, syntax } from './flow-check';
 import { FlowProblems } from './flow-problems';
@@ -177,7 +177,9 @@ class Recorder implements vscode.Disposable {
   private readonly output = vscode.window.createOutputChannel('HarmonyOS Recorder');
   private readonly session = new RecorderSession(() => this.render(),
     error => this.output.appendLine('已结束的录制操作返回错误。' + errorMessage(error)));
-  private displayedRecording?: { appId: string; count: number; steps: readonly string[] };
+  private displayedRecording?: { appId: string; count: number; steps: readonly string[]; groupRepeated: boolean };
+  private touchHints = false;
+  private get touchOptions() { return { groupRepeated: this.session.state.groupRepeated, assertionHints: this.touchHints }; }
   private root: string | undefined;
   private connecting = false;
   private connectionAttempt = 0;
@@ -300,7 +302,8 @@ class Recorder implements vscode.Disposable {
           }
           if (!result.started) throw new Error(result.detail ?? '录制未启动，请检查测试应用是否在前台。');
           let flow: ReturnType<typeof importTouchRecording>;
-          try { flow = importTouchRecording(appId, result.events, result.layouts, process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true'); }
+          try { flow = importTouchRecording(appId, result.events, result.layouts,
+            process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true', this.touchOptions); }
           catch (error) {
             if (result.events.trim()) {
               throw new Error(`${errorMessage(error)} 原始记录已保存到本次产物目录，录制已释放。`);
@@ -312,6 +315,7 @@ class Recorder implements vscode.Disposable {
           this.touchFlow = { root, tools, connection, input: { flowPath } };
           const points = coordinateTaps(flow.yaml);
           this.touchStatus = `已生成 ${flow.steps} 步，跳过 ${flow.skipped} 条 · 录制已释放` +
+            (flow.hints ? ` · ${flow.hints} 条断言建议已写为注释` : '') +
             (points ? ` · ${points} 处使用坐标，回放前请核对` : '');
           if (!this.disposed && this.panel) await vscode.window.showTextDocument(vscode.Uri.file(flowPath), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
         } catch (error) {
@@ -432,10 +436,11 @@ class Recorder implements vscode.Disposable {
       } catch { /* Events without matching layout evidence are imported as coordinates. */ }
     }
     const result = importTouchRecording(appId, new TextDecoder('utf-8', { fatal: true }).decode(data), layouts,
-      process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true');
+      process.env.MAESTRO_HARMONYOS_ACCESSIBILITY?.trim() === 'true', this.touchOptions);
     const document = await vscode.workspace.openTextDocument({ language: 'yaml', content: result.yaml });
     await vscode.window.showTextDocument(document);
-    void vscode.window.showInformationMessage(`已导入 ${result.steps} 步，跳过 ${result.skipped} 条记录。请检查选择器与坐标，再保存并回放。`);
+    void vscode.window.showInformationMessage(`已导入 ${result.steps} 步，跳过 ${result.skipped} 条记录。` +
+      (result.hints ? `${result.hints} 条断言建议已写为注释。` : '') + '请检查选择器与坐标，再保存并回放。');
   }
   async checkSyntax(preferred?: string): Promise<void> {
     const editor = vscode.window.activeTextEditor?.document;
@@ -1052,6 +1057,16 @@ class Recorder implements vscode.Disposable {
         return;
       }
       case 'action': await this.session.action(message.action); return;
+      case 'acceptHint':
+      case 'dismissHint':
+        if (!this.busy) await this.session.respondToHint(message.snapshotId, message.type === 'acceptHint');
+        return;
+      case 'groupRepeated':
+        if (!this.busy && typeof message.enabled === 'boolean') this.session.setGrouping(message.enabled);
+        return;
+      case 'touchHints':
+        if (!this.busy && typeof message.enabled === 'boolean') { this.touchHints = message.enabled; this.render(); }
+        return;
       case 'previewSelector':
       case 'copySelector': {
         const snapshot = this.session.state.snapshot;
@@ -1072,7 +1087,7 @@ class Recorder implements vscode.Disposable {
           }
         } else {
           await this.panel?.webview.postMessage({ type: 'selectorPreview', snapshotId: snapshot.snapshotId, nodeId: node.nodeId,
-            candidates, note: selectionNote(node, candidates) });
+            candidates, preferred: preferredChoice(node, candidates)?.source, note: selectionNote(node, candidates) });
         }
         return;
       }
@@ -1123,9 +1138,10 @@ class Recorder implements vscode.Disposable {
     if (!state.snapshot || (object(this.webCheck) && this.webCheck.snapshotId !== state.snapshot.snapshotId)) this.webCheck = undefined;
     const web = webHint(state.snapshot?.webContext, state.snapshot?.snapshotId, this.webCheck);
     const recording = this.displayedRecording;
-    const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length || recording.steps !== steps;
+    const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length ||
+      recording.steps !== steps || recording.groupRepeated !== state.groupRepeated;
     const sent = panel.webview.postMessage({ type: 'state', ...state, hasReplayFailure: !!replayFailure,
-      web, checkingWeb: this.checkingWeb,
+      web, checkingWeb: this.checkingWeb, touchHints: this.touchHints,
       busy: this.busy, stepCount: steps.length, yaml: recordingChanged ? this.session.yaml() : undefined,
       canExportEvidence: !!this.exportableAttempt, exportingEvidence: this.exportingEvidence,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
@@ -1136,7 +1152,7 @@ class Recorder implements vscode.Disposable {
         preview: this.run.previewEnabled, artifacts: !!this.run.attempt,
         frame: this.run.previewEnabled && panel.visible ? this.run.frame : undefined } : undefined });
     if (recordingChanged) {
-      const update = this.displayedRecording = { appId: state.appId, count: steps.length, steps };
+      const update = this.displayedRecording = { appId: state.appId, count: steps.length, steps, groupRepeated: state.groupRepeated };
       void sent.then(delivered => {
         if (!delivered && this.displayedRecording === update) this.displayedRecording = undefined;
       });
@@ -1152,6 +1168,8 @@ class Recorder implements vscode.Disposable {
 <nav aria-label="会话"><button id="connect">连接设备</button><button id="disconnect">断开</button><button id="refresh">刷新画面</button><button id="launch">启动应用</button><button id="back">返回</button><button id="stop" class="secondary">停止任务</button></nav>
 <section id="webContext" hidden><strong id="webTitle"></strong><div id="webDetail" role="status"></div><button id="inspectWeb" class="secondary" hidden>核对网页</button></section>
 <section class="flow"><h2>真机触摸录制</h2><div class="row"><button id="startTouch">开始录制</button><button id="stopTouch">停止并生成 YAML</button><button id="checkTouchSyntax">检查录制 YAML</button><button id="replayTouch">回放触摸流程</button></div>
+<div class="row recordingOptions"><label><input type="checkbox" id="touchHints"> 将断言建议写成注释</label>
+<label><input type="checkbox" id="groupTouch"> 用 repeat 保留重复次数（与面板同步）</label></div>
 <p id="touchStatus" role="status"></p></section>
 <section class="flow"><h2>运行与证据</h2><div class="row">
 <button id="runFile">运行 YAML 或套件</button><button id="runFileWithHap" class="secondary">准备 HAP 后运行</button><button id="checkSyntax" class="secondary">检查 Flow 语法</button><button id="runArtifacts" class="secondary">打开本轮产物</button><button id="rerun">重跑</button><button id="history" class="secondary">历史失败与复测</button><button id="runEvidence" hidden>查看失败证据</button><button id="exportEvidence" class="secondary" hidden>导出证据包</button>
@@ -1165,7 +1183,11 @@ class Recorder implements vscode.Disposable {
 <div id="evidenceImages" class="gallery" hidden></div><pre id="evidenceLog" aria-label="日志末尾摘要" hidden></pre><div class="row" id="evidenceLinks"></div></section>
 <p id="runPreviewStatus" hidden>等待执行过程中的截图。</p><img id="runFrame" alt="最近一次运行截图" hidden></section>
 <p id="status" role="status" aria-live="polite">连接手机后开始录制。</p><div class="workspace"><section class="device"><h2>设备画面 <span id="dimensions"></span></h2><p id="empty">连接设备后显示截图。每次操作后自动刷新。</p><div id="imageWrap"><img id="screen" alt="当前鸿蒙设备截图" hidden><div id="highlight" hidden></div><div id="point" hidden></div></div></section>
-<section class="controls"><h2>选择与操作</h2><p id="selection">尚未选择控件</p>
+<section class="controls"><h2>选择与操作</h2>
+<section id="assertionHint" aria-label="录制断言建议" hidden><strong>建议检查新页面</strong>
+<div id="hintReason" role="status"></div><pre id="hintYaml"></pre>
+<div class="row"><button id="acceptHint">验证并加入断言</button><button id="dismissHint" class="secondary">忽略</button></div></section>
+<p id="selection">尚未选择控件</p>
 <div id="selectorPreview" hidden aria-label="当前控件树中的选择器匹配"><div id="selectorNote" role="status"></div><ul id="selectorCandidates"></ul><button id="copySelector" class="secondary" disabled>复制选择器</button></div>
 <div class="row"><button id="tap">点击控件</button><button id="assertNode">断言控件可见</button><button id="coordinate" class="secondary">按所选坐标点击</button></div>
 <label for="input">输入文字（先点击输入框）</label><textarea id="input" rows="2" maxlength="8192" placeholder="要输入的文字"></textarea><button id="inputAction">输入并记录</button>
@@ -1173,6 +1195,8 @@ class Recorder implements vscode.Disposable {
 <div class="row"><label for="direction">滑动方向</label><select id="direction"><option value="UP">向上</option><option value="DOWN">向下</option><option value="LEFT">向左</option><option value="RIGHT">向右</option></select><button id="swipe">滑动</button></div>
 <div class="row"><input id="screenshotName" value="recorded-screen" aria-label="截图名称" title="最多 80 位，以字母或数字开头，可使用字母、数字、下划线和短横线，无需扩展名。" maxlength="80"><button id="screenshot">保存截图步骤</button></div>
 <details><summary>控件树 <span id="nodeCount"></span></summary><div id="nodes" role="list"></div></details></section></div>
-<section class="flow"><div class="row"><h2>已录制流程 <span id="stepCount">0 步</span></h2><button id="save">保存 YAML</button><button id="replay">回放流程</button><button id="replayFailure" hidden>查看回放失败</button><button id="clear" class="secondary">新建流程</button><button id="artifacts" class="secondary">打开产物</button></div><textarea id="yaml" readonly rows="10" aria-label="录制的 YAML"></textarea></section><footer>可用面板记录操作，也可开启真机触摸录制来采集点击和滑动。回放会先释放录制会话，结束后可重新连接。两种方式都不需要开启系统录屏。</footer><script nonce="${nonce}" src="${geometry}"></script><script nonce="${nonce}" src="${script}"></script></body></html>`;
+<section class="flow"><div class="row"><h2>已录制流程 <span id="stepCount">0 步</span></h2><button id="save">保存 YAML</button><button id="replay">回放流程</button><button id="replayFailure" hidden>查看回放失败</button><button id="clear" class="secondary">新建流程</button><button id="artifacts" class="secondary">打开产物</button></div>
+<label><input type="checkbox" id="groupRepeated"> 把相邻相同的控件点击或滑动写成 repeat（保留执行次数）</label>
+<textarea id="yaml" readonly rows="10" aria-label="录制的 YAML"></textarea></section><footer>可用面板记录操作，也可开启真机触摸录制来采集点击和滑动。回放会先释放录制会话，结束后可重新连接。两种方式都不需要开启系统录屏。</footer><script nonce="${nonce}" src="${geometry}"></script><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
 }

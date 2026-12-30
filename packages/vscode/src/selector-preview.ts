@@ -7,6 +7,15 @@ export function runtimeId(value: unknown): boolean {
   return typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_.]*\([0-9]+\)@(?:0[xX])?[0-9a-fA-F]{6,16}$/.test(value);
 }
 
+// Numeric test ids are valid. Only demote identifiers with a recognisable volatile part.
+export function transientId(value: string): boolean {
+  return runtimeId(value) || /(?:^|[./:_-])(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{24,64}|1\d{12})(?:$|[./:_-])/i.test(value);
+}
+
+export const editableField = (type: string): boolean => /input|edittext|textfield|textarea|password|searchbox|richEditor/i.test(type);
+export const changingLabel = (value: string): boolean =>
+  /(?:\d{1,2}[:：]\d{2}|\d+[.,]?\d*\s*[%％]|(?:[¥$€￥]\s*\d)|\d{4,}|@|https?:\/\/)/i.test(value);
+
 const escapePattern = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function literalSelector(value: unknown): string | undefined {
@@ -92,9 +101,23 @@ export function readSelectorPreview(reply: unknown, snapshot: Snapshot, node: Ui
   });
 }
 
+/** Keep all manual alternatives. Prefer a durable label over a generated identifier or typed value. */
+export function preferredChoice(node: UiNode, choices: PreviewChoice[]): PreviewChoice | undefined {
+  const rank = (source: SelectorSource | undefined): number => {
+    if (source === 'resource-id') return transientId(node.resourceId) ? 4 : 0;
+    if (!source) return 0;
+    if (source === 'text' && editableField(node.className)) return 6;
+    if (changingLabel(node[source] ?? '')) return 5;
+    return source === 'text' ? 1 : source === 'hintText' ? 2 : 3;
+  };
+  return choices.filter(c => c.unique).sort((a, b) => rank(a.source) - rank(b.source))[0];
+}
+
 export function selectionNote(node: UiNode, choices: PreviewChoice[]): string {
   const notes: string[] = [];
   if (runtimeId(node.resourceId)) notes.push('ID 含运行时地址，重新启动应用后可能改变，已排除。');
+  else if (transientId(node.resourceId)) notes.push('ID 含可能变化的标识，优先使用唯一的固定文案。');
+  if (editableField(node.className) && node.text) notes.push('输入框的当前值可能变化，建议选择 ID 或提示语。');
   if (node.enabled === false) notes.push('控件已禁用，可断言状态，不能点击。');
   if (node.accessibilityText && !choices.some(c => c.source === 'accessibilityText') &&
       ![node.hintText, node.text].includes(node.accessibilityText)) {

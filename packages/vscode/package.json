@@ -58,7 +58,7 @@
             "required": ["flow"],
             "properties": {
               "flow": { "type": "string", "default": "${file}", "description": "入口 YAML 文件" },
-              "deviceId": { "type": "string", "description": "可选，留空时选择设备" },
+              "deviceId": { "type": "string", "description": "可选。省略时使用已连接的录制设备，未连接则选择设备。" },
               "stopOnEntry": { "type": "boolean", "default": true, "description": "在首条 YAML 命令前暂停" }
             }
           }

@@ -107,7 +107,29 @@ export async function run(): Promise<void> {
     const settings = vscode.workspace.getConfiguration('harmonyosRecorder');
     await settings.update('cliDirectory', cliDirectory, vscode.ConfigurationTarget.Workspace);
     await testOfflineEditor(workspace);
+
+    // Generate with the packaged importer, then exercise the real CLI and extension command below.
+    const { importTouchRecording }: typeof import('../src/touch-import') =
+      require(path.join(extension.extensionPath, 'dist', 'src', 'touch-import.js'));
+    const button = (id: string, text: string, i: number) => ({
+      attributes: { id, text, type: 'Button', hierarchy: 'ROOT,' + i, bounds: `[0,${i*40}][80,${(i+1)*40}]` },
+    });
+    const BUNDLE = 'org.example.app';
+    const initial = {attributes:{bundleName:BUNDLE}, children:[button('a.1','打开',0),button('a.1','保存',1),button('b','打开',2)]};
+    const next = {attributes:{bundleName:BUNDLE}, children:[button('page.title','详情',0),button('submit','提交',1)]};
+    const file = (i: number) => `layout_1787807825593000_${i}.json`;
+    const events = [1,2,3].map(i => JSON.stringify({ BUNDLE, OP_TYPE:'click', EVENT_TYPE:'pointer', fingerNumber:1,
+      fingerList:[{X_POSI:5, Y_POSI:10, W1_Type:'Button', W1_BOUNDS:'[0,0][80,40]', W1_HIER:'ROOT,0'}],
+      FILEPAHT:'/data/local/tmp/' + file(i) })).join('\n');
+    const recorded = importTouchRecording(BUNDLE, events, { initial, after:{
+      [file(1)]: initial, [file(2)]: initial, [file(3)]: next,
+    } }, false, { groupRepeated:true, assertionHints:true });
+    assert.equal(recorded.hints,1);
+    assert.match(recorded.yaml, /times: 2/);
+    assert.match(recorded.yaml, /text: "打开"/);
     for (const [name, source, expected] of [
+      ['touch-repeat', recorded.yaml, ''],
+      ['touch-assertion', recorded.yaml.replace(/^# (?=- assertVisible:|    id:)/gm,''), ''],
       ['config-only', 'appId: example.fixture', 'Commands Section Required'],
       ['list-only', '- launchApp\n', 'Config Section Required'],
       ['comment-only', '# add a Flow here\n', 'Config Section Required'],
@@ -127,6 +149,7 @@ export async function run(): Promise<void> {
         assert.equal(diagnostics[0].range.start.line, 0);
       }
     }
+    console.log('PASS: packaged touch recordings with repeat, combined selectors and an opt-in assertion pass CLI syntax checks.');
     console.log('PASS: the editor marks both missing sections and comment-only files and accepts a complete Flow.');
   }
 

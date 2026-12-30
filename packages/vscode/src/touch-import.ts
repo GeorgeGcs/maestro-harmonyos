@@ -1,5 +1,6 @@
 import { composeFlow, object } from './protocol';
-import { literalSelector, matchesSelector, runtimeId, selectorCandidates as candidates, Selector } from './selector-preview';
+import { groupRepeatedSteps, pageChange, recordingPage } from './recording-assist';
+import { changingLabel, editableField, literalSelector, matchesSelector, runtimeId, transientId, selectorCandidates as candidates, Selector } from './selector-preview';
 
 function coordinate(value: unknown): number | undefined {
   if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d{1,5}$/.test(value))) return;
@@ -7,7 +8,8 @@ function coordinate(value: unknown): number | undefined {
   if (Number.isInteger(number) && number >= 0 && number <= 32767) return number;
 }
 
-type LayoutNode = { attributes: Record<string, unknown>; parent?: LayoutNode };
+type LayoutNode = { attributes: Record<string, unknown>; parent?: LayoutNode; owner?: string; visible: boolean; editable: boolean };
+export interface TouchOptions { groupRepeated?: boolean; assertionHints?: boolean }
 export interface TouchLayouts { initial?: unknown; after: Record<string, unknown> }
 const layoutPath = /^\/data\/local\/tmp\/(layout_\d{10,20}_\d{1,6}\.json)$/;
 
@@ -21,7 +23,12 @@ function layoutNodes(tree: unknown): LayoutNode[] {
   while (pending.length) {
     const { tree: node, parent } = pending.pop()!;
     if (!object(node) || !object(node.attributes)) continue;
-    const entry = { attributes: node.attributes, parent };
+    const a = node.attributes;
+    const entry: LayoutNode = { attributes: a, parent,
+      owner: typeof a.bundleName === 'string' && a.bundleName ? a.bundleName : parent?.owner,
+      visible: parent?.visible !== false && a.visible !== false && a.visible !== 'false',
+      editable: !!parent?.editable || (typeof a.type === 'string' && editableField(a.type)),
+    };
     nodes.push(entry);
     if (Array.isArray(node.children)) for (const child of node.children) pending.push({ tree: child, parent: entry });
   }
@@ -69,13 +76,16 @@ export function coordinateTaps(yaml: string): number {
 
 function choices(node: LayoutNode, accessibility: boolean): Selector[] {
   const a = node.attributes;
-  return candidates(a.id || a.key, a.text, a.hint, accessibility ? a.accessibilityText : undefined)
-    .filter(option => !option.value.includes('${'));
+  const score = (option: Selector) => option.field === 'id' ? (transientId(option.value) ? 2 : 0)
+    : changingLabel(option.value) ? 3 : 1;
+  return candidates(a.id || a.key, node.editable ? undefined : a.text, a.hint, accessibility ? a.accessibilityText : undefined)
+    .filter(option => !option.value.includes('${')).sort((a, b) => score(a) - score(b));
 }
 
 function clickCommand(finger: Record<string, unknown>, x: number, y: number, initialLayout: LayoutNode[],
     appId: string, accessibility: boolean): string {
-  const eventChoices = candidates(finger.W1_ID, finger.W1_Text);
+  const textField = typeof finger.W1_Type === 'string' && editableField(finger.W1_Type);
+  const eventChoices = candidates(finger.W1_ID, textField ? undefined : finger.W1_Text);
   const point = `point: "${x},${y}"`;
   const selector = (target: Selector) => `${target.field}: ${literalSelector(target.value)}`;
   const command = (target: string, note?: string) =>
@@ -95,13 +105,25 @@ function clickCommand(finger: Record<string, unknown>, x: number, y: number, ini
   if (!eligible(target, appId)) return command(point, '控件不可用或所属窗口不同，请先核对坐标。');
   // Do not enrich a sparse event from another node at the same coordinates.
   const typed = typeof finger.W1_Type === 'string' && !!finger.W1_Type;
-  const options = typed ? choices(target, accessibility) : eventChoices.filter(option => !option.value.includes('${'));
-  for (const option of options) {
-    const matching = initialLayout.filter(node => matches(option, node));
+  const options = typed ? choices(target, accessibility) : eventChoices.filter(option =>
+    (!target.editable || option.field === 'id') && !option.value.includes('${'));
+  const selections = options.map(option => ({ option, matching: initialLayout.filter(node => matches(option, node)) }));
+  for (const { option, matching } of selections) {
     if (matching.length === 1 && matching[0] === target) return command(selector(option));
   }
-  for (const option of options) {
-    const matching = initialLayout.filter(node => matches(option, node));
+  // Maestro intersects id and text on one node. Never combine evidence from two siblings.
+  const id = selections.find(s => s.option.field === 'id' && !transientId(s.option.value));
+  if (id && id.matching.includes(target)) {
+    const sameId = new Set(id.matching);
+    for (const label of selections) {
+      if (label.option.field !== 'text' || changingLabel(label.option.value)) continue;
+      const common = label.matching.filter(node => sameId.has(node));
+      if (common.length === 1 && common[0] === target) {
+        return command(`${selector(id.option)}\n    ${selector(label.option)}`);
+      }
+    }
+  }
+  for (const { option, matching } of selections) {
     if (!matching.includes(target)) continue;
     for (let parent = target.parent; parent; parent = parent.parent) {
       const ancestor = parent;
@@ -127,9 +149,37 @@ function clickCommand(finger: Record<string, unknown>, x: number, y: number, ini
   return command(point, options.length ? '找到多个匹配控件，保留坐标。' : '点击的控件没有可验证的选择器，保留坐标。');
 }
 
+function touchPage(nodes: LayoutNode[], appId: string) {
+  const asText = (v: unknown) => typeof v === 'string' ? v : '';
+  return recordingPage(nodes.map(({ attributes: a, owner, visible, editable }, i) => {
+    const area = readBounds(a.bounds);
+    return { nodeId: String(i), inApp: owner === appId && visible && !editable &&
+        !!area && area[0] < area[2] && area[1] < area[3],
+      className: asText(a.type), resourceId: asText(a.id || a.key), text: asText(a.text) };
+  }));
+}
+
+// These are offline hints. Only suggest a verified, app-owned ID, never write a screen label.
+function assertionComment(appId: string, initial: LayoutNode[], after: unknown): string | undefined {
+  const next = layoutNodes(after);
+  const change = pageChange(touchPage(initial, appId), touchPage(next, appId));
+  if (!change) return;
+  for (const anchor of change.candidates.slice(0, 2)) {
+    if (anchor.source !== 'resource-id') continue;
+    const [id] = candidates(anchor.value);
+    if (!id) continue;
+    const matching = next.filter(node => matches(id, node));
+    if (matching.length === 1 && matching[0] === next[Number(anchor.nodeId)]) {
+      return `\n# ${change.reason}。核对后可取消下方两行注释。\n# - assertVisible:\n#     id: ${literalSelector(id.value)}`;
+    }
+  }
+}
+
 export function importTouchRecording(appId: string, input: string, layouts?: TouchLayouts,
-    accessibility = false): { yaml: string; steps: number; skipped: number } {
+    accessibility = false, options: TouchOptions = {}): { yaml: string; steps: number; skipped: number; hints: number } {
   const commands: string[] = [];
+  const breaks = new Set<number>();
+  let hints = 0;
   let skipped = 0;
   let before = layouts?.initial;
   let previousLayout: string | undefined;
@@ -143,6 +193,7 @@ export function importTouchRecording(appId: string, input: string, layouts?: Tou
     const sameApp = object(event) && (event.BUNDLE === '' || event.BUNDLE === appId);
     const consecutive = previousLayout && name && previousLayout.slice(0, previousLayout.lastIndexOf('_')) === name.slice(0, name.lastIndexOf('_')) &&
       Number.parseInt(name.slice(name.lastIndexOf('_') + 1), 10) === Number.parseInt(previousLayout.slice(previousLayout.lastIndexOf('_') + 1), 10) + 1;
+    if (!firstEvent && (previousLayout || name) && !consecutive) breaks.add(commands.length);
     const layout = firstEvent || consecutive ? layoutNodes(before) : [];
     before = sameApp && name && Object.hasOwn(layouts?.after ?? {}, name) ? layouts!.after[name] : undefined;
     previousLayout = sameApp ? name : undefined;
@@ -152,12 +203,17 @@ export function importTouchRecording(appId: string, input: string, layouts?: Tou
         ![1, '1'].includes(event.fingerNumber as string | number) ||
         !Array.isArray(event.fingerList) || event.fingerList.length !== 1 || !object(event.fingerList[0])) {
       skipped++;
+      breaks.add(commands.length);
       continue;
     }
     const finger = event.fingerList[0];
     const x = coordinate(finger.X_POSI), y = coordinate(finger.Y_POSI);
     if (x !== undefined && y !== undefined && event.OP_TYPE === 'click') {
-      commands.push(clickCommand(finger, x, y, layout, appId, accessibility));
+      const command = clickCommand(finger, x, y, layout, appId, accessibility);
+      const comment = options.assertionHints && event.BUNDLE === appId && before && command.startsWith('- tapOn:')
+        ? assertionComment(appId, layout, before) : undefined;
+      commands.push(command + (comment ?? ''));
+      if (comment) hints++;
       continue;
     }
     const endX = coordinate(finger.X2_POSI), endY = coordinate(finger.Y2_POSI);
@@ -169,7 +225,9 @@ export function importTouchRecording(appId: string, input: string, layouts?: Tou
       continue;
     }
     skipped++;
+    breaks.add(commands.length);
   }
   if (!commands.length) throw new Error('录制中没有可导入的单指点击或滑动。');
-  return { yaml: composeFlow(appId, commands), steps: commands.length, skipped };
+  const output = options.groupRepeated ? groupRepeatedSteps(commands, breaks) : commands;
+  return { yaml: composeFlow(appId, output), steps: commands.length, skipped, hints };
 }

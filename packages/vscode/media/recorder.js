@@ -27,6 +27,8 @@
     element('tap').disabled = !canSelect || selectedNode.enabled === false;
     element('assertNode').disabled = !canSelect;
     element('coordinate').disabled = !ready || !selectedPoint || !state.snapshot;
+    element('acceptHint').disabled = element('dismissHint').disabled = !ready || !state.suggestion;
+    for (const id of ['groupRepeated', 'groupTouch', 'touchHints']) element(id).disabled = state.busy;
     element('copySelector').disabled = !ready || !selectorPreview?.selected?.unique;
     for (const id of ['save', 'replay', 'clear']) element(id).disabled = state.busy || !state.stepCount;
     element('artifacts').disabled = !state.artifactsDir;
@@ -161,6 +163,16 @@
     action({ type, snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId,
       ...(current?.source ? { selectorSource: current.source } : {}) });
   }
+  for (const id of ['acceptHint', 'dismissHint']) {
+    element(id).addEventListener('click', () => {
+      if (!state.busy && state.suggestion) send(id, { snapshotId: state.suggestion.snapshotId });
+    });
+  }
+  for (const id of ['groupRepeated', 'groupTouch', 'touchHints']) {
+    element(id).addEventListener('change', () => {
+      if (!state.busy) send(id === 'groupTouch' ? 'groupRepeated' : id, { enabled: element(id).checked });
+    });
+  }
   element('tap').addEventListener('click', () => useSelection('tapOn'));
   element('assertNode').addEventListener('click', () => useSelection('assertVisible'));
   element('inspectWeb').addEventListener('click', () => {
@@ -175,7 +187,9 @@
     if (event.data?.type === 'selectorPreview') {
       const { snapshotId, nodeId, candidates } = event.data;
       if (snapshotId === state.snapshot?.snapshotId && nodeId === selectedNode?.nodeId) {
-        selectorPreview = { candidates, note: event.data.note, selected: candidates.find(candidate => candidate.unique) || candidates[0] };
+        selectorPreview = { candidates, note: event.data.note, selected:
+          candidates.find(candidate => candidate.unique && candidate.source === event.data.preferred) ||
+          candidates.find(candidate => candidate.unique) || candidates[0] };
         paintSelection(); paintSelectorPreview(); buttons();
       }
       return;
@@ -257,6 +271,11 @@
     element('inspectWeb').hidden = !state.web?.inspect;
     element('status').textContent = state.message;
     element('touchStatus').textContent = state.touch?.status ?? '';
+    element('touchHints').checked = !!state.touchHints;
+    element('groupTouch').checked = element('groupRepeated').checked = !!state.groupRepeated;
+    element('assertionHint').hidden = !state.suggestion;
+    element('hintReason').textContent = state.suggestion?.reason ?? '';
+    element('hintYaml').textContent = state.suggestion?.yaml ?? '';
     element('status').classList.toggle('busy', state.busy);
     if (typeof state.yaml === 'string') element('yaml').value = state.yaml;
     element('stepCount').textContent = `${state.stepCount} 步`;
