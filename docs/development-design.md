@@ -519,6 +519,8 @@ Orchestra 和驱动关闭会收尾尚未停止的录屏。原流程失败与收�
 | `HarmonyOSDriver.kt`、`HdcHarmonyOSDevice.kt` | 驱动查软键盘和目标应用焦点。已收起时结束，可见时只发一次 Back，再检查键盘隐藏且焦点仍属本应用。识别不出窗口、失焦或超时均要报告失败。 |
 | `HarmonyOSDriverTest.kt`、`HdcHarmonyOSDeviceTest.kt` | 分别断言上层动作顺序、底层命令与窗口解析。若命令须由 Agent 预检，同时更新 `HarmonyOsAgentCapabilities.kt` 及其测试，向调用者说明前置条件。 |
 
+单独运行 `./scripts/test-host-suite.ps1 -Group Scripts` 也需要先在已经应用补丁的 `.upstream/maestro` 运行 `:maestro-cli:installDist`。静态计划校验使用该目录下生成的 CLI。分片测试默认复用它，传入 `-CliDirectory` 后改用指定发行目录。两处都要有唯一的 CLI 和客户端运行时 JAR。缺件时预检会指明路径，避免把跳过分片用例的结果当成全量通过。
+
 先运行 `./scripts/test-host.ps1`，完整客户端再运行 `./scripts/test-host.ps1 -FullUpstream`。在已安装 ComponentCollection 的设备上运行上面的 Flow，检查输入值、键盘与焦点、JUnit 结果及会话释放。实测结论写明 CLI、设备与系统版本。
 
 适配代码和测试确认后，在**专用的适配源码检出**中导出相对固定上游的完整差异。先用 `git status --short` 清点文件；新文件须逐个用 `git add -N -- <文件>` 纳入差异。从本仓根目录执行：

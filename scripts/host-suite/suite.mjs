@@ -64,9 +64,25 @@ async function version(executable, args, environment) {
 }
 async function distribution(home, label) {
   if (!home) throw Error(label + ' is required. Supply a complete CLI distribution, not a single JAR.');
-  const directory = path.resolve(home), names = await fs.readdir(path.join(directory, 'lib'));
-  if (!names.some(name => /^maestro-cli.*\.jar$/.test(name)) || !names.some(name => /^maestro-client.*\.jar$/.test(name))) throw Error(label + ' lacks Maestro CLI/client JARs.');
+  const directory = path.resolve(home), files = await fs.readdir(path.join(directory, 'lib'), { withFileTypes: true });
+  const roles = files.filter(file => file.isFile()).map(file =>
+    /^(maestro-client|maestro-cli)(?:-[0-9][A-Za-z0-9.+_-]*)?\.jar$/.exec(file.name)?.[1]);
+  for (const role of ['maestro-cli', 'maestro-client']) {
+    if (roles.filter(name => name === role).length !== 1) throw Error(label + ' must contain one runtime JAR for ' + role + '.');
+  }
   return directory;
+}
+
+// The static plan verifier always reads the install under the checked-out upstream.
+// The shard CLI test uses the selected distribution and must also run in a Scripts-only suite.
+export async function scriptDistributions(project, selected) {
+  const local = path.join(project, '.upstream/maestro/maestro-cli/build/install/maestro');
+  const staticCli = await distribution(local, 'Scripts installDist').catch(error => {
+    throw Error('Scripts needs the static parser from :maestro-cli:installDist in ' + local + '. ' + error.message);
+  });
+  const cli = selected === undefined || path.resolve(selected) === staticCli
+    ? staticCli : await distribution(selected, 'CliDirectory');
+  return { staticCli, cli };
 }
 
 /** Read tool metadata and versions only. Never enumerates or communicates with a device. */
@@ -97,7 +113,8 @@ export async function preflight(options, environment = process.env) {
     config.versions.bash = await version(config.bash, ['--version'], environment);
     if (!config.versions.bash.includes('GNU bash')) throw Error('BashPath is not GNU Bash.');
   }
-  if (groups.some(name => ['Agent', 'Recovery', 'Schemas'].includes(name))) config.cli = await distribution(options.cli, 'CliDirectory');
+  if (groups.includes('Scripts')) Object.assign(config, await scriptDistributions(project, options.cli));
+  else if (groups.some(name => ['Agent', 'Recovery', 'Schemas'].includes(name))) config.cli = await distribution(options.cli, 'CliDirectory');
   if (groups.includes('Recovery')) config.originalCli = await distribution(options.originalCli, 'OriginalCliDirectory');
   if (groups.includes('Jvm')) {
     if (!options.gradleHome || !options.simulatorCache) throw Error('Jvm requires GradleHome (8.13) and SimulatorCache. This entry does not download build tools or resources.');

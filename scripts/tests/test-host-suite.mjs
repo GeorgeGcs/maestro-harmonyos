@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { groupsFor, nodeVersionAllowed, tapCounts, acceptableStep, externalTemp, plans, runStep, preflight, platformExclusionsFor } from '../host-suite/suite.mjs';
+import { groupsFor, nodeVersionAllowed, tapCounts, acceptableStep, externalTemp, plans, runStep, preflight, platformExclusionsFor, scriptDistributions } from '../host-suite/suite.mjs';
 
 test('default scope covers explicit host groups without opting in to an editor', () => {
   assert.deepEqual(groupsFor(), ['Jvm', 'Agent', 'Recovery', 'Scripts', 'Schemas', 'VSCode']);
@@ -61,6 +62,32 @@ test('CI fixture state must be outside the checkout, including mixed-case paths'
   assert.throws(() => externalTemp(project, path.join(project.toUpperCase(), 'state')));
   assert.equal(externalTemp(project, path.resolve('fixture-checkout-sibling')), path.resolve('fixture-checkout-sibling'));
 });
+test('Scripts checks the local parser and keeps the requested shard CLI even as a standalone group', async t => {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'scripts-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const local = path.join(dir, '.upstream/maestro/maestro-cli/build/install/maestro');
+  const other = path.join(dir, 'selected');
+  async function jars(dest) {
+    await fs.mkdir(path.join(dest, 'lib'), { recursive: true });
+    for (const name of ['maestro-client', 'maestro-cli']) await fs.writeFile(path.join(dest, 'lib', name + '.jar'), '');
+  }
+  await jars(other);
+  await assert.rejects(scriptDistributions(dir, other), /:maestro-cli:installDist/);
+  await jars(local);
+  assert.deepEqual(await scriptDistributions(dir), { staticCli: local, cli: local });
+  assert.deepEqual(await scriptDistributions(dir, other), { staticCli: local, cli: other });
+  const command = path.join(other, 'lib', 'maestro-cli.jar');
+  await fs.rename(command, path.join(other, 'lib', 'maestro-cli-sources.jar'));
+  await assert.rejects(scriptDistributions(dir, other), /CliDirectory.+maestro-cli/);
+  await fs.writeFile(path.join(other, 'lib', 'maestro-cli-2.14.0.jar'), '');
+  assert.equal((await scriptDistributions(dir, other)).cli, other);
+  await fs.writeFile(command, '');
+  await assert.rejects(scriptDistributions(dir, other), /CliDirectory.+maestro-cli/);
+  await fs.unlink(command);
+  await fs.unlink(path.join(other, 'lib', 'maestro-client.jar'));
+  await assert.rejects(scriptDistributions(dir, other), /CliDirectory.+maestro-client/);
+});
+
 test('required Java and distribution are checked before tests can silently skip', { skip: process.platform !== 'win32' }, async () => {
   const powershell = process.env.CI_TEST_POWERSHELL ?? execFileSync('where.exe', ['pwsh.exe'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/)[0];
   await assert.rejects(preflight({ project: process.cwd(), powershell, groups: ['Recovery'] }), /JavaHome/);
