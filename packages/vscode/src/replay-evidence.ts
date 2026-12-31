@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { object } from './protocol';
+import { failureScene, FailureScene } from './failure-scene';
 
 export interface ReplayFailure {
   artifactsDir: string;
@@ -26,6 +27,7 @@ export interface ReplayStepEvidence {
   elementWaits?: ElementWait[];
   transportNotes?: string[];
   faultSummaries?: string[];
+  scene?: FailureScene;
 }
 
 export function replayFileHash(bytes: Buffer): string {
@@ -109,7 +111,7 @@ export async function record(root: string, name: string, kind: string) {
       doc.schemaVersion === 1 && doc.kind === kind && object(doc.data)) return doc.data;
 }
 
-export async function replayEvidence(failure: ReplayFailure, stepId?: string, includeFlowFaults = stepId === undefined): Promise<ReplayStepEvidence> {
+export async function replayEvidence(failure: ReplayFailure, stepId?: string, includeFlowFaults = stepId === undefined, review = false): Promise<ReplayStepEvidence> {
   const links: ReplayEvidenceLink[] = [];
   const details: ReplayStepEvidence = { links };
   const consoleLog = await localFile(failure.artifactsDir, 'cli.log');
@@ -213,6 +215,14 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       const line = yaml.toString('utf8').slice(0, step.sourceOffset).split(/\r\n?|\n/).length;
       const label = step.outcome === 'Failed' ? '跳到失败 YAML' : '跳到执行 YAML';
       links.unshift({ label: `${label}（第 ${line} 行）`, file: source, offset: step.sourceOffset, sha256: step.sourceSha256 });
+      if (review && step.outcome === 'Failed') {
+        details.scene = await failureScene(result, index.entries, events, step, yaml.toString('utf8'), async (relative, hash) => {
+          const file = await localFile(root, relative);
+          if (!file) return;
+          const bytes = await boundedRead(file, 4 * 1024 * 1024);
+          if (replayFileHash(bytes) === hash) return bytes;
+        }).catch(() => undefined);
+      }
       break;
     }
     const channels = links.filter(link => path.basename(link.file) === `transport-${target}.log`);

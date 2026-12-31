@@ -9,7 +9,8 @@ import type { workbenchPage } from '../src/workbench-page';
 const driver = String.raw`
 const create = window.createWorkbench;
 window.createWorkbench = send => {
-  const app = create(send);
+  let sends = 0;
+  const app = create((...request) => { ++sends; return send(...request); });
   const $ = selector => document.querySelector(selector);
   const text = selector => $(selector)?.textContent || '';
   let phase = 'open';
@@ -86,6 +87,19 @@ window.createWorkbench = send => {
     if (!text('#evidenceHeading').includes('第 4 步') || text('#reportCount') !== '4 / 4') throw Error('Report numbering differs');
     if (!text('#stepDetails').includes('extendedWaitUntil')) throw Error('Expected the YAML command name');
     mark('failed line 8, screenshot and release');
+    if ($('#reviewFailure').hidden) throw Error('Failure scene missing');
+    const before = sends;
+    click('#reviewFailure');
+    await wait('read-only frames', () => !$('#failureScene').hidden &&
+      Array.from(document.querySelectorAll('#sceneFrames img')).length === 2 && Array.from(document.querySelectorAll('#sceneFrames img')).every(image => image.naturalWidth > 0));
+    if (!text('#sceneSummary').includes('第 8 行') || !text('#sceneFrames').includes('匹配 0 项') ||
+        !text('#sceneFacts').includes('条件未满足') || !text('#sceneFacts').includes('YAML 设置 1800 ms') ||
+        !text('#sceneFacts').includes('失败信息') || !$('#debugFailure').hidden) throw Error('Incorrect failure scene');
+    click('#closeScene');
+    if (!$('#failureScene').hidden || $('#reportSteps').hidden || sends !== before || !text('#cleanup').includes('已释放')) {
+      throw Error('Read-only inspection changed the run or contacted the host');
+    }
+    mark('read-only failure, two verified images and wait, no host request');
     if ($('#debugFailure').hidden || $('#failureEntry').hidden) throw Error('Cannot debug this failure: ' + text('#failureBlocked'));
     click('#debugFailure');
     if ($('#failureConfirm').hidden || !text('#failurePrompt').includes('第 8 行')) throw Error('Missing restart confirmation');

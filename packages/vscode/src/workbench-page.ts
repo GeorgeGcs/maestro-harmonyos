@@ -147,6 +147,12 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
   <div id="sourceTabs" class="mh-file" data-on="debug"></div>
   <div id="reportFile" class="mh-heading" data-on="report"></div>
   <div data-on="report" class="report-scroll">
+    <section id="failureScene" class="mh-scene" aria-label="只读失败现场" hidden>
+      <div class="mh-row"><strong>失败现场 · 只读</strong><button id="closeScene">返回步骤列表</button></div>
+      <p id="sceneSummary"></p>
+      <div id="sceneFrames"></div>
+      <ol id="sceneFacts"></ol>
+    </section>
     <div id="reportSteps" class="mh-report" aria-label="步骤耗时"></div>
     ${band('file','对应源码','<small id="sourceLine"></small>')}
     <div id="reportCode" class="mh-codebox"></div>
@@ -237,6 +243,7 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
     <div id="stepDetails" class="mh-read"></div>
     <div id="stepEvidence" hidden aria-labelledby="evidenceHeading">
       <div id="failureEntry" class="mh-hint" hidden>
+        <button id="reviewFailure" aria-controls="failureScene" aria-expanded="false">查看失败现场</button>
         <button id="debugFailure" class="mh-primary" aria-controls="failureConfirm" aria-expanded="false">调试到失败步骤</button>
         <p id="failureBlocked" hidden></p>
         <div id="failureConfirm" hidden><p id="failurePrompt"></p>

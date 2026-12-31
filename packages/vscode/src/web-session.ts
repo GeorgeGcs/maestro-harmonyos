@@ -231,7 +231,7 @@ export class WebSession implements LocalClient {
       () => this.render(), () => {}, () => this.visible && !this.closed, driver);
     run.previewEnabled = debug;
     ++this.revision;
-    this.send({type:'clearEvidence'});
+    this.send({type:'clearEvidence',request:this.revision});
     this.completion = run.execute(verify);
   }
 

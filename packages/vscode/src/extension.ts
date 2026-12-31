@@ -872,7 +872,7 @@ class Recorder implements vscode.Disposable {
   private clearEvidence(): void {
     ++this.evidenceRequest;
     this.evidenceLinks = [];
-    void this.panel?.webview.postMessage({ type: 'clearEvidence' });
+    void this.panel?.webview.postMessage({ type: 'clearEvidence', request: this.evidenceRequest });
   }
   async calibrate(): Promise<void> {
     await pickCalibration(this.context, uri => this.settings(uri));

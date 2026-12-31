@@ -61,6 +61,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     for (const button of panes) button.setAttribute('aria-pressed', String(button.dataset.pane === next));
   }
   function switchTo(next, automatic = false) {
+    if (next !== 'report' && reviewing) closeReview();
     mode = root.dataset.mode = next;
     for (const button of root.querySelectorAll('nav button')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
     pane(mode === 'record' ? 'screen' : 'editor');
@@ -72,14 +73,108 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   on('closeNotice', () => show('notice',false));
   on('undo', () => send('undo'));
   on('debugFile', () => send('debugFile'));
-  let confirmStep;
+  let confirmStep, reviewing, evidenceRevision = 0;
+  function sceneOpen() {
+    return !!reviewing && mode === 'report' && !state.busy && !state.run?.active &&
+      reviewing.id === state.run?.id && reviewing === evidence && reviewing.stepId === stepId;
+  }
+  function closeReview() {
+    reviewing = undefined;
+    show('failureScene',false);
+    show('reportSteps',true);
+    byId('sceneFrames').replaceChildren();
+    byId('sceneFacts').replaceChildren();
+    text('sceneSummary','');
+    byId('reviewFailure').setAttribute('aria-expanded','false');
+  }
+  function reviewToggle() {
+    const current = state.run;
+    if (sceneOpen()) {
+      closeReview();
+      failureAction();
+      byId('reviewFailure').focus();
+      return;
+    }
+    if (!current || current.active || state.busy || !evidence?.scene || current.id !== evidence.id ||
+        stepId !== current.failure || evidence.stepId !== stepId) return;
+    reviewing = evidence;
+    failureAction();
+    renderScene(evidence);
+    pane('editor');
+    byId('closeScene').focus();
+    byId('failureScene').parentElement.scrollTop = 0;
+  }
+  on('reviewFailure',reviewToggle);
+  on('closeScene',reviewToggle);
+
+  // Read the verified report already on this page. No session or device action is sent.
+  function renderScene(data) {
+    const { previous, failed, field, timeoutMs } = data.scene;
+    const frame = (title, sample, src) => {
+      const card = node('figure');
+      card.append(node('figcaption','',title));
+      if (src && sample?.shotAt !== undefined) {
+        const image = node('img');
+        image.src = src;
+        image.alt = title + '截图';
+        card.append(image);
+      } else card.append(node('div','mh-missing',sample?.unverified?'附件未通过核验':'没有这张截图'));
+      const clock = time => new Date(time).toISOString().slice(11,23)+' UTC';
+      if (src && sample?.shotAt !== undefined) card.append(node('small','','截图 '+clock(sample.shotAt)));
+      const tree = sample?.layout;
+      if (tree) {
+        card.append(node('small','','布局 '+clock(sample.layoutAt)));
+        card.append(node('p','',tree.width+' × '+tree.height+' · '+tree.nodes+' 个节点'));
+        if (tree.matches !== undefined) card.append(node('b','','匹配 '+tree.matches+' 项'));
+        if (tree.area) card.append(node('code','','选区 ['+tree.area.slice(0,2)+']['+tree.area.slice(2)+']'));
+        if (tree.keyboard) card.append(node('small','','布局中有键盘节点'));
+      } else card.append(node('small','','无可核验布局'));
+      return card;
+    };
+    const prior = previous?.sequence === failed.sequence ? '本步执行前' :
+      previous ? '较早的步骤 · 序号 '+previous.sequence : '执行前';
+    const image = data.images?.find(item => item.label === '步骤截图（失败时）');
+    byId('sceneFrames').replaceChildren(frame(prior,previous,previous?.image),frame('失败时',failed,image?.image));
+    const facts = [];
+    if (data.reason) facts.push('失败信息　' + data.reason);
+    if (previous?.shotAt !== undefined && failed.shotAt !== undefined && image) {
+      facts.push('两张截图相差 '+seconds(failed.shotAt - previous.shotAt)+'，期间可能还有其他动作。');
+    }
+    const a = previous?.layout?.matches, b = failed.layout?.matches;
+    if (field && (a !== undefined || b !== undefined)) {
+      const criterion = field === 'text' ? '文字' : '控件 ID';
+      facts.push((a !== undefined && b !== undefined ? '匹配项从 '+a+' 个变为 '+b+' 个。' : '')+
+        '按本步'+criterion+'在保存的布局中离线核对，实际查找以运行日志为准。');
+    } else if (previous?.layout || failed.layout) {
+      facts.push('当前选择器无法在已有布局中可靠复核，未计算匹配数量。');
+    }
+    for (const wait of data.elementWaits || []) {
+      facts.push('等待目标'+(wait.condition === 'visible'?'出现':'消失')+' '+wait.elapsedMs+' ms'+
+        (wait.satisfied?'，条件已满足。':'，条件未满足。')+
+        (timeoutMs !== undefined ? 'YAML 设置 '+timeoutMs+' ms，' : '')+'查询开始时的预算为 '+wait.budgetMs+' ms。');
+      if (timeoutMs > wait.budgetMs) facts.push('Maestro 按距上次交互的耗时扣减等待预算。');
+      if (wait.elapsedMs > wait.budgetMs) facts.push('预算用尽时，已经开始的查询仍可能需要时间才能返回。');
+    }
+    if (previous?.unverified || failed.unverified) facts.push('部分附件缺失、归属不明或校验失败，已省略。');
+    if (data.transportNotes?.length) facts.push(...data.transportNotes);
+    byId('sceneFacts').replaceChildren(...facts.map(fact => node('li','',fact)));
+    text('sceneSummary',[data.stepLabel, data.file, data.code ? '第 '+data.code.line+' 行' : '',
+      Number.isFinite(data.elapsedMs) ? seconds(data.elapsedMs) : ''].filter(Boolean).join(' · ')+'。仅查看本次执行记录，不会重放。');
+    show('failureScene',true);
+    show('reportSteps',false);
+    byId('reviewFailure').setAttribute('aria-expanded','true');
+  }
   function failureAction(expand = false) {
     const run = state.run;
     const target = run?.failure === stepId && run?.id === evidence?.id && evidence?.stepId === stepId && evidence?.failureDebug;
-    const enabled = target?.line && run?.release && !state.busy && !run.active;
+    const open = sceneOpen();
+    const enabled = !open && target?.line && run?.release && !state.busy && !run.active;
     confirmStep = enabled && expand ? { runId:run.id, stepId } : undefined;
     show('failureEntry',!!target);
-    show('debugFailure',!!target?.line);
+    show('reviewFailure',!!target && !!evidence?.scene);
+    text('reviewFailure',open ? '返回步骤列表' : '查看失败现场');
+    disabled('reviewFailure',state.busy || run?.active);
+    show('debugFailure',!open && !!target?.line);
     disabled('debugFailure',!enabled);
     byId('debugFailure').setAttribute('aria-expanded',String(!!confirmStep));
     show('failureBlocked',!!target?.reason);
@@ -329,6 +424,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   }
   function loadDetail(step) {
     if (!step || state.busy || state.run?.active || requested === step.id) return;
+    if (reviewing) closeReview();
     evidence = confirmStep = undefined;
     stepId = requested = step.id;
     lastList = undefined;
@@ -342,6 +438,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     }
     const item = steps.find(s => s.id === stepId);
     const data = evidence?.stepId === stepId ? evidence : undefined;
+    if (reviewing && !sceneOpen()) closeReview();
     const key = JSON.stringify([r?.id,r?.status,steps,stepId,requested,data?.request,state.busy]);
     if (lastList === key) return;
     lastList = key;
@@ -493,9 +590,23 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         changing = false; requested = undefined;
         notice(message.message); toolbar();
       } else if (message.type === 'clearEvidence') {
-        evidence = requested = stepId = undefined;
+        if (Number.isSafeInteger(message.request)) {
+          if (message.request <= evidenceRevision) return;
+          evidenceRevision = message.request;
+        }
+        if (reviewing) closeReview();
+        evidence = requested = stepId = confirmStep = lastList = undefined;
+        show('failureEntry',false);
+        show('stepEvidence',false);
+        show('failureConfirm',false);
+        byId('stepFrame').removeAttribute('src');
+        byId('photoOptions').replaceChildren();
       } else if (message.type === 'stepEvidence' && message.id === runId) {
         if (requested && requested !== message.stepId) return;
+        if (Number.isSafeInteger(message.request)) {
+          if (message.request <= evidenceRevision) return;
+          evidenceRevision = message.request;
+        }
         evidence = message; requested = undefined; stepId = message.stepId;
         if (mode !== 'report') switchTo('report',true);
         lastList = undefined; display();

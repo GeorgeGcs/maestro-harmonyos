@@ -144,7 +144,8 @@ export async function stepDetail(failure: ReplayFailure, run: InteractiveRun | u
   const rows = reportSteps(run?.progress.steps ?? []);
   const index = rows.findIndex(step => step.id === target);
   const selected = rows[index];
-  const { links, reason, ...details } = await replayEvidence(failure, target, stepId === undefined);
+  const review = run?.status === '失败' && !run.active && target === run.failure;
+  const { links, reason, ...details } = await replayEvidence(failure, target, stepId === undefined, review);
   const yaml = links.find(link => link.offset !== undefined);
   const log = links.find(link => link.label.startsWith('日志')) ?? links.find(link => link.label === '回放控制台日志');
   const [bytes, previews, logPreview] = await Promise.all([

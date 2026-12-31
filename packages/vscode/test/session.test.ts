@@ -173,3 +173,59 @@ test('stopping discovery keeps competing actions out and reports unconfirmed shu
   assert.match(session.state.message, /关闭未确认/);
   assert.deepEqual(next.calls, []);
 });
+
+// Exhaust all legal positions of the old receipt relative to a stopped session,
+// a different device, and a new replay. The case label is the reproduction.
+for (const delivery of ['closing','closed','connected','replaying','done'] as const) {
+  for (const error of [false, true]) {
+    test(`old ${error ? 'error' : 'receipt'} while ${delivery} cannot change the new run`, async () => {
+      const late: unknown[] = [];
+      const session = new RecorderSession(() => {}, reason => late.push(reason));
+      const old = new FakeTransport();
+      await session.connect(old,connection);
+      let resolve!: (result: unknown) => void;
+      let reject!: (error: Error) => void;
+      const original = old.request.bind(old);
+      old.request = name => name === 'action' ? new Promise((ok,bad) => { resolve = ok; reject = bad; }) : original(name);
+      const pending = assert.rejects(session.action({type:'back'}), /停止/);
+      const problem = new Error('previous device error');
+      const deliver = async (point: typeof delivery) => {
+        if (point !== delivery) return;
+        if (error) reject(problem);
+        else resolve({ yaml:'- back', artifactsDir:'old' });
+        await pending;
+      };
+      const stop = session.stop();
+      assert.equal(session.stop(),stop);
+      await deliver('closing');
+      await stop;
+      assert.equal(old.calls.filter(method => method === 'dispose').length,1);
+      await deliver('closed');
+      const current = new FakeTransport();
+      const next = { ...connection, deviceId:'next-device', artifactsDir:'next' };
+      const request = current.request.bind(current);
+      current.request = async name => name === 'connect' ? {deviceId:next.deviceId,appId:next.appId} : request(name);
+      await session.connect(current,next);
+      await deliver('connected');
+      assert.equal(session.state.connected,true);
+      assert.deepEqual(session.state.steps,[]);
+      await session.action({type:'back'});
+      let runs = 0;
+      await session.replay(async (config,yaml) => {
+        ++runs;
+        assert.equal(config.deviceId,next.deviceId);
+        assert.equal(yaml.match(/- back/g)?.length,1);
+        await deliver('replaying');
+        await assert.rejects(session.replay(async () => { throw new Error('unexpected duplicate'); }),/等待/);
+        return {exitCode:1,artifactsDir:'latest'};
+      });
+      await deliver('done');
+      assert.equal(runs,1);
+      assert.equal(session.state.artifactsDir,'latest');
+      assert.equal(session.state.replayFailure?.artifactsDir,'latest');
+      assert.equal(session.state.busy,false);
+      assert.deepEqual(session.state.steps,['- back']);
+      assert.deepEqual(late,error ? [problem] : []);
+    });
+  }
+}

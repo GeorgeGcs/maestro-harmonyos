@@ -120,6 +120,17 @@ html[data-host=vscode] [data-web],html[data-host=web] [data-vscode],
 #mh-workbench .mh-hint b{display:flex;align-items:center;gap:6px;color:var(--mh-paint)}
 #mh-workbench .mh-hint p{margin:9px 0 12px;font-size:13px;line-height:1.65}
 #mh-workbench #failureEntry{overflow-wrap:anywhere;border-inline-start:3px solid var(--mh-paint)}
+#mh-workbench #failureEntry>button{margin:2px 4px 2px 0}
+#mh-workbench .mh-scene{margin:14px 16px;overflow-wrap:anywhere}
+#mh-workbench .mh-scene>.mh-row{justify-content:space-between;flex-wrap:wrap}
+#mh-workbench .mh-scene p,#mh-workbench .mh-scene li{font-size:13px;line-height:1.6;margin:6px 0}
+#mh-workbench #sceneFrames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px;margin-block:14px}
+#mh-workbench .mh-scene figure{display:grid;align-content:start;gap:5px;background:var(--mh-active);border-radius:var(--mh-round);padding:10px;margin:0;min-width:0}
+#mh-workbench .mh-scene figcaption{font-weight:600}
+#mh-workbench .mh-scene img,#mh-workbench .mh-missing{width:100%;height:clamp(115px,22vh,245px);object-fit:contain;border-radius:4px;background:var(--vscode-editor-background)}
+#mh-workbench .mh-missing{display:grid;place-items:center;color:var(--mh-ink);font-size:13px}
+#mh-workbench .mh-scene code{font-size:12px;white-space:normal}
+#mh-workbench .mh-scene ol{padding-inline-start:20px}
 #mh-workbench #failureEntry p{margin-block:8px 0}
 #mh-workbench #failureEntry .mh-row{margin-top:10px;flex-wrap:wrap}
 #mh-workbench .mh-hint.is-bad{background:var(--mh-alert)}
