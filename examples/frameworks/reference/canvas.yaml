@@ -1,0 +1,14 @@
+appId: ${BUNDLE_ID}
+name: canvas-pixels-and-identifiers
+---
+- launchApp
+- assertVisible: "自绘控件对照"
+- assertVisible: "计数 0"
+- takeScreenshot: canvas-start
+# The upper label is painted, so a negative selector alone cannot establish that it is on screen.
+- assertNotVisible: "仅绘制的按钮"
+- tapOn:
+    id: 'canvas\.add'
+    retryTapIfNoChange: false
+- assertVisible: "计数 1"
+- takeScreenshot: canvas-clicked

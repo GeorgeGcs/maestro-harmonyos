@@ -14,6 +14,14 @@
 
 引用上游代码时保留其 Apache-2.0 许可证、原版权头和适用的 NOTICE。之后新增依赖时补充名称、版本、来源、许可证和使用范围。本文件不表示依赖已经安装或测试。
 
+## 三方框架的测试页面
+
+[跨框架示例](examples/frameworks/README.md)提供测试页面、配置和 Flow。开发者在自己的工程内准备框架与运行时。依赖及其许可随各框架和工具链提供，仓库没有打包这些宿主、原生库或 SDK。
+
+- [uni-app 鸿蒙宿主](examples/frameworks/uni-app/README.md)使用 Vue 3 与 DCloud 的鸿蒙运行时。
+- [Kuikly](examples/frameworks/kuikly/README.md)使用 KuiklyUI 的自定义组件接口，示例单独实现了计数器和宿主标签。
+- [Taro React](examples/frameworks/taro/README.md)的依赖版本列在[样例配置](examples/frameworks/taro/package.json)，构建目标为 Harmony C-API。
+
 ## VSCode 扩展开发工具
 
 扩展通过 VS Code 和本机 Java CLI 执行 Flow。VSIX 随附 YAML 解析器、PNG 解码器及各自的许可证。运行与开发依赖均固定在 `packages/vscode/package-lock.json`。

@@ -90,7 +90,9 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 **逐步调试**　使用配套的 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
 
-**从失败步骤开始排查**　选中失败的断言，点「调试到失败步骤」。确认后，工作台在原设备从头运行这个入口，在原先失败的那一次断言执行前暂停。先前的点击、输入会再次执行。若脚本变了，先保存并重新运行。[复现一次第 8 行的断言失败](docs/workbench.md#对照失败现场)
+**只读回看失败现场**　当前源码版在「执行报告」里增加了「查看失败现场」。可以对照同一次尝试的截图、布局、匹配数量和等待耗时。只读取已有记录，不会重新点击或提交数据。
+
+**重现断言失败**　选中失败的断言，点「调试到失败步骤」。确认后，工作台在原设备从头运行这个入口，在原先失败的那一次断言执行前暂停。先前的点击、输入会再次执行。若脚本变了，先保存并重新运行。[复现一次第 8 行的断言失败](docs/workbench.md#对照失败现场)
 
 **录制时推荐断言**　从列表点进详情，面板会根据新出现的控件[建议一条可见断言](packages/vscode/README.md#录制时检查页面变化)。确认后才执行并记录。手指录制可选把断言写成注释。相邻的相同操作也可写成 `repeat`，保留实际次数。
 
@@ -110,8 +112,11 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 | Flutter | 先看语义节点是否进入系统树 | [计数器](examples/frameworks/README.md#flutter-的语义标识和系统控件-id)的源代码 ID 没有出现在系统树里，改按唯一文字回放通过。手机上也曾用文字切换 My BMW 的「车型」和「热点」 |
 | React Native for OpenHarmony | 同名按钮可用唯一 ID 区分 | [两个按钮文字相同](examples/frameworks/README.md#rnoh-的-id-和文字)，`counter.add` 只命中一个，切换文案后仍能找到 |
 | ArkWeb 和 uni-app H5 | 系统节点可用文字或 ID。使用 `css:` 前需开启网页调试、转发端口并核对目标 WebView | [双 WebView](examples/arkweb-probe/README.md) 和[在独立 ArkWeb 宿主加载的 uni-app H5](examples/frameworks/web/README.md) |
+| uni-app 鸿蒙宿主 | 按系统返回的可见文字和输入提示定位 | [Vue 3 双页样例](examples/frameworks/uni-app/README.md)在 API 22 模拟器横竖屏完成计数、详情输入、返回并核对原页面状态 |
 | uni-app x | 先在系统树中查找源码 ID，未命中再看文字或输入提示 | [鸿蒙 VDOM 样例](examples/frameworks/uni-app-x/README.md)中，10 个源码 ID 都没有进入系统树。在 API 22 模拟器上，按文字计数、切换文案、检查禁用前后结果和输入保存均通过 |
-| Canvas、自绘控件 | 没有可读节点时可按相对坐标操作，用页面变化或截图验证 | [限定区域、选择基准和比较差异](examples/visual-regression/README.md) |
+| Taro React | 在系统树里核对目标 ID 和按钮文字 | [C-API 宿主](examples/frameworks/taro/README.md)切换文案后仍能按 ID 点击。横屏测试包修正了启动时的布局初始化 |
+| Kuikly | 先确认渲染结果是否露出文字和 ID | [Kotlin 页面和宿主对照](examples/frameworks/kuikly/README.md)中，自带文本组件的 `testTag` 未出现在系统树里。由宿主渲染 ArkUI 文本后，文字和 ID 两条用例均通过 |
+| Canvas、自绘控件 | 优先给可操作区域增加 ID，配合业务结果断言 | [自绘对照页](examples/frameworks/README.md#自绘文字和可点击区域)重现了截图可见、文字无法匹配的情况。也可以[比较指定区域的画面](examples/visual-regression/README.md) |
 
 ## 从运行报告定位问题
 

@@ -1,0 +1,43 @@
+appId: ${BUNDLE_ID}
+name: uni-harmony-open-input-return
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 增加一次
+    timeout: 10000
+- assertVisible: 计数 0
+- tapOn:
+    text: 增加一次
+    retryTapIfNoChange: false
+- assertVisible: 计数 1
+- scrollUntilVisible:
+    element:
+      text: 填写编号
+    direction: DOWN
+    timeout: 12000
+- tapOn:
+    text: 填写编号
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: 上页计数 1
+    timeout: 7000
+- assertVisible: 核对输入
+- tapOn:
+    text: 输入测试编号
+    retryTapIfNoChange: false
+- inputText: Sample42
+- hideKeyboard
+- assertVisible: 当前编号 Sample42
+- takeScreenshot: uni-detail
+- tapOn:
+    text: 回到计数器
+    retryTapIfNoChange: false
+- scrollUntilVisible:
+    element:
+      text: 计数 1
+    direction: UP
+    timeout: 12000
+- assertVisible: 增加一次
+- assertVisible: 计数 1
+- assertNotVisible: 核对输入
+- takeScreenshot: uni-return

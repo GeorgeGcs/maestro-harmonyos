@@ -1,0 +1,38 @@
+appId: ${BUNDLE_ID}
+name: app-only-route-fixture
+---
+- launchApp
+- assertVisible: 本页使用模拟数据
+- assertVisible: 等待模拟点
+- tapOn:
+    id: 'route\.next'
+    retryTapIfNoChange: false
+- assertVisible: 距终点 222 米
+- assertVisible: 尚未到达
+- tapOn:
+    id: 'route\.next'
+    retryTapIfNoChange: false
+- assertVisible: 距终点 111 米
+- assertNotVisible: 已进入到达范围
+- tapOn:
+    id: 'route\.next'
+    retryTapIfNoChange: false
+- assertVisible: 距终点 0 米
+- assertVisible: 已进入到达范围
+- takeScreenshot: route-arrived
+- tapOn:
+    id: 'route\.next'
+    retryTapIfNoChange: false
+- assertVisible: 路线结束
+- assertVisible:
+    id: 'route\.next'
+    enabled: false
+- tapOn:
+    id: 'route\.reset'
+    retryTapIfNoChange: false
+- assertVisible: 等待模拟点
+- assertNotVisible: 路线结束
+- assertVisible:
+    id: 'route\.next'
+    enabled: true
+- takeScreenshot: route-reset

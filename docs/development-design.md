@@ -276,7 +276,9 @@ HDC 进程退出 0 仅表示传输层结果，不能据此确认设备动作成�
 | `addMedia` | 条件支持。限指定格式、文件数量和体积的导入 | HDC 文件传输、图库和 `mediatool` 可用 | API 22 模拟器验证 PNG 导入、回读摘要和同名拒绝 |
 | HAP 安装 | 通过 `harmonyos-prepare-app` 在 Flow 外安装 | 显式设备、包名及 HAP 摘要。同包覆盖需指定 `--replace` | API 22 模拟器核对包名、版本、安装回执和会话释放 |
 | `setPermissions`、`launchApp.permissions` | 通过 `atm perm` 修改单个应用权限 | API 26 及以上，调试签名应用已声明用户授权权限。支持 `allow` 和 `deny` | API 26 手机已执行两条 `setPermissions` 步骤，授权、撤销及会话释放均通过 |
-| `setLocation`、代理、飞行模式、深色模式 | 当前未接入 | 能力取决于系统公开接口 | 待验证 |
+| `setLocation`、`travel` | 不支持系统位置注入 | 测试包可单独提供固定测试点 | [应用内路线](../examples/frameworks/README.md#应用内测试路线)验证了到达、结束和重置，不改变其他应用的位置 |
+| 深色模式读写 | 没有通用实现 | 系统配置、应用资源和具体页面可能不同 | [主题样例](../examples/frameworks/README.md#系统主题和应用主题)核对应用切换与恢复 |
+| 代理、飞行模式 | 当前未接入 | 能力取决于系统公开接口 | 待验证 |
 
 详细条件与适用范围见[使用指南](user-guide.md#当前支持范围)。
 

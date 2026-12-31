@@ -211,7 +211,9 @@ try {
 
 使用 v0.2.5 配套的 CLI 和 VSIX。打开入口 YAML，单击命令行号左侧添加断点，选择 **HarmonyOS: 调试当前 Flow**。默认先停在第一条命令前。F5 继续，F10 单步跳过，F11 进入子 Flow，Shift+F11 返回外层。暂停在下一条命令前生效。默认不显示变量值，确需查看时请在本机用户设置中列出非敏感变量。详见[调试和只读变量](../packages/vscode/README.md#在-vs-code-逐步调试-flow)。
 
-本轮断言失败后，可以从报告点击「调试到失败步骤」。工作台核对入口、依赖和设备释放记录。确认后从头重跑，之前执行过的操作会重复。处理支付、删除或其他有副作用的场景时，使用可重复操作的测试数据。参见[工作台示例](workbench.md#对照失败现场)。
+当前源码版在「执行报告」里提供「查看失败现场」。它读取本次执行已有的附件，展示截图时间差、布局中的匹配数和等待情况，打开和关闭都不操作设备。
+
+要重现断言失败，可以从报告点击「调试到失败步骤」。工作台核对入口、依赖和设备释放记录。确认后从头重跑，之前执行过的操作会重复。处理支付、删除或其他有副作用的场景时，使用可重复操作的测试数据。参见[工作台示例](workbench.md#对照失败现场)。
 
 ### 3. 录制、保存和回放
 
@@ -473,6 +475,7 @@ if ($LASTEXITCODE -ne 0) { throw "请核对安装回执、执行结果及清理�
 | `hideKeyboard` | [v0.1.4](releases/0.1.4.md) 起可用，[v0.1.5](releases/0.1.5.md) 已在 API 22 模拟器通过[收键盘用例](../examples/component-collection/flows/05-hide-keyboard.yaml) | 先启动目标应用。已隐藏时直接返回，未知窗口格式会报错。 |
 | HAP 安装 | 可单独准备应用，也可从 v0.2.4 起[安装后直接运行](#安装后直接运行) | 不在 YAML 中添加 `installApp`。设备需接受 HAP 的签名和分发类型 |
 | `setPermissions`、`launchApp.permissions` | 支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限 |
+| `setLocation`、`travel` | 暂不支持系统定位注入。[固定路线样例](../examples/frameworks/README.md#应用内测试路线)只替换测试应用的数据源 | 不会改变本机定位或其他应用的位置 |
 | `assertDarkMode`、`assertLightMode`、`setDarkMode`、`toggleDarkMode` | 暂不支持。可用[主题对照页](../examples/frameworks/README.md#系统主题和应用主题)验证应用自己的读数 | 应用资源可独立于系统设置，截图亮度也无法区分两者 |
 | `setAirplaneMode`、`toggleAirplaneMode`、`clearKeychain` | 暂不支持 | 不会改写设备网络或用清空应用数据代替清除钥匙串 |
 | 位置及代理设置 | 当前不支持 | 可按测试环境能力在独立准备步骤处理。 |

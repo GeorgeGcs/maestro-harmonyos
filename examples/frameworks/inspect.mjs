@@ -13,7 +13,13 @@ const buttons = { ids: ['testButton', 'disabledExample', 'loadingExample'], labe
 const controls = {
   flutter: { ids: ['counter.keyOnly'], labels: ['加一'] },
   rnoh: { ids: [...rows.ids, 'counter.nativeFallback'], labels: [...rows.labels, '语义计数', '操作说明'] },
-  'uni-app': buttons,
+  'uni-app': {
+    ids: [...buttons.ids, 'counter.toggle', 'counter.detail', 'detail.count', 'detail.code', 'detail.echo', 'detail.back'],
+    labels: [...buttons.labels, '填写编号', '上页计数 1', '输入测试编号', '当前编号 Sample42', '回到计数器'],
+  },
+  kuikly: { ids: [], labels: [] },
+  taro: { ids: [], labels: [] },
+  canvas: { ids: ['canvas.add', 'canvas.count'], labels: ['仅绘制的按钮', '自绘增加一次'] },
   'uni-app-x': {
     ids: [...buttons.ids, 'counter.toggle', 'reference', 'confirmNote', 'savedNote'],
     labels: [...buttons.labels, '填写备注', '保存备注', '已保存 无', '已保存 Maestro22'],
@@ -92,7 +98,7 @@ async function readLayout(file) {
   }
 }
 
-const usage = 'node examples/frameworks/inspect.mjs --sample flutter|rnoh|uni-app|uni-app-x|reference --bundle <bundleName> --layout <before.json> [--after <after.json>]';
+const usage = 'node examples/frameworks/inspect.mjs --sample flutter|rnoh|uni-app|uni-app-x|kuikly|taro|canvas|reference --bundle <bundleName> --layout <before.json> [--after <after.json>]';
 async function main() {
   let values;
   try {

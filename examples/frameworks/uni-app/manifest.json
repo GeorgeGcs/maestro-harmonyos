@@ -1,0 +1,13 @@
+{
+  "name": "Maestro Vue",
+  "appid": "",
+  "description": "离线核对计数、页面返回和输入回显",
+  "versionName": "1.0.0",
+  "versionCode": "1000000",
+  "transformPx": false,
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false },
+  "app-harmony": {
+    "distribute": { "bundleName": "org.harmonypanda.maestro.uni" }
+  }
+}

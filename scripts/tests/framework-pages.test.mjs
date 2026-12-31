@@ -82,13 +82,49 @@ test('sample sources retain their comparison groups and Flows remain bound to a 
     assert.match(template,/id="testButton" :disabled="!ready"/);
     assert.match(template,/id="loadingExample" :loading="true" :disabled="true"/);
   }
-  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','uni-app-x/input','uni-app-x/change-text','uni-app-x/state-text','web/bound-document','web/bound-language']) {
+  for (const file of ['flows/counter-text','flows/counter-id','flows/button-state','flows/list-rebuild','uni-app-x/input','uni-app-x/change-text','uni-app-x/state-text',
+    'uni-app/flows/details','reference/canvas','reference/route','reference/theme','web/bound-document','web/bound-language']) {
     const flow = await get(file+'.yaml');
     assert.match(flow,/^appId: \$\{BUNDLE_ID\}/);
     assert.equal(flow.match(/- tapOn:/g)?.length, flow.match(/retryTapIfNoChange: false/g)?.length);
     assert.doesNotMatch(flow, /point:|clearState|replace:|sleep:/);
     if (file.startsWith('web/')) assert.doesNotMatch(flow, /launchApp/);
   }
+});
+
+test('custom rendering keeps the visible glyphs separate from exposed fields', () => {
+  for (const sample of ['kuikly', 'taro']) {
+    const missing = inspectLayout(screen(node({type:'Custom'})), bundle, sample);
+    assert.equal(missing.ids['counter.add'].nodes, 0);
+    assert.equal(missing.labels['增加一次'].text, 0);
+    const exposed = inspectLayout(screen(node({key:'counter.add'}, [node({text:'增加一次'})])), bundle, sample);
+    assert.equal(exposed.ids['counter.add'].nodes, 1);
+    assert.equal(exposed.labels['增加一次'].text, 1);
+  }
+  const canvas = inspectLayout(screen(node({type:'Canvas'}),
+    node({type:'Canvas',id:'canvas.add',accessibilityText:'自绘增加一次'})), bundle, 'canvas');
+  assert.equal(canvas.labels['仅绘制的按钮'].text, 0);
+  assert.equal(canvas.labels['自绘增加一次'].accessibilityText, 1);
+  assert.equal(canvas.ids['canvas.add'].nodes, 1);
+  const detail = inspectLayout(screen(node({text:'当前编号 Sample42'}),node({text:'hidden-123'})), bundle, 'uni-app');
+  assert.equal(detail.labels['当前编号 Sample42'].text, 1);
+  assert.equal(detail.ids['detail.echo'].nodes, 0);
+  assert.doesNotMatch(JSON.stringify(detail),/hidden-123/);
+});
+
+test('framework probes retain distinct business state and visible-only fallbacks', async () => {
+  const tagged = await get('kuikly/TaggedCounterPage.kt');
+  assert.match(tagged, /viewName\(\) = "CounterLabel"/);
+  assert.match(await get('kuikly/CounterDelegate.ets'), /views\.set\('CounterLabel'/);
+  assert.match(await get('kuikly/CounterPage.kt'), /testTag\("counter\.add"\)/);
+  const details = await get('uni-app/flows/details.yaml');
+  assert.match(details, /inputText: Sample42\n- hideKeyboard\n- assertVisible: 当前编号 Sample42/);
+  assert.match(details, /回到计数器[\s\S]*assertVisible: 计数 1/);
+  assert.doesNotMatch(details, /\bid:|\bcss:/);
+  const appRoute = await get('reference/route.yaml');
+  assert.doesNotMatch(appRoute, /setLocation|travel/);
+  assert.match(appRoute, /222 米[\s\S]*111 米[\s\S]* 0 米[\s\S]*enabled: false[\s\S]*enabled: true/);
+  assert.doesNotMatch(await get('reference/LocationProbe.ets'), /geoLocationManager|@kit\.LocationKit/);
 });
 
 test('uni-app x uses the actual label or input hint when the runtime only exposes numeric keys', async () => {
