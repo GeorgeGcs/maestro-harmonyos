@@ -2,7 +2,7 @@
 
 **用 Maestro YAML 给鸿蒙应用写 UI 回归测试。** 在电脑上运行一条命令，让手机、平板或模拟器打开应用、操作控件、检查页面并保存截图。测试工具装在电脑上，应用无需引入测试 SDK。
 
-[下载 v0.2.5](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.5) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [跑一个 Flow](#跑一个-flow) · [VS Code 录制](#在-vs-code-里录制和回放) · [演示视频](docs/demo.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)
+[下载 v0.2.5](https://github.com/GeorgeGcs/maestro-harmonyos/releases/tag/v0.2.5) · [AtomGit 发行页](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/releases) · [跑一个 Flow](#跑一个-flow) · [主干新增功能](#主干新增功能) · [VS Code 录制](#在-vs-code-里录制和回放) · [演示视频](docs/demo.md) · [鸿测 Agent](https://atomgit.com/HarmonyPandaWorkshop/hongce-agent)
 
 ![两台鸿蒙模拟器并行回放 ComponentCollection，左侧滚动和输入，右侧操作警告弹窗](docs/images/component-collection-parallel.gif)
 
@@ -66,21 +66,23 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 **换成自己的应用**。从[参数化冒烟用例](examples/flows/smoke.yaml)开始。把包名、首页文字、按钮 ID 和点击后的预期文字换成自己的值。要在测试前安装指定 HAP，可用 [CLI 的安装选项](docs/user-guide.md#安装后直接运行)或 [VS Code 的准备 HAP 命令](packages/vscode/README.md#准备-hap-后运行)。
 
+## 主干新增功能
+
+当前发行包仍为 **v0.2.5**。体验以下改动，请从同一份 [`main` 源码构建](docs/build-reproducibility.md) CLI 和 VSIX。
+
+- **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
+- **录制列表操作时**，选中一行，点「跟踪定位」。换序后再刷新，检查同一 ID 还能否唯一命中、点击位置有没有移动。出现第二个同名目标时，先修正选择器再回放。
+- **核对单击和双击时**，用[独立的 ArkUI 示例](examples/command-lab/README.md)观察两个计数。省略 `delay` 的 `doubleTapOn` 会发出一次原生双击。显式指定间隔时按两次点击执行。
+- **排查失败时**，在「执行报告」中点「查看失败现场」，对照同一次尝试的截图、布局、匹配数量和等待耗时。只读取已有记录，不会重新点击或提交数据。
+- **给跨框架页面写用例时**，先看系统能读到什么。[横竖屏实测](docs/progress/2027-01-01-frameworks/README.md)里，Taro 可以凭 ID 再次点到已改名的按钮，uni-app 按文字和输入提示完成跨页回放。Kuikly 样例需要宿主用 ArkUI 渲染标签，系统树里才有对应的 ID。
+
+[74 份示例](docs/progress/2027-01-01-flow-runtime/README.md#仓库里有多少命令能找到用例)用到了 40 个不同的命令名。查某条命令能否直接运行，请看[设备条件和参数限制](docs/flow-check.md#命令和参数速查)。
+
 ## 在 VS Code 里录制和回放
 
 1. 在 VS Code 1.95+ 中选择「从 VSIX 安装」，打开便携包的 `source` 目录。将 `harmonyosRecorder.cliDirectory` 设为解压后包含 `bin` 和 `lib` 的 `cli` 目录。[配置 Java 和 HDC](packages/vscode/README.md#安装与配置)
 2. 在命令面板运行 `HarmonyOS: 打开流程录制`。连接设备，启动应用，在截图或控件树里选中目标。先看匹配数，再选「点击控件」或「断言控件可见」。也可以[直接在设备上做手势](packages/vscode/README.md#在-vs-code-里录制真机触摸)。
 3. 保存 YAML，点击「回放流程」。运行时可以看当前行、子 Flow 和重试记录。失败后点选步骤，跳到对应源码、截图和日志。停止后等设备释放，再重跑失败入口。
-
-### 源码版新增的检查
-
-- **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
-- **录制列表操作时**，选中一行，点「跟踪定位」。换序后再刷新，检查同一 ID 还能否唯一命中、点击位置有没有移动。出现第二个同名目标时，先修正选择器再回放。
-- **核对单击和双击时**，用[独立的 ArkUI 示例](examples/command-lab/README.md)观察两个计数。省略 `delay` 的 `doubleTapOn` 会发出一次原生双击。显式指定间隔时按两次点击执行。
-
-[20 组交替对照与原始计数](docs/progress/2027-01-01-flow-runtime/README.md)中，带拼写错误的文件检查从 3.94 秒降到 1.87 秒，正确文件耗时接近。单模拟器从启动应用到截图的中位数缩短 7.98%，双模拟器跑五条 Flow 的整批中位数缩短 3.21%。单机点击的 P95 增加约 201 毫秒，仍需等待页面稳定。
-
-这些改动需要从当前源码构建配套 CLI 和 VSIX。上方的 v0.2.5 下载包保持原有行为。
 
 ### VS Code 与本地 Web 工作台
 
@@ -89,8 +91,6 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 [用 ComponentCollection 跑一次](docs/workbench.md#在子-flow-里停一次) · [模拟器对照记录](docs/progress/2026-12-30-workbench.md)
 
 **逐步调试**　使用配套的 CLI 和 VSIX。打开入口 YAML，在命令起始行添加断点，执行 [HarmonyOS: 调试当前 Flow](packages/vscode/README.md#在-vs-code-逐步调试-flow)。支持暂停、继续、单步进入子 Flow、跳出和只读变量。[平板断点与取树次数对照](docs/progress/2026-12-30-flow-debug-and-recording.md)
-
-**只读回看失败现场**　当前源码版在「执行报告」里增加了「查看失败现场」。可以对照同一次尝试的截图、布局、匹配数量和等待耗时。只读取已有记录，不会重新点击或提交数据。
 
 **重现断言失败**　选中失败的断言，点「调试到失败步骤」。确认后，工作台在原设备从头运行这个入口，在原先失败的那一次断言执行前暂停。先前的点击、输入会再次执行。若脚本变了，先保存并重新运行。[复现一次第 8 行的断言失败](docs/workbench.md#对照失败现场)
 
@@ -159,6 +159,9 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
+| 1 月 1 日，VS Code 检查 YAML，v0.2.5 与源码版各 20 次 | 把 `text` 写成 `txet` 时，源码版一次调用就能返回行列。中位耗时从 3.94 秒降至 1.87 秒，缩短 **52.62%**。正确文件耗时接近 | [正确与错误文件对照](docs/progress/2027-01-01-flow-runtime/README.md#检查一个-yaml-文件要启动几次-java) |
+| 1 月 1 日，单台 API 22 模拟器，HDC 直连 | v0.2.5 与性能改动提交 `695a26ba` 各 20 次，40 次首跑通过。启动应用至截图的中位耗时从 14.961 秒降至 13.767 秒，缩短 **7.98%**。两次点击合计的 P95 增加约 201 毫秒 | [分步计时和逐次结果](docs/progress/2027-01-01-flow-runtime/README.md) |
+| 1 月 1 日，两台 API 22 模拟器，RPC 并行跑 5 条 Flow | 同一对构建各跑 20 批，200 次用例首跑通过，80 个分片均已释放。整批中位耗时从 61.213 秒降至 59.248 秒，缩短 **3.21%** | [分片耗时和复算方法](docs/progress/2027-01-01-flow-runtime/README.md#两台模拟器并行执行五条-flow) |
 | 12 月 31 日，单台 API 22 模拟器，HDC 直连 | 优化前后各 6 次，全部通过。启动应用至截图的中位耗时从 15.469 秒降至 12.864 秒，缩短 **16.84%**。两次点击合计缩短 **20.41%**，每轮 HDC 调用从 44 次降至 26 次 | [9 步 Flow 和逐步耗时](docs/progress/2026-12-31-release-025/README.md#同机切换页签) |
 | 12 月 31 日，两台 API 22 模拟器，RPC 并行跑 5 条 Flow | 优化前后各 6 批，60 次 Flow 首跑通过，24 个分片全部释放。单批中位耗时从 55.588 秒降至 53.572 秒，缩短 **3.63%**，新版在 6 对中快了 5 对 | [分片计划、逐批结果和复算脚本](docs/progress/2026-12-31-release-025/README.md) |
 | 12 月 30 日优化取树次数，同一台 API 22 模拟器切换页面 | 两个构建各跑两次，均通过并释放设备。每轮读树 14 次降到 9 次，启动应用至截图平均 29.94 秒降到 19.52 秒，耗时缩短 **34.8%** | [9 步 Flow、HDC 直连、逐轮耗时](docs/progress/2026-12-30-flow-debug-and-recording.md#在-deveco-模拟器上计时) |
