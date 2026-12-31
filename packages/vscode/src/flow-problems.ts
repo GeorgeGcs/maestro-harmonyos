@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { FlowDiagnostic } from './flow-check';
+import { diagnosticHint } from './flow-help';
 import { documentFileKey, pathKey } from './file-path';
 
 type Source = { uri: vscode.Uri; issues: FlowDiagnostic[] };
@@ -26,6 +27,10 @@ export class FlowProblems implements vscode.Disposable {
       return;
     }
     const document = vscode.workspace.textDocuments.find(doc => doc.uri.scheme === 'file' && pathKey(doc.uri.fsPath) === key);
+    // The CLI controls severity, location and the original message. An explanation
+    // can only use the saved target already resolved for this set of diagnostics.
+    const hintFor = diagnosticHint(() => document && !document.isDirty && !document.isClosed
+      ? document.getText() : undefined);
     const merged = new Map<string, vscode.Diagnostic>();
     for (const [owner, { uri, issues }] of target.owners) {
       const seen = new Set<string>();
@@ -42,6 +47,9 @@ export class FlowProblems implements vscode.Disposable {
           diagnostic = new vscode.Diagnostic(document?.validateRange(range) ?? range, issue.message, severity);
           diagnostic.source = 'Maestro';
           diagnostic.code = issue.code;
+          const hint = hintFor(issue);
+          if (hint) diagnostic.relatedInformation = [new vscode.DiagnosticRelatedInformation(
+            new vscode.Location(target.uri, diagnostic.range), '鸿蒙参数说明 · ' + hint)];
           merged.set(id, diagnostic);
         } else if (diagnostic.code === 'FLOW_SYNTAX') {
           diagnostic.code = issue.code;

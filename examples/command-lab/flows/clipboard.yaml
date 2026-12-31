@@ -1,0 +1,16 @@
+appId: org.harmonypanda.maestro.commandlab
+name: copy-and-paste
+---
+- launchApp
+- copyTextFrom:
+    id: copy[.]source
+- tapOn:
+    id: paste[.]destination
+    retryTapIfNoChange: false
+- pasteText
+- assertVisible: 收到 Review27
+- setClipboard: Plus9
+- pasteText
+- assertVisible: 收到 Review27Plus9
+- hideKeyboard
+- takeScreenshot: pasted-value

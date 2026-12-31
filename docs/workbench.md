@@ -77,6 +77,12 @@ node "$web" `
 
 ![选中全局方法后预览可见断言](images/workbench-recorder.jpg)
 
+### 切换语言或列表换序后，原来的定位还能用吗？
+
+先在控件树里选中一个有唯一 ID 的目标，点「跟踪定位」，再改变页面并刷新。面板会用同一个选择器核对新画面。`1 → 2` 表示原本唯一的选择器现在匹配两项。`1 → 1` 还要看控件是否可见、可用，中心位置是否被遮挡，以及所在 WebView 是否变化。页面只暴露文本时，切换语言可能让原来的文字匹配不到。
+
+跟踪只读取已有的录制快照。它不会自动改用坐标，也不会把跟踪动作写进 Flow。选中同一位置的业务记录是否正确，仍应由一条断言确认。可用[独立样例](../examples/command-lab/README.md)检查文案、换序、重名和重启。
+
 ## 在子 Flow 里停一次
 
 选 [debug.yaml](../examples/component-collection/workbench/debug.yaml) 作为入口，点「启动调试」。[child.yaml](../examples/component-collection/workbench/child.yaml) 由主文件调用。

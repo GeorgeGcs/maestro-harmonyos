@@ -1,0 +1,11 @@
+.hvigor/
+.preview/
+oh_modules/
+oh-package-lock.json5
+.ohpm/
+*.hap
+*.app
+*.hsp
+*.har
+.cxx/
+.cache/

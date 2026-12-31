@@ -1,0 +1,12 @@
+appId: org.harmonypanda.maestro.commandlab
+name: retry-once
+---
+- launchApp
+- evalScript: ${output.round = 0}
+- retry:
+    maxRetries: 1
+    commands:
+      - runScript: scripts/increment.js
+      - assertTrue: ${output.round == 2}
+- assertTrue: ${output.round == 2}
+- assertVisible: 普通启动

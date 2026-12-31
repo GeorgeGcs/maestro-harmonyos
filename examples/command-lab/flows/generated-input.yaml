@@ -1,0 +1,29 @@
+appId: org.harmonypanda.maestro.commandlab
+name: generated-input
+---
+- launchApp
+- tapOn:
+    id: paste[.]destination
+    retryTapIfNoChange: false
+- inputRandomNumber:
+    length: 5
+- inputText: "|"
+- inputRandomEmail
+- inputText: "|"
+- inputRandomPersonName
+- inputText: "|"
+- inputRandomCityName
+- inputText: "|"
+- inputRandomCountryName
+- inputText: "|"
+- inputRandomColorName
+- inputText: "|"
+- inputRandomText:
+    length: 8
+- action: hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 5000
+# Verify the application's echo, not the current value read from the keyboard.
+- assertVisible:
+    id: paste[.]result
+    text: '^收到 [0-9]+[|][^|@]+@[^|@]+[|][^|]+[|][^|]+[|][^|]+[|][^|]+[|][^|]+$'

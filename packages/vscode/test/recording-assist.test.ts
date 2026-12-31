@@ -89,6 +89,11 @@ class Recorder implements Transport {
         yaml: 'id: ' + JSON.stringify('\\Q' + nodeId + '\\E'), count: this.ambiguous ? 2 : 1,
         unique: !this.ambiguous, matches: [nodeId] }] };
     }
+    if (name === 'watchSelector') {
+      if (params.clear) return { snapshotId: params.snapshotId, cleared: true };
+      return { snapshotId: params.snapshotId, status: 'UNIQUE', count: 1, source: params.selectorSource,
+        labelChanged: false, moved: false };
+    }
     if (name === 'disconnect') return {disconnected:true};
     throw Error('unsupported request');
   }
@@ -213,4 +218,33 @@ test('a swipe or keyboard change is not a new page and does not invoke preview',
     assert.equal(recorder.calls.includes('previewSelector'), false);
     assert.equal(session.state.suggestion, undefined);
   }
+});
+
+test('locator comparison is local to one editor connection, never a recording step or coordinate input', async () => {
+  const transport = new Recorder();
+  const session = new RecorderSession(() => {});
+  const moved: Snapshot = { ...detail, selectorWatchVersion: 1,
+    selectorHealth: { snapshotId: detail.snapshotId, source: 'resource-id', status: 'AMBIGUOUS',
+      count: 2, moved: false, labelChanged: false } };
+  transport.frames = [{ ...home, selectorWatchVersion: 1 }, moved];
+  await session.connect(transport, connection);
+  await session.watchSelector('home', 'open', 'resource-id', false);
+  assert.deepEqual(transport.calls, ['connect', 'snapshot', 'watchSelector']);
+  assert.equal(session.state.snapshot?.selectorHealth?.count, 1);
+  await session.refresh();
+  assert.equal(session.state.snapshot?.selectorHealth?.count, 2);
+  await assert.rejects(session.watchSelector('home', 'open', 'text', false), /刷新/);
+  await assert.rejects(session.watchSelector('detail', 'open', 'text', false), /当前应用/);
+  await session.watchSelector('detail', undefined, undefined, true);
+  assert.equal(session.state.snapshot?.selectorHealth, undefined);
+  assert.deepEqual(transport.calls, ['connect', 'snapshot', 'watchSelector', 'snapshot', 'watchSelector']);
+  assert.deepEqual(session.state.steps, []);
+  assert.deepEqual(transport.actions, []);
+  assert.throws(() => parseSnapshot({ ...moved, selectorWatchVersion: undefined }));
+  for (const bad of [{ count: 1 }, { count: -1 }, { status: 'UNIQUE' }, { snapshotId: 'other' }, { source: 'css' }]) {
+    assert.throws(() => parseSnapshot({ ...moved, selectorHealth: { ...moved.selectorHealth, ...bad } }));
+  }
+  const legacy = new RecorderSession(() => {});
+  await legacy.connect(new Recorder(), connection);
+  await assert.rejects(legacy.watchSelector('home', 'open', 'text', false), /刷新/);
 });

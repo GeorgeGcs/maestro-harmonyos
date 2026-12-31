@@ -149,6 +149,16 @@ export async function run(): Promise<void> {
         assert.equal(diagnostics[0].range.start.line, 0);
       }
     }
+    const denied = path.join(workspace, 'unsupported-launch.yaml');
+    await fs.writeFile(denied, header + '- launchApp:\n    clearKeychain: true\n');
+    const blocked = await vscode.workspace.openTextDocument(denied);
+    await vscode.window.showTextDocument(blocked);
+    await vscode.commands.executeCommand('harmonyosRecorder.checkSyntax');
+    const problem = vscode.languages.getDiagnostics(blocked.uri).find(d => d.source === 'Maestro' && d.code === 'UNSUPPORTED_COMMAND');
+    assert.ok(problem && problem.severity === vscode.DiagnosticSeverity.Error && problem.message.includes('clearKeychain'));
+    assert.ok(problem.relatedInformation?.some(info => info.location.uri.fsPath === blocked.uri.fsPath &&
+      info.location.range.start.line === 2 && info.message.includes('钥匙串')));
+    console.log('PASS: the original platform diagnostic links to an argument hint on the checked document.');
     console.log('PASS: packaged touch recordings with repeat, combined selectors and an opt-in assertion pass CLI syntax checks.');
     console.log('PASS: the editor marks both missing sections and comment-only files and accepts a complete Flow.');
   }
@@ -159,6 +169,22 @@ export async function run(): Promise<void> {
     'vscode.executeCompletionItemProvider', vscode.Uri.file(flow), new vscode.Position(5, 18));
   assert.ok(completion?.items.some(item => item.label === 'SQUARE' && item.detail === 'Maestro'));
   console.log('PASS: VSIX supplies nested selector enum values from the bundled schema.');
+  async function platformSuggestions(filename: string, body: string) {
+    const file = path.join(cases, filename);
+    await fs.writeFile(file, header + body);
+    const doc = await vscode.workspace.openTextDocument(file);
+    const result = await vscode.commands.executeCommand<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider', doc.uri, doc.positionAt(doc.getText().length));
+    return result.items;
+  }
+  const permissions = await platformSuggestions('permission-values.yaml',
+    '- setPermissions:\n    permissions:\n      ohos.permission.CAMERA: a');
+  assert.ok(permissions.some(item => item.label === 'allow' && item.detail?.includes('实验性')));
+  const keys = await platformSuggestions('key-values.yaml', '- pressKey: ');
+  assert.ok(keys.some(item => item.label === 'Back' && item.detail === 'Maestro'));
+  assert.ok(keys.some(item => item.label === 'Lock' && item.detail?.includes('未支持')));
+  console.log('PASS: packaged editor uses the HarmonyOS capability catalog for permission values and keys.');
+
   const hints = path.join(cases, 'command-notes.yaml');
   const contents = header + '- launchApp:\n    permissions:\n      camera: allow\n- tapOn: setPermissions\n- setPer';
   await fs.writeFile(hints, contents);

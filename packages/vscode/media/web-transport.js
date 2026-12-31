@@ -60,7 +60,8 @@ window.createLocalTransport = function () {
           option.disabled = !['available','touchRecovery','legacy'].includes(device.status);
           return option;
         });
-        devices.replaceChildren(new Option(rows.length ? '请选择设备' : '未找到设备',''), ...rows);
+        const label = event.failed ? '设备查询失败，请刷新' : rows.length ? '请选择设备' : '未找到设备';
+        devices.replaceChildren(new Option(label,''), ...rows);
         const selected = rows.find(row => row.value === current) || (!current && rows.length === 1 && rows[0]);
         if (selected) devices.value = selected.value;
         controls();
@@ -76,7 +77,7 @@ window.createLocalTransport = function () {
         return;
       }
       case 'saved': notice('已保存到项目根目录 · ' + event.name); return;
-      case 'notice': listing = false; break;
+      case 'notice': break;
       case 'state':
         state = event;
         if (event.preparing) byId('notice').hidden = true;
@@ -147,7 +148,10 @@ window.createLocalTransport = function () {
   byId('listDevices').onclick = () => {
     listing = true;
     controls();
-    command({type:'listDevices'}).catch(error => { listing = false; controls(); showError(error); });
+    command({type:'listDevices'}).catch(error => {
+      receive({type:'devices',devices:[],failed:true});
+      showError(error);
+    });
   };
   byId('listFiles').onclick = () => command({type:'listFiles'}).catch(showError);
   byId('browserCheck').onclick = () => command({type:'browserCheck',file:files.value}).catch(showError);

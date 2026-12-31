@@ -192,16 +192,19 @@ async function main() {
     const coldStart = !observer;
     observer ??= AgentClient.spawn(java, ['-Dfile.encoding=UTF-8', '-classpath', path.join(library, '*'),
       'maestro.cli.AppKt', '--platform', 'harmonyos', 'harmonyos-bridge'], { env, requestTimeoutMs: 15_000 });
+    const connection = observer;
     try {
       // The first read includes JVM and class-path startup. Keep the normal bound for
       // later reads, in particular the device release checks during teardown.
-      return (await observer.request('agent.preflight', { deviceId, commands: ['tapOn'] },
+      return (await connection.request('agent.preflight', { deviceId, commands: ['tapOn'] },
         { timeoutMs: coldStart ? 30_000 : 15_000 })).data;
     } catch (error) {
-      const broken = observer;
-      observer = undefined;
-      const { problem } = await closeBridge(broken);
-      if (problem) console.error(problem.code + ': ' + problem.message);
+      // Two devices can be awaiting the same observer. Only its first failure owns teardown.
+      if (observer === connection) {
+        observer = undefined;
+        const { problem } = await closeBridge(connection);
+        if (problem) console.error(problem.code + ': ' + problem.message);
+      }
       if (error instanceof RequestTimeoutError) {
         throw new Error('Timed out reading the device lock and RPC listener. Their state is unknown.', { cause: error });
       }
@@ -333,6 +336,36 @@ export async function withPreparedPair(prepare, command) {
   return results[0].value || results[1].value;
 }
 
+function parseDaemons(output) {
+  const rows = output.trim().split(/\r?\n/);
+  if (!/^PID\s+ARGS\s*$/.test(rows[0])) throw new Error('UITest process inventory could not be verified.');
+  return rows.slice(1).map(line => line.trim().match(/^(\d+)\s+(?:\/system\/bin\/)?uitest\s+start-daemon(?:\s+(.*))?$/))
+    .filter(Boolean).map(match => ({ pid: match[1], args: match[2] }));
+}
+
+function startTime(output, pid) {
+  const stat = output.trim().match(/^(\d+) \(.*\) (.*)$/);
+  const started = stat?.[2].split(/\s+/)[19];
+  if (stat?.[1] !== pid || !/^\d+$/.test(started ?? '')) throw new Error('UITest process start time could not be verified.');
+  return started;
+}
+
+// Keep each before/after ownership fence fresh. Only combine ps and stat within a single fence.
+// A missing process after TERM is normal. Never treat a mismatched PID or start time as our daemon.
+export async function ownsDaemon(shell, owned) {
+  if (!owned) return false;
+  if (!/^[1-9]\d{0,9}$/.test(owned.pid) || !/^\d+$/.test(owned.started) || owned.args !== 'singleness') {
+    throw new Error('Invalid UITest process identity.');
+  }
+  const marker = 'MAESTRO_STAT_' + randomUUID();
+  const command = `ps -A -o PID,ARGS && printf '\\n${marker}\\n' && { cat /proc/${owned.pid}/stat 2>/dev/null || :; }`;
+  const parts = (await shell(command)).replaceAll('\r\n', '\n').split('\n' + marker + '\n');
+  if (parts.length !== 2) throw new Error('Incomplete UITest ownership observation.');
+  const rows = parseDaemons(parts[0]);
+  if (!rows.some(row => row.pid === owned.pid && row.args === owned.args)) return false;
+  return startTime(parts[1], owned.pid) === owned.started;
+}
+
 async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, recovery, inspect, phase }, proceed) {
   const preflight = (name = 'releaseCheck') => phase(name, () => observe(deviceId));
 
@@ -347,18 +380,8 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
   const shell = (...args) => hdcOutput(['-t', deviceId, 'shell', ...args]);
   const forwards = async () => (await hdcOutput(['fport', 'ls'])).split(/\r?\n/).map(line => line.trim())
     .filter(line => line.split(/\s+/, 1)[0] === deviceId).sort().join('\n');
-  const daemonRows = async () => {
-    const rows = (await shell('ps', '-A', '-o', 'PID,ARGS')).trim().split(/\r?\n/);
-    if (!/^PID\s+ARGS\s*$/.test(rows[0])) throw new Error('UITest process inventory could not be verified.');
-    return rows.slice(1).map(line => line.trim().match(/^(\d+)\s+(?:\/system\/bin\/)?uitest\s+start-daemon(?:\s+(.*))?$/))
-      .filter(Boolean).map(match => ({ pid: match[1], args: match[2] }));
-  };
-  const identityOf = async pid => {
-    const fields = (await shell('cat', `/proc/${pid}/stat`)).trim().match(/^\d+ \(.*\) (.*)$/)?.[1].split(/\s+/);
-    const started = fields?.[19];
-    if (!/^\d+$/.test(started ?? '')) throw new Error('UITest process start time could not be verified.');
-    return started;
-  };
+  const daemonRows = async () => parseDaemons(await shell('ps', '-A', '-o', 'PID,ARGS'));
+  const identityOf = async pid => startTime(await shell('cat', `/proc/${pid}/stat`), pid);
   const hasListener = async () => {
     const lines = (await shell('cat', '/proc/net/unix')).trim().split(/\r?\n/);
     if (!/^Num\s+RefCount\s+/.test(lines[0])) throw new Error('UITest socket inventory could not be verified.');
@@ -458,8 +481,7 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
     let code = 1;
     let prepared = false;
     const prior = env.MAESTRO_HARMONYOS_LAYOUT_RPC_EMULATORS;
-    const stillOwned = async () => owned && (await daemonRows()).some(row => row.pid === owned.pid && row.args === owned.args)
-      && await identityOf(owned.pid) === owned.started;
+    const stillOwned = () => phase('ownerCheck', () => ownsDaemon(shell, owned));
     async function start() {
       await shell('/system/bin/uitest', 'start-daemon', 'singleness');
       for (let attempt = 0; attempt < 16; attempt++) {
@@ -469,7 +491,7 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
           owned = { ...rows[0], started: await identityOf(rows[0].pid) };
         }
         if (owned && rows[0]?.pid === owned.pid) {
-          const [unix, tcp] = await readInventory([hasListener, hasEmulatorListener]);
+          const [unix, tcp] = await phase('listenerCheck', () => readInventory([hasListener, hasEmulatorListener]));
           if (unix && tcp) throw new Error('The UITest transport is ambiguous.');
           if (unix || tcp) {
             if (!await stillOwned()) throw new Error('UITest daemon changed while preparing the transport.');
@@ -502,7 +524,8 @@ async function withLayoutTarget({ deviceId, sha }, { observe, env, hdc, signal, 
         }
       }
       for (let attempt = 0; ; attempt++) {
-        const [rows, unix, tcp, current] = await readInventory([daemonRows, hasListener, hasEmulatorListener, forwards]);
+        const [rows, unix, tcp, current] = await phase('exitInventory',
+          () => readInventory([daemonRows, hasListener, hasEmulatorListener, forwards]));
         if (!rows.length && !unix && !tcp && current === originalForwards) break;
         if (!stopping || attempt >= 12 || current !== originalForwards ||
             rows.some(row => row.pid !== owned.pid || row.args !== owned.args)) {

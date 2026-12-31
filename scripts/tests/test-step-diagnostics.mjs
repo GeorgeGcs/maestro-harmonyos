@@ -8,6 +8,23 @@ const launch = 'kind=INPUT_TAP hdc=process_started callId=d3cfa0c9-8f29-4334-85c
 const ack = 'input=1 kind=INPUT_TAP receipt=confirmed';
 const fallback = 'layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback';
 
+test('step phase totals are optional and cannot confirm an input or replace a real assertion', () => {
+  const events = summarizeTransport(log(request, 'metrics lookupUs=23 inputUs=456123 confirmUs=3900 settleUs=700400 fallbackUs=300010'), 4);
+  assert.deepEqual(events.phasesUs, { lookup: 23, input: 456123, confirm: 3900, settle: 700400, fallback: 300010 });
+  assert.equal(events.missing, 1);
+  assert.equal(events.confirmed, 0);
+  assert.match(transportNotes(events).join(' '), /回执未确认.*456 ms.*700 ms.*重复相加/);
+  assert.equal(summarizeTransport(log(launch, request, ack)).phasesUs, undefined);
+  const observation = summarizeTransport(log('metrics lookupUs=0 firstTarget=FINAL_AMBIGUOUS'));
+  assert.match(transportNotes(observation).join(' '), /稳定后有多个匹配项.*完整断言/);
+  assert.equal(summarizeTransport(log('metrics screenshotUs=1000000')).phasesUs.screenshot, 1000000);
+  for (const bad of ['lookupUs=-1', 'constructorUs=0', 'inputUs=2 inputUs=3', 'firstTarget=constructor',
+    'firstTarget=__proto__', 'firstTarget=CHANGED firstTarget=SAME', 'inputUs=0 receipt=confirmed']) {
+    assert.equal(summarizeTransport(log('metrics ' + bad)).available, false);
+  }
+  assert.equal(summarizeTransport(log('metrics lookupUs=1', 'metrics lookupUs=2')).available, false);
+});
+
 test('layout fallback confirms a read but never increments the tap counter', () => {
   const counts = summarizeTransport(log(request, launch, ack, fallback,
     'layout=1 hdc=ok route=fallback', 'layout=2 hdc=ok route=direct'), 4);

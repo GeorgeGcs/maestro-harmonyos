@@ -16,7 +16,12 @@ async function main(): Promise<void> {
   await fs.mkdir(path.join(isolated, 'workspace'), { recursive: true });
   await runTests({ vscodeExecutablePath: executable, extensionDevelopmentPath: packaged || root,
     extensionTestsPath: path.join(__dirname, deviceWorkbench ? 'deviceWorkbenchHost.js' : deviceDebug ? 'deviceDebugHost.js' : packaged ? 'packagedExtensionHost.js' : 'extensionHost.js'),
-    extensionTestsEnv: packaged ? { MAESTRO_TEST_PACKAGED_EXTENSION: packaged, MAESTRO_TEST_EXPECT_BUSY: expectBusy ? '1' : '0' } : undefined,
+    extensionTestsEnv: {
+      // The temporary Git repository and its CLI reader must share the same isolated settings.
+      // Electron may drop empty GIT_CONFIG_VALUE_n entries while retaining the parent's count.
+      GIT_CONFIG_COUNT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(isolated, 'empty.gitconfig'),
+      ...(packaged ? { MAESTRO_TEST_PACKAGED_EXTENSION: packaged, MAESTRO_TEST_EXPECT_BUSY: expectBusy ? '1' : '0' } : {}),
+    },
     launchArgs: [path.join(isolated, 'workspace'), '--user-data-dir', path.join(isolated, 'user-data'), '--extensions-dir', path.join(isolated, 'extensions'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-gpu', '--disable-updates'] });
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

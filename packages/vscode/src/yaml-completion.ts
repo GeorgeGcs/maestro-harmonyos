@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { completeFlow, suggestedKey } from './flow-completion';
 import { referenceAt } from './flow-dependencies';
 import { hasFlowHeader } from './yaml-header';
-import { commandHelp, helpAt } from './flow-help';
+import { commandHelp, createFlowHelp } from './flow-help';
 
 export { hasFlowHeader };
 
@@ -66,17 +66,22 @@ export function registerMaestroCompletion(): vscode.Disposable {
         const help = key ? commandHelp(key) : undefined;
         item.detail = help ? `Maestro · HarmonyOS ${help.kind}` : 'Maestro';
         if (help) item.documentation = help.detail;
+        if (completion.slot === 'value') item.sortText = (help?.kind === '未支持' ? '1' : '0') + choice.name;
         return item;
       });
     },
   }, ' ', '-', ':');
+  const helpByDocument = new WeakMap<vscode.TextDocument, { version: number; help: ReturnType<typeof createFlowHelp> }>();
   const hover = vscode.languages.registerHoverProvider(files, {
     provideHover(document, position, token) {
       const word = document.getWordRangeAtPosition(position, /[a-zA-Z]+/);
       if (!word || token.isCancellationRequested) return;
-      const name = document.getText(word);
-      if (!commandHelp(name) && name !== 'permissions') return;
-      const help = helpAt(document.getText(), document.offsetAt(position));
+      let cached = helpByDocument.get(document);
+      if (cached?.version !== document.version) {
+        cached = { version: document.version, help: createFlowHelp(document.getText()) };
+        helpByDocument.set(document, cached);
+      }
+      const help = cached.help.at(document.offsetAt(position));
       if (!help) return;
       const body = new vscode.MarkdownString(`**HarmonyOS · ${help.kind}**\n\n`).appendText(help.detail);
       return new vscode.Hover(body, new vscode.Range(document.positionAt(help.start), document.positionAt(help.end)));

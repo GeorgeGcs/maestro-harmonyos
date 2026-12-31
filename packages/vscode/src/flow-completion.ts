@@ -1,7 +1,8 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify, type YAMLMap } from 'yaml';
 import schema from './flow-command-schema.json';
+import platform from './harmonyos-command-support.json';
 import { hasFlowHeader } from './yaml-header';
-import { launchOption } from './flow-help';
+import { choiceKey, optionKey } from './flow-help';
 
 type Argument = {
   name: string;
@@ -24,6 +25,7 @@ type Match = { slot: Slot; choices: Choice[] };
 export type FlowCompletion = Match & { start: number };
 
 const marker = '__maestro_completion__';
+const permissionName = new RegExp('^(?:' + platform.permission.namePattern + ')$');
 const commands = new Map<string, Command>(schema.commands.map(command => [command.name, command]));
 const commandChoices = schema.commands.map(command => ({
   name: command.name,
@@ -38,7 +40,7 @@ export function completeFlow(source: string, offset: number): FlowCompletion | u
   const prefix = source.slice(lineStart, offset);
   const listItem = /^ *- +([A-Za-z0-9]*)$/.exec(prefix);
   const property = /^ {2,}([A-Za-z0-9]*)$/.exec(prefix);
-  const value = /^ *(?:- +)?[\w-]+:(?: +([\w -]*))?$/.exec(prefix);
+  const value = /^ *(?:- +)?[\w.-]+:(?: +([\w -]*))?$/.exec(prefix);
   const word = listItem?.[1] ?? property?.[1] ?? (value ? value[1] ?? '' : undefined);
   if (word === undefined) return;
 
@@ -112,7 +114,7 @@ function inCommands(node: unknown, offset: number): Match | undefined {
       if (atCursor(pair.key, offset)) return { slot: 'command', choices: commandChoices };
       const command = commands.get(scalar(pair.key) ?? '');
       if (!command) continue;
-      if (atCursor(pair.value, offset)) return valueChoices(command.shorthand?.values);
+      if (atCursor(pair.value, offset)) return valueChoices(command.name, undefined, command.shorthand?.values);
       if (!isMap(pair.value)) continue;
       const fields = commandFields(command, pair.value);
       const rule = command.requiredOneOf;
@@ -138,12 +140,21 @@ function inArguments(node: YAMLMap, fields: Argument[], offset: number, excluded
       return { slot: 'property', choices: fields
         .filter(field => !excluded.includes(field.name) && ![field.name, ...field.aliases ?? []].some(name => node.has(name)))
         .map(field => ({ name: field.name, text: field.name + ': ',
-          ...(owner === 'launchApp' ? { helpKey: launchOption(field.name) } : {}) })) };
+          helpKey: optionKey(owner, field.name) })) };
     }
     const key = scalar(pair.key) ?? '';
     const field = fields.find(candidate => candidate.name === key || candidate.aliases?.includes(key));
     if (!field) continue;
-    if (atCursor(pair.value, offset)) return valueChoices(field.values, field.kind === 'BOOLEAN');
+    if (atCursor(pair.value, offset)) return valueChoices(owner, field.name, field.values, field.kind === 'BOOLEAN');
+    // Only suggest a decision for a single explicit HarmonyOS permission. Do not
+    // turn arbitrary env/arguments maps or another platform's keys into permissions.
+    if ((owner === 'launchApp' || owner === 'setPermissions') && field.name === 'permissions' &&
+        isMap(pair.value) && pair.value.items.length === 1) {
+      const entry = pair.value.items[0];
+      if (permissionName.test(scalar(entry.key) ?? '') && atCursor(entry.value, offset)) {
+        return { slot: 'value', choices: platform.permission.values.map(name => ({ name, text: name, helpKey: 'setPermissions' })) };
+      }
+    }
     if (field.kind === 'SELECTOR' && isMap(pair.value)) {
       const found = inArguments(pair.value, schema.selectorArguments, offset);
       if (found) return found;
@@ -162,8 +173,9 @@ function inArguments(node: YAMLMap, fields: Argument[], offset: number, excluded
   }
 }
 
-function valueChoices(values: readonly string[] = [], boolean = false): Match {
-  return { slot: 'value', choices: boolean
-    ? ['true', 'false'].map(name => ({ name, text: name }))
-    : values.map(name => ({ name, text: stringify(name).trimEnd() })) };
+function valueChoices(owner: string | undefined, property: string | undefined, values: readonly string[] = [], boolean = false): Match {
+  const options = boolean ? ['true', 'false'] : values;
+  return { slot: 'value', choices: options.map(name => ({
+    name, text: boolean ? name : stringify(name).trimEnd(), helpKey: choiceKey(owner, property, name),
+  })) };
 }

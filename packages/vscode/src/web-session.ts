@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { BridgeClient } from './bridge';
 import { queryDeviceChoices, requireSelectable, reserveTouch } from './device-reservation';
 import { DebugSource, FlowDebug } from './flow-debug';
+import { diagnosticHint } from './flow-help';
+import type { FlowCheck } from './flow-check';
 import { InteractiveRun } from './interactive-run';
 import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSettings } from './launcher';
 import { Connection, Transport } from './protocol';
@@ -25,6 +27,21 @@ export interface LocalSettings {
   watches: string[];
 }
 type Message = Record<string, unknown>;
+
+export function describeCheckResult(root: string, result: FlowCheck, checkedSource: (file: string) => string | undefined) {
+  const summary = { passed: '检查通过', blocked: '检查未通过', deferred: '部分条件需要运行时确认' }[result.status];
+  const hintFor = diagnosticHint(checkedSource);
+  const details = result.diagnostics.slice(0, 6).map(d => {
+    const hint = hintFor(d);
+    const rel = path.relative(root, d.file);
+    const file = !rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)
+      ? path.basename(d.file) : rel.split(path.sep).join('/');
+    const line = d.line ? ` 第 ${d.line} 行` + (d.column ? ` 第 ${d.column} 列` : '') : '';
+    return file + line + ' · ' + d.message + (hint ? '\n' + hint : '');
+  });
+  if (result.diagnostics.length > details.length) details.push(`另有 ${result.diagnostics.length - details.length} 项，完整结果可用 CLI 查看。`);
+  return [summary, ...details].join('\n');
+}
 
 function identifier(value: unknown, field: string, optional = false) {
   if (optional && (value === undefined || value === '')) return undefined;
@@ -90,10 +107,19 @@ export class WebSession implements LocalClient {
     this.send({type:'files', ...await this.settings.project.inventory(), selected});
   }
 
-  private devices() {
+  private async devices() {
     if (this.listing) return this.listing;
-    const listing = this.listing = this.discover().finally(() => { this.listing = undefined; });
-    return listing;
+    try {
+      if (this.busy || this.recording.state.connected) throw new Error('查询设备前请先断开当前会话。');
+      this.listing = this.discover();
+      await this.listing;
+    } catch (error) {
+      // Do not leave a stale selectable target, or conflate a failed probe with an empty list.
+      if (!this.closed) this.send({ type: 'devices', devices: [], failed: true });
+      throw error;
+    } finally {
+      this.listing = undefined;
+    }
   }
 
   private async discover() {
@@ -248,6 +274,7 @@ export class WebSession implements LocalClient {
     switch (message.type) {
       case 'connect': return this.connect(message,signal);
       case 'disconnect': return this.disconnect();
+      case 'watchSelector': return session.watchSelector(message.snapshotId, message.nodeId, message.source, message.clear === true);
       case 'refresh': return session.refresh();
       case 'undo': return session.undo();
       case 'clear': this.lastSaved = undefined; return session.clear();
@@ -267,12 +294,12 @@ export class WebSession implements LocalClient {
       }
       case 'debugFailure': case 'debugFile': case 'runFile': case 'replay': case 'rerun': return this.start(message,signal);
       case 'browserCheck': {
-        const {flowPath,verify} = await project.inputs(message.file,true);
+        const {flowPath,verify,checkedSource} = await project.inputs(message.file,true);
         await verify(signal);
         const result = await checkFlowSyntax(this.root,tools,flowPath,signal);
-        const summary = {passed:'检查通过',blocked:'检查未通过',deferred:'部分条件需要运行时确认'}[result.status];
-        this.notice([summary, ...result.diagnostics.slice(0,6).map(d =>
-          path.basename(d.file) + (d.line ? ' 第 ' + d.line + ' 行' : '') + ' · ' + d.message)].join('\n'));
+        await verify(signal);
+        signal.throwIfAborted();
+        this.notice(describeCheckResult(this.root, result, checkedSource));
         return;
       }
       case 'inspectWeb': {
@@ -294,10 +321,9 @@ export class WebSession implements LocalClient {
         this.initialized = true;
         this.send({ type:'settings', appId:this.settings.appId, abilityName:this.settings.abilityName, device:this.settings.device });
         this.render();
-        await this.files();
+        await this.files().catch(error => this.notice(errorMessage(error)));
         return this.devices();
       case 'listDevices':
-        if (this.busy || this.recording.state.connected) throw new Error('查询设备前请先断开当前会话。');
         return this.devices();
       case 'listFiles':
         if (this.busy) throw new Error('请等待当前操作完成。');

@@ -35,7 +35,7 @@ test('the recorder webview binds current controls, sends only the proposal id, a
     acquireVsCodeApi: () => ({ postMessage(msg: unknown) { sent.push(structuredClone(msg)); } }),
   });
   assert.deepEqual(sent.pop(), {type:'ready'});
-  const state = {type:'state', connected:true, stepCount:2, snapshot:{...snapshot,selectorPreviewVersion:1},
+  const state = {type:'state', connected:true, stepCount:2, snapshot:{...snapshot,selectorPreviewVersion:1,selectorWatchVersion:1,nodes:snapshot.nodes.map(n => ({ ...n, inApp:true }))},
     suggestion:{snapshotId:'frame-1',reason:'页面变化',yaml:'- assertVisible: 保存'}, groupRepeated:true};
   dispatch({data:{...state,yaml:'retained'}});
   assert.equal(get('hintYaml').textContent, state.suggestion.yaml);
@@ -57,6 +57,16 @@ test('the recorder webview binds current controls, sends only the proposal id, a
   get('selectorCandidates').children[0].children[0].emit();
   get('tap').emit();
   assert.equal(sent.pop().action.selectorSource,'resource-id');
+  get('watchSelector').emit();
+  assert.deepEqual(sent.pop(), {type:'watchSelector',snapshotId:'frame-1',nodeId:'0',source:'resource-id'});
+  dispatch({data:{...state, snapshot:{...state.snapshot, selectorHealth: {
+    count:2, status:'AMBIGUOUS', source:'resource-id', snapshotId:'frame-1', moved:false, labelChanged:false,
+  }}}});
+  assert.equal(get('selectorHealth').hidden, false);
+  assert.match(get('healthCount').textContent, /控件 ID · 1 → 2/);
+  assert.match(get('healthDetail').textContent, /重名/);
+  get('stopWatch').emit();
+  assert.deepEqual(sent.pop(), {type:'watchSelector',snapshotId:'frame-1',clear:true});
   dispatch({data:{...state,busy:true,suggestion:undefined}});
   assert.equal(get('yaml').value,'retained');
   assert.ok(get('assertionHint').hidden);

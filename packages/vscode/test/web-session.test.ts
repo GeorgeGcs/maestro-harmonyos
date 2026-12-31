@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test, TestContext } from 'node:test';
-import { WebSession } from '../src/web-session';
+import { describeCheckResult, WebSession } from '../src/web-session';
 import { WorkbenchProject } from '../src/workbench-project';
 
 async function setup(t: TestContext) {
@@ -71,4 +71,43 @@ test('a second action cannot queue behind an unconfirmed start, cancellation pre
   await Promise.all([pending,start]);
   assert.deepEqual(calls,[]);
   await session.close();
+});
+
+test('device discovery failure is distinct from no targets, invalidates the list and permits retry', async t => {
+  const {root} = await setup(t);
+  const messages: object[] = [];
+  let attempt = 0;
+  const session = new WebSession({
+    project:await WorkbenchProject.open(root), tools:{cliDirectory:'',javaPath:'',hdcPath:''}, watches:[],
+  }, event => messages.push(event), async () => {
+    if (++attempt === 1) throw new Error('CLI missing');
+    return {
+      async request() {
+        if (attempt === 2) throw new Error('HDC unavailable');
+        return {flowDebugVersion:1, devices:[]};
+      },
+      async dispose() {},
+    };
+  });
+  t.after(() => session.close());
+  await assert.rejects(session.receive({type:'ready'}), /CLI missing/);
+  assert.deepEqual(messages.at(-1), {type:'devices',devices:[],failed:true});
+  await assert.rejects(session.receive({type:'listDevices'}), /HDC unavailable/);
+  assert.deepEqual(messages.at(-1), {type:'devices',devices:[],failed:true});
+  await session.receive({type:'listDevices'});
+  assert.deepEqual(messages.at(-1), {type:'devices',devices:[]});
+});
+
+test('web checks disambiguate sibling sources, preserve columns and only annotate verified text', () => {
+  const folder = path.resolve('suite');
+  const left = path.join(folder,'left','item.yaml'), right = path.join(folder,'right','item.yaml');
+  const common = {code:'UNSUPPORTED_COMMAND', message:'blocked', line:3, severity:'error' as const};
+  const output = describeCheckResult(folder, {status:'blocked', assets:[], diagnostics:[
+    {...common,file:left}, {...common,file:right,column:5,code:'FLOW_SYNTAX'},
+    {...common,file:path.resolve('outside','hidden.yaml')},
+  ]}, file => file === left ? 'appId: demo\n---\n- launchApp:\n    clearKeychain: true' : undefined);
+  assert.match(output,/left\/item\.yaml 第 3 行 · blocked\n.*钥匙串/);
+  assert.match(output,/right\/item\.yaml 第 3 行 第 5 列/);
+  assert.doesNotMatch(output,/outside/);
+  assert.equal(output.match(/钥匙串/g)?.length,1);
 });

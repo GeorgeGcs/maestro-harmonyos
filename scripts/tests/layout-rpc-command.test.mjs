@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as pause } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { emulatorListening, readInventory, rpcTargets, runLayoutCommand, verifyAgentDigest, withPreparedPair } from '../with-harmonyos-layout-rpc.mjs';
+import { emulatorListening, ownsDaemon, readInventory, rpcTargets, runLayoutCommand, verifyAgentDigest, withPreparedPair } from '../with-harmonyos-layout-rpc.mjs';
 
 test('two preparations hold both leases through one command and drain both cleanups', { timeout: 3000 }, async () => {
   const active = new Set();
@@ -50,6 +50,27 @@ test('command exceptions and independent cleanup failures are preserved', { time
     await new Promise(r => setImmediate(r));
     throw new Error('close ' + index);
   }, () => 0), /close 0\nclose 1/);
+});
+
+test('one fresh ps and stat observation per ownership check, never reused across fences', async () => {
+  let calls = 0;
+  const expected = { pid: '142', args: 'singleness', started: '23456' };
+  const shell = (pid, start, exists = true) => async cmd => {
+    calls++;
+    assert.match(cmd, /ps -A -o PID,ARGS .*cat \/proc\/142\/stat/);
+    const marker = cmd.match(/MAESTRO_STAT_[0-9a-f-]+/)[0];
+    const rows = exists ? '142 /system/bin/uitest start-daemon singleness\r\n' : '';
+    const stat = start ? `${pid} (uitest) S ${'1 '.repeat(18)}${start} 0` : '';
+    return ` PID ARGS\r\n${rows}\r\n${marker}\r\n${stat}\r\n`;
+  };
+  assert.equal(await ownsDaemon(shell('142', '23456'), expected), true);
+  assert.equal(await ownsDaemon(shell('142', '23457'), expected), false);
+  assert.equal(await ownsDaemon(shell(null, null, false), expected), false);
+  await assert.rejects(ownsDaemon(shell('142', null), expected), /start time/);
+  await assert.rejects(ownsDaemon(shell('143', '23456'), expected), /start time/);
+  await assert.rejects(ownsDaemon(async () => 'PID ARGS\n', expected), /Incomplete/);
+  await assert.rejects(ownsDaemon(shell('142', '23456'), { ...expected, pid: '142 1' }), /Invalid/);
+  assert.equal(calls, 5);
 });
 
 test('independent reads overlap but failure waits for the last in-flight inventory read', async () => {

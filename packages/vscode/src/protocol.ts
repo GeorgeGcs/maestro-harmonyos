@@ -10,6 +10,8 @@ export interface UiNode {
 export interface Snapshot {
   snapshotId: string; width: number; height: number;
   selectorPreviewVersion?: number;
+  selectorWatchVersion?: 1;
+  selectorHealth?: SelectorHealth;
   layout?: { backend: 'rpc' | 'hdc-inline' | 'hdc-file'; reason: string };
   webContext?: WebContext;
   screenshot: { mimeType: 'image/png'; base64: string }; nodes: UiNode[];
@@ -19,6 +21,26 @@ export interface Connection {
 }
 export const selectorSources = ['resource-id', 'text', 'hintText', 'accessibilityText'] as const;
 export type SelectorSource = typeof selectorSources[number];
+const healthStates = ['UNIQUE', 'MISSING', 'AMBIGUOUS', 'FOREIGN', 'WEB_CHANGED', 'WEB_UNKNOWN',
+  'HIDDEN', 'CHANGED', 'DISABLED', 'UNKNOWN', 'COVERED'] as const;
+
+export interface SelectorHealth {
+  snapshotId: string; source: SelectorSource; count: number; status: typeof healthStates[number];
+  moved: boolean; labelChanged: boolean;
+}
+
+export function readHealth(value: unknown, frame: string): SelectorHealth {
+  if (!object(value) || value.snapshotId !== frame || !selectorSources.includes(value.source as SelectorSource) ||
+      !healthStates.includes(value.status as SelectorHealth['status']) ||
+      typeof value.count !== 'number' || !Number.isSafeInteger(value.count) || value.count < 0 ||
+      (value.status === 'MISSING' ? value.count !== 0 : value.status === 'AMBIGUOUS' ? value.count < 2 : value.count !== 1) ||
+      typeof value.moved !== 'boolean' || typeof value.labelChanged !== 'boolean') {
+    throw new Error('定位检查结果与当前画面不符，请刷新后核对。');
+  }
+  return { snapshotId: frame, source: value.source as SelectorSource, count: value.count,
+    status: value.status as SelectorHealth['status'], moved: value.moved, labelChanged: value.labelChanged };
+}
+
 export type Action =
   | { type: 'launchApp' | 'back' }
   | { type: 'tapOn'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource }
@@ -50,6 +72,9 @@ export function parseSnapshot(value: unknown): Snapshot {
       !string(value.screenshot.base64, MAX_BRIDGE_RESPONSE_BYTES) ||
       !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(value.screenshot.base64) ||
       !Array.isArray(value.nodes) || value.nodes.length > 100000) throw new Error('桥接返回的截图格式无效。');
+  if (value.selectorHealth !== undefined) {
+    if (value.selectorWatchVersion !== 1 || value.selectorPreviewVersion !== 1) throw new Error('定位检查版本不匹配。');
+  }
   const layout = value.layout;
   if (layout !== undefined &&
       (!object(layout) || typeof layout.backend !== 'string' || !['rpc', 'hdc-inline', 'hdc-file'].includes(layout.backend) ||
@@ -68,8 +93,10 @@ export function parseSnapshot(value: unknown): Snapshot {
         ![true, false, null].includes(node.clickable as boolean | null)) throw new Error('桥接返回的控件树格式无效。');
     ids.add(node.nodeId);
   }
-  if (value.webContext !== undefined) return { ...value, webContext: webContext(value.webContext) } as unknown as Snapshot;
-  return value as unknown as Snapshot;
+  const parsed = { ...value } as unknown as Snapshot;
+  if (value.selectorHealth !== undefined) parsed.selectorHealth = readHealth(value.selectorHealth, value.snapshotId);
+  if (value.webContext !== undefined) parsed.webContext = webContext(value.webContext);
+  return parsed;
 }
 export function parseDevices(value: unknown): { id: string }[] {
   if (!object(value) || !Array.isArray(value.devices) || value.devices.length > 1000 ||

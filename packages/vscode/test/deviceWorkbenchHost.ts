@@ -34,10 +34,22 @@ window.createWorkbench = send => {
     text('#sourceCode .is-current .mh-ln') === String(line);
   async function tap(id) {
     const control = '#nodes button[title^="ID: '+id+'\\a"]';
-    await wait('find ' + id, () => $(control) && !$('#refresh').disabled);
+    await wait('find ' + id, () => {
+      if ($('#refresh').disabled || !$('#nodes button')) return false;
+      if (!$(control)) throw Error('Open the ComponentCollection home page before testing. Missing tab ' + id);
+      return true;
+    });
     $('#tree').open = true;
     click(control);
     await wait('preview '+id,() => !$('#tap').disabled && text('#selectorCandidates').includes(id));
+    if (id === 'tabBar3' && !$('#watchSelector').hidden) {
+      const before = text('#stepCount');
+      click('#watchSelector');
+      await wait('pin selector', () => !$('#stopWatch').disabled && !$('#selectorHealth').hidden &&
+        text('#healthCount').includes('1 → 1') && !$('#tap').disabled);
+      if (before !== text('#stepCount')) throw Error('Pinning a selector recorded a step');
+      mark('pinned a unique selector without adding YAML');
+    }
     click('#tap');
   }
   async function run() {
@@ -48,6 +60,13 @@ window.createWorkbench = send => {
     if ($('#highlight').hidden || !text('#targetLabel')) throw Error('missing assertion target');
     click('#acceptHint');
     await wait('assertion',() => text('#stepCount') === '2 步' && !$('#refresh').disabled);
+    if (!$('#watchSelector').hidden) {
+      if ($('#selectorHealth').hidden || !text('#healthCount').includes('1 → 1')) throw Error('Watch lost after a new snapshot');
+      click('#stopWatch');
+      await wait('unpin selector', () => $('#selectorHealth').hidden && !$('#refresh').disabled);
+      if (text('#stepCount') !== '2 步') throw Error('Unpinning recorded a step');
+      mark('selector still unique after navigating, then unpinned');
+    }
     await tap('tabBar0');
     await wait('ready to save',() => text('#stepCount') === '3 步' && !$('#save').disabled);
     if (!$('#dismissHint').disabled) click('#dismissHint');

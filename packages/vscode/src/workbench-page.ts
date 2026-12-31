@@ -174,8 +174,13 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
     <div id="selection" class="note">尚未选择控件</div>
     <div id="selectorPreview" hidden aria-label="当前控件树中的选择器匹配">
       <ul id="selectorCandidates"></ul><div id="selectorNote" role="status"></div>
-      <button id="copySelector" disabled>复制选择器</button>
+      <div class="mh-row"><button id="copySelector" disabled>复制选择器</button>
+        <button id="watchSelector" hidden disabled title="保留这条选择器，在后续画面中核对匹配数量和位置">跟踪定位</button></div>
     </div>
+    <section id="selectorHealth" hidden aria-label="定位跟踪">
+      <header><strong id="healthCount"></strong><button id="stopWatch" type="button">结束跟踪</button></header>
+      <div id="healthDetail" role="status"></div>
+    </section>
     <div class="mh-row inset" id="selectionTools">
       <button id="tap" class="mh-primary">点击控件</button><button id="assertNode">断言控件可见</button>
       <button id="coordinate">按所选坐标点击</button>

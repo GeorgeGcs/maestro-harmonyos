@@ -8,6 +8,31 @@ const layoutLine = /^layout=([1-9]\d{0,8}) (rpc=ok|rpc=missing_accessibility|rpc
 export const transportLimit = 32 * 1024;
 const focusLine = /^launch=focus dispatchMs=(\d{1,9}) firstFocusMs=(missing|\d{1,9}) waitMs=(\d{1,9}) samples=(\d{1,9}) timeouts=(\d{1,9}) readErrors=(\d{1,9}) reactivated=(true|false) stable=(true|false)$/;
 
+const phaseNames = { lookup: '定位', confirm: '点击前确认', input: '输入派发至回执', settle: '点击后稳定等待', fallback: '回退取树', screenshot: '截图采集' };
+const firstTargetNotes = {
+  SAME: '点击后首份布局和稳定布局命中相同目标。',
+  FIRST_MISSING: '点击后首份布局还找不到目标。',
+  FIRST_AMBIGUOUS: '点击后首份布局有多个匹配项。',
+  FINAL_MISSING: '目标在首份布局中唯一，稳定后已消失。',
+  FINAL_AMBIGUOUS: '目标在首份布局中唯一，稳定后有多个匹配项。',
+  CHANGED: '两份布局各匹配一项，但目标身份、位置或命中区域有变化。',
+  UNKNOWN: '两份布局缺少可核验的目标身份。',
+};
+
+function readMetrics(event) {
+  const phasesUs = {};
+  let firstTarget;
+  for (const field of event.slice('metrics '.length).split(' ')) {
+    const time = /^([a-z]+)Us=(0|[1-9]\d{0,14})$/.exec(field);
+    if (time && Object.hasOwn(phaseNames, time[1]) && !Object.hasOwn(phasesUs, time[1])) {
+      phasesUs[time[1]] = Number(time[2]);
+    } else if (!firstTarget && field.startsWith('firstTarget=') && Object.hasOwn(firstTargetNotes, field.slice(12))) {
+      firstTarget = field.slice(12);
+    } else return null;
+  }
+  return { phasesUs, ...(firstTarget && { firstTarget }) };
+}
+
 export function stepDurationMs(start, finish) {
   if (start?.event !== 'stepStarted' || !['stepFinished', 'stepInterrupted'].includes(finish?.event) ||
       !nonnegative(finish.executionSequence) || start.executionSequence !== finish.executionSequence ||
@@ -39,6 +64,12 @@ export function summarizeTransport(text, sequence) {
     if (omitted) {
       counts.incomplete = true;
       counts.omitted = Number(omitted[1]);
+      continue;
+    }
+    if (event.startsWith('metrics ')) {
+      const metrics = readMetrics(event);
+      if (!metrics || counts.phasesUs) return invalid();
+      Object.assign(counts, metrics);
       continue;
     }
     if (event === 'tap=retry reason=no_change') { counts.retryTaps++; continue; }
@@ -107,7 +138,7 @@ export function summarizeTransport(text, sequence) {
   }
   for (const input of inputs.values()) if (!input.receipt) counts.missing++;
   if ([...layouts.values()].includes('fallback') || counts.missing) counts.incomplete = true;
-  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch) return invalid();
+  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch && !counts.phasesUs) return invalid();
   return { available: true, ...counts };
 }
 
@@ -127,6 +158,18 @@ export function transportNotes(t) {
   if (t.retryTaps) notes.push(`未检测到变化，触发点击重试 ${t.retryTaps} 次。`);
   if (t.rpcOk || t.rpcFailed || t.hdcOk || t.hdcFailed) {
     notes.push(`读取控件树 · RPC 成功 ${t.rpcOk} 次，失败 ${t.rpcFailed} 次 · HDC 成功 ${t.hdcOk} 次，失败 ${t.hdcFailed} 次。`);
+  }
+  if (t.phasesUs) {
+    const phases = Object.entries(phaseNames).flatMap(([name, label]) => {
+      const value = t.phasesUs[name];
+      if (!nonnegative(value)) return [];
+      const duration = value < 1000 ? '<1' : Math.round(value / 1000);
+      const title = name === 'input' && (t.missing || t.unknown) ? '输入等待（回执未确认）' : label;
+      return [`${title} ${duration} ms`];
+    });
+    if (phases.length) notes.push(phases.join('，') + '。');
+    if (nonnegative(t.phasesUs.fallback)) notes.push('回退取树耗时可能包含在定位或等待中，不能重复相加。');
+    if (Object.hasOwn(firstTargetNotes, t.firstTarget)) notes.push(firstTargetNotes[t.firstTarget] + '本步仍按完整断言判定。');
   }
   if (t.rpcReason === 'timeout') notes.push('RPC 取树超时。检查设备负载和转发连接。');
   if (t.rpcReason === 'invalid') notes.push('RPC 返回的控件树格式无效。');

@@ -256,6 +256,11 @@ html[data-host=vscode] [data-web],html[data-host=web] [data-vscode],
 #mh-workbench #nodes{max-height:265px;overflow:auto;margin-top:5px}
 #mh-workbench .selector-match{color:var(--mh-ok)}
 #mh-workbench #copySelector{color:var(--mh-blue)}
+#mh-workbench #selectorHealth{margin:6px 15px 10px;padding:8px 10px;border-inline-start:3px solid var(--mh-blue);background:color-mix(in srgb,var(--mh-blue) 7%,transparent);font-size:12px;line-height:1.6}
+#mh-workbench #selectorHealth[data-tone="review"]{border-inline-start-color:var(--vscode-editorWarning-foreground,#b57713)}
+#mh-workbench #selectorHealth header{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#mh-workbench #stopWatch{font-size:11px;min-height:22px;padding:2px 6px}
+#mh-workbench #healthDetail{margin-top:4px}
 #mh-workbench #assertionHint .mh-hint{margin:13px}
 #mh-workbench .mh-pending{margin:5px 13px 13px}
 #mh-workbench .mh-pending code{color:var(--mh-ok)}

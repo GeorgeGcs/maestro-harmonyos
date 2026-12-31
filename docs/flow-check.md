@@ -28,6 +28,50 @@ $flow = '.\examples\component-collection\ci-smoke.yaml'
 | `harmonyos-check` | 选中的用例能否解析？必需文件能否读取？有没有确定无法在鸿蒙上执行的步骤？ | 否 |
 | `agent.preflight` | 指定设备是否在线，应用能否找到，所需的录屏或 RPC 条件是否具备？ | 是，只读探测 |
 
+### 找到错误所在的一行
+
+下面这份文件在第四行把 `text` 写成了 `txet`。把它放进子 Flow 后，通过入口文件检查，问题仍应指向子文件的第 4 行、第 5 列。
+
+```yaml
+appId: org.example.demo
+---
+- tapOn:
+    txet: 登录
+```
+
+当前源码版在 `harmonyos-check` 进程中复用解析异常携带的原文，补齐可确认的行列。两个入口引用同一个错误文件时，同轮检查只报告一次相同来源的解析错误。同一文件里不同位置的错误会分别显示。诊断补充超出限制或没有可靠落点时，保留原来的阻塞结果。旧版 CLI 不能提供位置时，插件仍可调用 `check-syntax` 补查。
+
+### 命令和参数速查
+
+<!-- harmonyos-command-matrix:start -->
+当前锁定的 Maestro Schema 声明了 **56 个命令名**，包含简写和流程编排命令。
+
+| 执行方式 | 数量 | 命令 |
+|---|---:|---|
+| 驱动或断言直接支持 | 19 | `assertNotVisible`、`assertScreenshot`、`assertVisible`、`back`、`eraseText`、`extendedWaitUntil`、`hideKeyboard`、`inputText`、`killApp`、`launchApp`、`longPressOn`、`openLink`、`pressKey`、`scroll`、`scrollUntilVisible`、`stopApp`、`swipe`、`takeScreenshot`、`tapOn` |
+| 由 Maestro 编排或转换 | 19 | `action`、`assertTrue`、`copyTextFrom`、`doubleTapOn`、`evalScript`、`inputRandomCityName`、`inputRandomColorName`、`inputRandomCountryName`、`inputRandomEmail`、`inputRandomNumber`、`inputRandomPersonName`、`inputRandomText`、`pasteText`、`repeat`、`retry`、`runFlow`、`runScript`、`setClipboard`、`waitForAnimationToEnd` |
+| 需要设备、签名或工具条件 | 6 | `addMedia`、`clearState`、`setOrientation`、`setPermissions`、`startRecording`、`stopRecording` |
+| 依赖外部服务 | 3 | `assertNoDefectsWithAI`、`assertWithAI`、`extractTextWithAI` |
+| 鸿蒙驱动暂不支持 | 9 | `assertDarkMode`、`assertLightMode`、`clearKeychain`、`setAirplaneMode`、`setDarkMode`、`setLocation`、`toggleAirplaneMode`、`toggleDarkMode`、`travel` |
+
+- `pressKey` 已映射 9 个按键，分别为 `Enter`、`Backspace`、`Back`、`Home`、`Volume Up`、`Volume Down`、`Escape`、`Power`、`Tab`。
+- 编辑器桥接的 `action` 接口接受 `launchApp`、`tapOn`、`inputText`、`back`、`swipe`、`assertVisible`、`takeScreenshot`。手写 Flow 的范围更广。
+<!-- harmonyos-command-matrix:end -->
+
+“由 Maestro 编排或转换”表示命令会交给已有的引擎或转换为其他操作。`doubleTapOn` 在这里转换成点击指令，配套鸿蒙驱动会把未设置间隔的双击交给 UITest。`action: clearKeychain` 虽然是合法别名，实际动作仍受鸿蒙限制。上表描述执行路径，不能据此推断每个参数组合、系统版本或机型都已实测。
+
+| 写法 | 检查和运行时需要注意的地方 |
+|---|---|
+| `pressKey: Lock` | 上游枚举包含此键，当前鸿蒙驱动没有对应映射。 |
+| `openLink` | `browser: true` 只接受 HTTP 和 HTTPS 链接，`autoVerify: true` 不可用。要确认链接是否生效，断言目标页中的内容。 |
+| `launchApp` | `clearState` 会清除应用数据。`permissions` 与独立的 `setPermissions` 使用同样的权限条件。 |
+| `setPermissions` | 需要 API 26 及以上和调试签名。一次仅处理一项已声明的 `user_grant` 权限，值为 `allow` 或 `deny`。 |
+| `doubleTapOn` | 省略 `delay` 才能使用原生双击。显式设置间隔后，设备通信时延会影响两次点击之间的实际时间。 |
+
+[独立 ArkUI 样例和五条 Flow](../examples/command-lab/README.md)可核对双击次数、最终输入内容、带参数的链接、滚动、进程重启和重试次数。先看页面的业务结果，再看退出码、报告和会话是否释放。
+
+更新锁定版本后，使用配套源码构建 CLI，执行 `node scripts/export-flow-command-schema.mjs` 更新本表与插件数据。加 `--check` 只核对差异。该表不扩展 `agent.action` 的协议范围，接入方仍按 `agent.describe` 和 `agent.preflight` 判断设备能力。
+
 ### 哪些情况会停下
 
 检查器沿用 Maestro 对简写、别名、选择器和 YAML 的解析。比如 `- tapOn: 登录` 和带 `text` 的展开写法都能解析。错拼的 `assertVisble` 必须报错。忽略这一行会让没有检查页面的用例看起来通过。

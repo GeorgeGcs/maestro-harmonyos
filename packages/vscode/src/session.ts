@@ -1,4 +1,4 @@
-import { Action, Connection, Snapshot, Transport, composeFlow, object, parseSnapshot, validateAction } from './protocol';
+import { Action, Connection, Snapshot, Transport, composeFlow, object, parseSnapshot, readHealth, selectorSources, SelectorSource, validateAction } from './protocol';
 import { AssertionHint, groupRepeatedSteps, Page, pageChange, recordingPage } from './recording-assist';
 import { readSelectorPreview } from './selector-preview';
 import { ReplayFailure } from './replay-evidence';
@@ -53,6 +53,33 @@ export class RecorderSession {
       operation.check();
       this.state.snapshot = parseSnapshot(result);
       this.state.message = '画面已刷新。点击画面选择控件。';
+    });
+  }
+
+  async watchSelector(snapshotId: unknown, nodeId: unknown, source: unknown, clear: boolean): Promise<void> {
+    await this.perform(async operation => {
+      this.ensureConnected();
+      const screen = this.state.snapshot;
+      if (!screen || screen.snapshotId !== snapshotId || screen.selectorWatchVersion !== 1 ||
+          screen.selectorPreviewVersion !== 1) throw new Error('请先刷新画面，再选择要核对的定位方式。');
+      if (!clear && (!screen.nodes.some(n => n.nodeId === nodeId && n.inApp === true) ||
+          !selectorSources.includes(source as SelectorSource))) throw new Error('请选择当前应用中的控件和唯一的选择器。');
+      const response = await this.transport!.request('watchSelector', clear
+        ? { snapshotId, clear: true } : { snapshotId, nodeId, selectorSource: source });
+      operation.check();
+      if (this.state.snapshot !== screen) throw new Error('画面已更新，请重新选择。');
+      if (clear) {
+        if (!object(response) || response.snapshotId !== snapshotId || response.cleared !== true) {
+          throw new Error('无法确认已结束定位检查。');
+        }
+        this.state.snapshot = { ...screen, selectorHealth: undefined };
+        this.state.message = '已结束定位检查。';
+      } else {
+        const health = readHealth(response, screen.snapshotId);
+        if (health.source !== source || health.count !== 1) throw new Error('选择器与当前控件不一致。');
+        this.state.snapshot = { ...screen, selectorHealth: health };
+        this.state.message = '已记住当前定位。切换文案或调整列表后刷新，可比较匹配结果。';
+      }
     });
   }
 

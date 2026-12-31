@@ -32,6 +32,11 @@
     element('acceptHint').disabled = element('dismissHint').disabled = !ready || !state.suggestion;
     for (const id of ['groupRepeated', 'groupTouch', 'touchHints']) element(id).disabled = state.busy;
     element('copySelector').disabled = !ready || !selectorPreview?.selected?.unique;
+    const watch = element('watchSelector');
+    watch.hidden = state.snapshot?.selectorWatchVersion !== 1;
+    watch.disabled = !canSelect || !selectedNode?.inApp || !selectorPreview?.selected?.source;
+    watch.textContent = state.snapshot?.selectorHealth ? '改为跟踪此项' : '跟踪定位';
+    element('stopWatch').disabled = !ready || !state.snapshot?.selectorHealth;
     for (const id of ['save', 'replay', 'clear']) element(id).disabled = state.busy || !state.stepCount;
     element('artifacts').disabled = !state.artifactsDir;
     element('replayFailure').hidden = !state.hasReplayFailure;
@@ -118,6 +123,38 @@
     if (!state.snapshot || state.busy) return;
     const point = HarmonyOSGeometry.pointInImage(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), state.snapshot.width, state.snapshot.height);
     selectNode(point ? HarmonyOSGeometry.nodesAtPoint(state.snapshot.nodes, point)[0] || null : null, point);
+  });
+  function paintSelectorHealth() {
+    const health = state.snapshot?.selectorHealth;
+    const box = element('selectorHealth');
+    box.hidden = !health;
+    if (!health) return;
+    const field = { 'resource-id': '控件 ID', text: '文本', hintText: '提示语', accessibilityText: '无障碍文本' }[health.source];
+    const explanation = {
+      UNIQUE: '当前唯一匹配，中心点命中控件或其子节点。',
+      MISSING: '当前树中已找不到原定位。请检查页面、文案和控件 ID。',
+      AMBIGUOUS: '同一定位匹配了多个控件。请检查重名项和画面外的控件，改用唯一标识。',
+      HIDDEN: '控件仍在树中，画面中没有可用区域。',
+      DISABLED: '控件已禁用。可以检查状态，暂不能点击。',
+      COVERED: '中心点命中其他控件，可能有弹层遮挡。',
+      WEB_CHANGED: 'WebView 标识或窗口已变化，请重新核对网页和目标。',
+      WEB_UNKNOWN: '缺少 WebView 标识或窗口信息，无法确认是否仍在原网页。',
+      FOREIGN: '无法确认匹配项属于当前应用，请核对前台窗口。',
+      CHANGED: '匹配项的控件类型或 ID 已变，请核对是否仍是同一项。',
+      UNKNOWN: '无法从当前布局确认中心点命中位置。',
+    }[health.status];
+    element('healthCount').textContent = `${field} · 1 → ${health.count} 项`;
+    element('healthDetail').textContent = [
+      explanation, health.moved ? '控件中心位置已变。' : '', health.labelChanged ? '控件文案已变。' : '',
+    ].join('');
+    box.dataset.tone = health.status === 'UNIQUE' ? 'match' : 'review';
+  }
+  element('watchSelector').addEventListener('click', () => {
+    if (!selectedNode?.inApp || !selectorPreview?.selected?.unique || state.busy || !state.snapshot) return;
+    send('watchSelector', { snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId, source: selectorPreview.selected.source });
+  });
+  element('stopWatch').addEventListener('click', () => {
+    if (state.snapshot?.selectorHealth && !state.busy) send('watchSelector', { snapshotId: state.snapshot.snapshotId, clear: true });
   });
   element('copySelector').addEventListener('click', () => {
     if (selectedNode && selectorPreview?.selected?.unique) send('copySelector', {
@@ -259,6 +296,7 @@
     if (typeof state.yaml === 'string') element('yaml').value = state.yaml;
     element('stepCount').textContent = `${state.stepCount} 步`;
     element('screen').hidden = !state.snapshot;
+    paintSelectorHealth();
     element('empty').hidden = !!state.snapshot;
     if (!state.snapshot) {
       element('emptyTitle').textContent = !state.connected ? '连接设备后显示画面' :

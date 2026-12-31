@@ -38,6 +38,11 @@ test('inventory skips generated results and checks cross-folder Flow and script 
   await fs.writeFile(script,'output.count = 1');
   assert.deepEqual((await project.inventory()).files.sort(),['.maestro/main.yaml','parts/child.yaml']);
   const plan = await project.inputs('.maestro/main.yaml');
+  assert.equal(plan.checkedSource(child), undefined);
+  const check = await project.inputs('.maestro/main.yaml', true);
+  assert.match(check.checkedSource(child)!, /runScript/);
+  assert.equal(check.checkedSource(script), undefined);
+  assert.equal(check.checkedSource(path.join(root,'elsewhere.yaml')), undefined);
   await plan.verify();
   await fs.writeFile(script,'output.count = 2');
   await assert.rejects(plan.verify(),/修改/);

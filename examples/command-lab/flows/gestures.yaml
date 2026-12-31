@@ -1,0 +1,18 @@
+appId: org.harmonypanda.maestro.commandlab
+name: gesture-counts
+---
+- launchApp
+- assertVisible: 单击 0 双击 0
+- tapOn:
+    id: gesture[.]pad
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: 单击 1 双击 0
+    timeout: 5000
+- doubleTapOn:
+    id: gesture[.]pad
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: 单击 1 双击 1
+    timeout: 5000
+- takeScreenshot: gesture-counts

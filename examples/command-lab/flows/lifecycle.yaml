@@ -1,0 +1,18 @@
+appId: org.harmonypanda.maestro.commandlab
+name: scroll-and-restart
+---
+- launchApp
+- assertVisible: 普通启动
+- assertVisible: 列表顶部
+- scroll
+- extendedWaitUntil:
+    visible: 已向下滚动
+    timeout: 5000
+- takeScreenshot: scrolled
+- killApp
+- openLink: "mhyamlchecks://demo/status?from=flow&step=2"
+- extendedWaitUntil:
+    visible: 链接参数正确
+    timeout: 10000
+- assertVisible: 列表顶部
+- takeScreenshot: restarted
