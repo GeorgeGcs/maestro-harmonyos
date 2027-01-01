@@ -68,6 +68,15 @@ node dist/src/web-workbench.js --root D:/smoke --cli D:/maestro-cli
 
 浏览器入口只监听 `127.0.0.1`，请勿分享终端打印的链接。Flow 和脚本以当前用户权限运行。关闭或刷新页面会结束本次会话，请先保存草稿。真机触摸录制、HAP 安装和历史回放仍从插件操作。完整示例见仓库 `docs/workbench.md`。
 
+### 回看同一行的多次执行
+
+下面的功能需要从同一份新源码构建 CLI 和扩展，已发布的 v0.2.5 没有「完整 Trace」开关。
+
+1. 在工作台勾选 **完整 Trace**，运行保存好的 YAML。普通回归建议关掉，额外截图和读树会拖长每一步，也可能记录到业务数据。
+2. 在 **执行报告** 中输入子 Flow 文件名。点选具体一次执行，切换操作前、操作后或失败画面，点控件行查看位置，也可以在图上点选。订单列表换序时，查看 `orderCardB / order.open`，就能看出按钮是否跟着订单 B 移动。同名、无法确定归属的节点不做配对。
+3. 要在设备上检查某次已通过的点击，点 **调试到所选步骤**。核对设备、入口和目标行，再确认。它会从头执行，目标之前的操作会再做一遍。同一行执行两次时，选第二次就停在第二次之前。只对本轮已保存的单入口开放，需要设备已释放、输入回执可核对，源码和依赖保持原样。
+4. 只看旧报告时，断开录制会话，点 **历史回看 → 只读打开**。点图、筛选、翻步都只读本地文件。点 **退出回看** 回到本轮。详见[回看操作前后画面](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/blob/main/docs/workbench.md#回看操作前后画面)。
+
 ## 在 VS Code 逐步调试 Flow
 
 安装 v0.2.5 配套的插件与 CLI，打开本地项目并保存入口和子 Flow。也可使用同一次源码构建的插件与 CLI。调试需要支持 `--harmonyos-debug-port` 的 CLI。
@@ -126,7 +135,7 @@ node dist/src/web-workbench.js --root D:/smoke --cli D:/maestro-cli
 
 ### 跟踪一个选择器
 
-两个控件都叫“查看”而且 ID 相同时，展开选择器列表。带「容器内」的项目会写入标准 `childOf` 条件。容器 ID 在全页唯一，按钮在容器内唯一，才会出现这个选项。可用[订单换序样例](../../examples/command-lab/README.md#录制两个同名的按钮)试录。没有稳定容器时不会擅自按行号或坐标选择。
+两个控件都叫“查看”而且 ID 相同时，展开选择器列表。带「容器内」的项目会写入标准 `childOf` 条件。容器 ID 在全页唯一，按钮在容器内唯一，才会出现这个选项。可用[订单换序样例](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/blob/main/examples/command-lab/README.md#录制两个同名的按钮)试录。没有稳定容器时不会擅自按行号或坐标选择。
 
 选择控件，确认 ID 或文案只匹配一项，点「跟踪定位」。后续刷新只核对同一个条件。选择器从一项变成两项、被弹窗遮挡或所在的 WebView 变化时，面板会显示原因。跟踪不产生 YAML，也不触发额外取树。连接旧版 CLI 时只显示它支持的录制功能。
 
@@ -317,7 +326,7 @@ $env:MAESTRO_TEST_DEBUG_DEVICE = '<HDC 设备 ID>'
 node dist/test/runExtension.js D:/vsix/extension --device-workbench
 ```
 
-将 `--device-workbench` 换成 `--device-scoped` 可测试同名按钮。先在专用设备上安装并打开[操作核对样例](../../examples/command-lab/README.md)。测试会重启样例，跟踪订单 B，换序后选 A，保存 5 步 YAML 并回放。检查生成文件含两处 `childOf`，没有坐标点击。
+将 `--device-workbench` 换成 `--device-scoped` 可测试同名按钮。先在专用设备上安装并打开[操作核对样例](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos/blob/main/examples/command-lab/README.md)。测试会重启样例，跟踪订单 B，换序后选 A，保存 5 步 YAML 并回放。检查生成文件含两处 `childOf`，没有坐标点击。测试还会打开本轮和历史报告，对照按钮换序前后的位置，并核对运行记录只有一份。
 
 `--device-debug` 可单独验证 VS Code 原生调试。`--device-busy` 用于本地 Web 已占用同一设备时的互斥检查，需在 Web 点“连接”后单独执行。
 

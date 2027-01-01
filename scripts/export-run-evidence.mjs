@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stepDurationMs, summarizeTransport, transportLimit, transportNotes } from './step-diagnostics.mjs';
 import { isMain } from './is-main.mjs';
+import { recordedLayout } from './step-layout.mjs';
 import { parseArgs, promisify } from 'node:util';
 import { validateDocument } from '../examples/agent-client/client.mjs';
 import { confinedFile, isTerminalStatus, stepSourceReference } from '../examples/agent-client/evidence.mjs';
@@ -320,17 +321,34 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   }
   const { result, sections, read, summary } = await prepareEvidence(attempt);
 
-  async function screenshot(item, role) {
+  async function screenshot(item, role, frame) {
     const label = comparisonLabels[role];
     const caption = label ?? (item.phase === 'failure' ? '步骤截图（失败时）' : item.phase ?? path.posix.basename(item.path));
-    append(`<figure><figcaption>${escape(caption)}</figcaption>
+    if (frame) {
+      const phase = { before: '操作前', after: '操作后', failure: '失败时' }[frame.phase];
+      append(`<figure class="pair"><figcaption><strong>${phase}</strong> · 显示 ${frame.rows.length} / ${frame.count} 个控件 ·
+        ${frame.changed} 项变化 · ${frame.ambiguous} 项无法配对 · 采集相差 ${Math.abs(frame.shotAt - frame.at)} ms</figcaption>
+        <div class="inspect"><img loading="lazy" alt="${phase}截图" src="data:`);
+    } else append(`<figure><figcaption>${escape(caption)}</figcaption>
       <img loading="lazy" alt="${label ?? '步骤截图'}" src="data:`);
     const bytes = await read(item.path, item.sha256, Math.floor(remaining / 4) * 3);
     const mime = screenshotMime(bytes);
     append(`${mime};base64,`);
     if (4 * Math.ceil(bytes.length / 3) > remaining) throw new Error('Report size limit exceeded.');
     append(bytes.toString('base64'));
-    append('"></figure>');
+    if (!frame) { append('"></figure>'); return; }
+    append('"><ul aria-label="在截图上定位控件">');
+    // The marker belongs to the focused row but is positioned against the
+    // parent grid. A local copy works from file:// without running any script.
+    const ratio = (n, total) => (100 * n / total).toFixed(4) + '%';
+    for (const row of [...frame.rows].sort((a,b) => Number(!!b.changes.length) - Number(!!a.changes.length))) {
+      const [left,top,right,bottom] = row.bounds;
+      const label = [row.scope, row.id ?? row.type].filter(Boolean).join(' / ');
+      const style = `left:${ratio(left, 2 * frame.width)};top:${ratio(top, frame.height)};` +
+        `width:${ratio(right-left, 2 * frame.width)};height:${ratio(bottom-top, frame.height)}`;
+      append(`<li tabindex="0">${escape(label)} <small>${escape(row.changes.join('、'))}</small><i aria-hidden="true" style="${style}"></i></li>`);
+    }
+    append('</ul></div></figure>');
   }
 
   function navigation() {
@@ -416,7 +434,24 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
       }
       append('</div></section>');
     }
+    // Validate all bytes within the normal report budget. Large screenshots
+    // stay exportable even when too large for an interactive overlay.
+    const layout = await recordedLayout(entry, event, step.line, step.elapsedMs, result, (name, digest) => read(name, digest));
+    const paired = new Set();
+    if (layout) {
+      append('<h3>步骤回看</h3><p>悬停或用 Tab 键选中控件，在对应截图上查看位置。只比较可唯一配对的 ID。截图与控件树分开采集。</p>');
+      if (layout.incomplete) append('<p>部分画面或控件树缺失、尺寸不同或无法核对。缺少两份布局时不推断变化。</p>');
+      append('<div class="trace">');
+      for (const frame of [layout.before,layout.after]) {
+        if (!frame?.imageHash) continue;
+        const image = attachments.find(e=>e.kind === 'screenshot' && e.phase === frame.phase && e.sha256 === frame.imageHash &&
+          e.path?.includes('/screenshots/'));
+        if (image) { await screenshot(image, undefined, frame); paired.add(image); }
+      }
+      append('</div>');
+    }
     for (const item of attachments) {
+      if (paired.has(item)) continue;
       if (item.state !== 'available') {
         append(`<p>${escape(item.kind)} · ${escape(item.phase)} · ${escape(item.state)}</p>`);
         continue;
@@ -453,6 +488,14 @@ export async function buildEvidenceReport(attempt, { maxOutputBytes = maxReport 
   .comparison>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
   .comparison figure{margin:0;padding:10px;background:#f6f8fb;border:1px solid #dce2eb;border-radius:8px;text-align:center}
   .comparison figcaption{font-weight:600;margin-bottom:8px}.comparison img{display:block;margin:auto}
+  .trace{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(410px,100%),1fr));gap:12px}
+  .trace .pair{display:block;margin:0;background:#f1f5f9;min-width:0;padding:12px;border-radius:6px}
+  .trace figcaption{font:14px/1.6 system-ui;margin-bottom:8px}
+  .inspect{position:relative;display:grid;grid-template-columns:50% 50%;background:#fff}
+  .inspect img{width:100%;height:auto;max-height:none;align-self:start}.inspect ul{min-width:0;contain:size;overflow:auto;padding:0;margin:0;list-style:none}
+  .inspect li{font-size:13px;padding:7px;overflow-wrap:anywhere;border-bottom:1px solid #edf2f6}
+  .inspect small{color:#07694d;font-weight:600}.inspect li i{position:absolute;display:none;box-sizing:border-box;outline:2px solid #086dea;background:#0073ff25;pointer-events:none}
+  .inspect li:is(:focus,:hover){background:#dcebff}.inspect li:is(:focus,:hover) i{display:block}
   .attachments details{margin:10px 0} a{color:#15549c;text-underline-offset:3px}
   nav p{margin:10px 0} .channel{border-left:4px solid #397aa3;background:#eff7fc;padding:10px 12px 10px 28px;line-height:1.6}
   .caution{border-color:#b35e00;background:#fff5dc;color:#703d00}.step:has(:target),nav:target{outline:2px solid #2d699c}

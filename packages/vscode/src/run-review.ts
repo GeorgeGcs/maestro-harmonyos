@@ -110,13 +110,13 @@ function readTrace(bytes: Buffer, attempt: ReplayAttempt, root: string, files: M
   requireData(!open.size);
   const flow: ReviewFlow = { file, digest: start.flowSha256, passed: interrupted ? null : finished.success };
   if (flow.passed === false) flow.step = failedStep;
-  return { flow, sequences, failed, events };
+  return { flow, sequences, failed, events, execution: start.flowExecutionId };
 }
 
 // Match the failed child to the final reported failure, not a previous attempt
 // at the same line. Ignore generated configuration just like the CLI debugger.
-function debugPrefix(events: unknown[], failed: Set<string>, reported: string, target: string, files: Map<string, string>) {
-  if (!failed.has(target) || !failed.has(reported)) return;
+function debugPrefix(events: unknown[], failed: Set<string>, reported: string | null, target: string, files: Map<string, string>) {
+  if (reported !== null && (!failed.has(target) || !failed.has(reported))) return;
   const parents = new Set<number>();
   const pathSteps: TraceLocation[] = [];
   for (const e of events) {
@@ -134,11 +134,13 @@ function debugPrefix(events: unknown[], failed: Set<string>, reported: string, t
         typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
         typeof command !== 'string' || !/^[\w$]{1,128}$/.test(command)) return;
     pathSteps.push({ file, hash, offset, command });
-    if (e.stepId === target) return parents.has(e.executionSequence as number) ? pathSteps : undefined;
+    if (e.stepId === target) return reported === null || parents.has(e.executionSequence as number) ? pathSteps : undefined;
   }
 }
 
-export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?: string): Promise<Review> {
+export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?: string,
+    options: { onTrace?: (execution: string, file: string, events: unknown[]) => void; completed?: boolean } = {}): Promise<Review> {
+  const completed = options.completed === true && !!debugStep;
   const { attemptDir: dir, attemptId, agent, artifactsDir } = attempt;
   const runId = path.basename(path.dirname(dir));
   requireData(uuid.test(runId) && uuid.test(attemptId) && path.basename(dir) === attemptId);
@@ -174,6 +176,7 @@ export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?
   }
   review.reason = result.status === 'blocked' ? '未开始，运行前检查未通过' :
     !released ? '尚未核实设备释放，禁止从历史记录复测' :
+    completed ? (result.status === 'passed' && result.error == null && result.failedStepId == null ? undefined : '仅支持已通过的运行') :
     result.status !== 'failed' ? ({ passed: '运行通过', cancelled: '已停止' } as Record<string, string>)[result.status] ?? '执行结果未知' :
     result.error?.code !== 'ASSERTION_FAILED' ? '仅对已确认的断言失败提供局部复测' : undefined;
 
@@ -229,8 +232,12 @@ export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?
   for (const [name, digest] of traces) {
     const bytes = await verified(dir, name, digest, Math.min(sizeLimit, budget));
     budget -= bytes.length;
-    const { flow, sequences, failed, events } = readTrace(bytes, attempt, root, files);
-    if (debugStep && flow.passed === false && failed.has(result.failedStepId)) {
+    const { flow, sequences, failed, events, execution } = readTrace(bytes, attempt, root, files);
+    options.onTrace?.(execution, flow.file, events);
+    if (completed && debugStep && flow.passed && statuses.get(debugStep) === 'passed' &&
+        events.some(e => object(e) && e.event === 'stepFinished' && e.stepId === debugStep && e.outcome === 'Completed')) {
+      review.debugPath = debugPrefix(events, failed, null, debugStep, files);
+    } else if (!completed && debugStep && flow.passed === false && failed.has(result.failedStepId)) {
       review.debugPath = debugPrefix(events, failed, result.failedStepId, debugStep, files);
     }
     requireData(!flows.some(f => f.file === flow.file));
@@ -241,7 +248,7 @@ export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?
       steps.set(id, number);
     }
   }
-  if (debugStep && statuses.get(debugStep) !== 'failed') review.debugPath = undefined;
+  if (debugStep && statuses.get(debugStep) !== (completed ? 'passed' : 'failed')) review.debugPath = undefined;
   const failures = flows.filter(f => f.passed === false);
   const incomplete = steps.size !== statuses.size || [...steps.keys()].some(id =>
     !statuses.has(id) || statuses.get(id) === 'unknown' || statuses.get(id) === 'cancelled');
@@ -251,9 +258,9 @@ export async function reviewRun(root: string, attempt: ReplayAttempt, debugStep?
     review.reason = '执行记录不完整或与结果矛盾，请先核对原报告';
   }
   if (review.reason) return review;
-  if (typeof result.failedStepId !== 'string' || !failures.some(f => f.step === result.failedStepId) || failures.some(f => !f.step ||
-      statuses.get(f.step) !== 'failed')) {
-    review.reason = '无法将失败步骤对应到完整入口';
+  if (completed ? !review.debugPath : typeof result.failedStepId !== 'string' ||
+      !failures.some(f => f.step === result.failedStepId) || failures.some(f => !f.step || statuses.get(f.step) !== 'failed')) {
+    review.reason = completed ? '无法确认所选步骤的完整执行路径' : '无法将失败步骤对应到完整入口';
     return review;
   }
   const diagnostics = await import(pathToFileURL(path.resolve(__dirname, '../evidence-report/scripts/step-diagnostics.mjs')).href);

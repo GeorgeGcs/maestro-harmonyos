@@ -82,6 +82,18 @@ test('the recorder webview binds current controls, sends only the proposal id, a
   assert.equal(get('emptyTitle').textContent, '正在更新设备画面…');
   dispatch({data:{...state, snapshot:null, busy:false}});
   assert.match(get('emptyHint').textContent, /刷新/);
+  get('replay').emit();
+  assert.deepEqual(sent.pop(),{type:'replay'});
+  get('stepTrace').checked = true;
+  get('stepTrace').emit('change');
+  assert.equal(get('traceWarning').hidden,false);
+  get('replay').emit();
+  assert.deepEqual(sent.pop(),{type:'replay',stepTrace:true});
+  get('refresh').emit();
+  assert.deepEqual(sent.pop(),{type:'refresh'});
+  get('stepTrace').checked = false;
+  get('stepTrace').emit('change');
+  assert.equal(get('traceWarning').hidden,true);
   dispatch({data:{...state, connected:false, snapshot:null}});
   assert.equal(get('emptyTitle').textContent, '连接设备后显示画面');
 });

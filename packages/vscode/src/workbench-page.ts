@@ -41,7 +41,7 @@ function band(name: Icon, title: string, extra = ''): string {
 
 /** Host-provided assets only. No project, source or device data enters the HTML template. */
 export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (name: string) => string, styleSource: string): string {
-  const scripts = ['geometry.js', 'workbench.js', ...(host === 'web' ? ['web-transport.js'] : []), 'recorder.js'];
+  const scripts = ['geometry.js', 'trace-view.js', 'workbench.js', ...(host === 'web' ? ['web-transport.js'] : []), 'recorder.js'];
   const policy = `default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src ${styleSource}; script-src 'nonce-${nonce}';${host === 'web' ? " connect-src 'self';" : ''}`;
   return `<!doctype html><html lang="zh-CN" data-host="${host}"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -92,10 +92,15 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
       ${tool('exportEvidence','导出证据包','report','', '导出报告')}
     </div>
     <div data-on="report" class="mh-tools">
+      <button id="listTraces">历史回看</button>
+      <button id="closeTrace" class="mh-primary" hidden>退出回看</button>
       <button id="history" data-vscode>历史失败与复测</button>
       <button id="runEvidence" hidden>查看失败证据</button>
       <button id="runArtifacts" data-vscode>打开本轮产物</button>
     </div>
+    <label id="stepTraceOption" class="mh-row" title="额外保存操作前后的画面和控件树，耗时会增加，可能包含敏感数据。最多 100 个可见步骤。">
+      <input id="stepTrace" type="checkbox" autocomplete="off" aria-describedby="traceWarning">完整 Trace
+    </label>
     ${tool('stop','停止任务','stop','mh-stop','停止')}
   </div>
 </section>
@@ -117,6 +122,11 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
   <button data-pane="editor">${icon('file')}步骤</button>
   <button data-pane="info">${icon('list')}详情</button>
 </div>
+<section class="mh-row" id="archiveBar" hidden aria-label="本地历史记录">
+  <label for="archiveNames">最近 100 次回放</label>
+  <select id="archiveNames"></select><button id="openTrace">只读打开</button><button id="hideTraces">收起</button>
+</section>
+<div id="traceWarning" role="status" hidden>本机将保存操作前后的截图和控件树，可能含敏感数据。最多额外采集 100 步，会延长回放时间。</div>
 <div id="notice" role="alert" hidden><span id="noticeText"></span><button id="closeNotice" aria-label="收起提示">×</button></div>
 <div class="mh-layout" data-pane="screen">
 <section class="mh-preview" aria-label="设备">
@@ -132,7 +142,7 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
       </div>
     </div>
     <div id="frameWrap" class="mh-deviceShell" hidden><div class="mh-display"><img class="mh-photo" id="runFrame" alt="最近一次运行截图" hidden></div></div>
-    <div id="evidenceWrap" class="mh-deviceShell" hidden><div class="mh-display"><img class="mh-photo" id="stepFrame" alt="步骤截图"></div></div>
+    <div id="evidenceWrap" class="mh-deviceShell" hidden><div class="mh-display"><img class="mh-photo" id="stepFrame" alt="步骤截图"><span id="traceBound" class="mh-bound" hidden></span></div></div>
     <p id="runPreviewStatus" hidden></p>
     <div class="mh-resolution">${icon('chip',14)}<span id="dimensions"></span><span id="layoutBackend" hidden></span></div>
   </div>
@@ -147,6 +157,26 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
   <div id="sourceTabs" class="mh-file" data-on="debug"></div>
   <div id="reportFile" class="mh-heading" data-on="report"></div>
   <div data-on="report" class="report-scroll">
+    <div class="mh-row mh-navigate" id="traceNav" hidden>
+      <button id="stepPrev" aria-label="上一步">上一步</button><button id="stepNext" aria-label="下一步">下一步</button>
+      <input id="findStep" type="search" placeholder="按命令或文件查找" aria-label="按命令或文件查找">
+      <select id="onlyState" aria-label="按状态筛选"><option value="">全部</option><option>失败</option><option>通过</option><option>跳过</option><option>已中断</option></select>
+      <small id="traceCount"></small>
+    </div>
+    <section id="layoutReview" hidden aria-label="操作前后控件树">
+      <div class="mh-row mh-heading">
+        <strong id="layoutPhase">控件树</strong><span id="layoutFacts"></span>
+        <button id="treeToggle" aria-expanded="true" aria-controls="layoutNodes">收起</button>
+      </div>
+      <div id="layoutNodes">
+        <div class="mh-row">
+          <input type="search" id="findLayout" placeholder="控件 ID、容器或类型" aria-label="按控件 ID、容器或类型查找">
+          <label><input type="checkbox" id="changesOnly"> 只看变化</label>
+        </div>
+        <div id="layoutRows" class="mh-tree" role="group" aria-label="选择控件并在左侧截图中查看位置"></div>
+        <p id="layoutNote" role="status"></p>
+      </div>
+    </section>
     <section id="failureScene" class="mh-scene" aria-label="只读失败现场" hidden>
       <div class="mh-row"><strong>失败现场 · 只读</strong><button id="closeScene">返回步骤列表</button></div>
       <p id="sceneSummary"></p>
@@ -154,6 +184,9 @@ export function workbenchPage(host: 'vscode' | 'web', nonce: string, asset: (nam
       <ol id="sceneFacts"></ol>
     </section>
     <div id="reportSteps" class="mh-report" aria-label="步骤耗时"></div>
+    <div class="mh-row" id="stepPages" hidden>
+      <button id="pageBack">上一页</button><span id="pageIndex"></span><button id="pageNext">下一页</button>
+    </div>
     ${band('file','对应源码','<small id="sourceLine"></small>')}
     <div id="reportCode" class="mh-codebox"></div>
     <div id="comparisonImages" class="gallery" role="group" aria-label="视觉断言对比" hidden></div>

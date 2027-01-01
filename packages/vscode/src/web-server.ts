@@ -11,7 +11,7 @@ export interface LocalClient {
   close(): Promise<void>;
 }
 
-const media = new Set(['geometry.js','workbench.js','web-transport.js','recorder.js','recorder.css']);
+const media = new Set(['geometry.js','trace-view.js','workbench.js','web-transport.js','recorder.js','recorder.css']);
 const ticket = () => randomBytes(32).toString('hex');
 const maxRequest = 64 * 1024;
 

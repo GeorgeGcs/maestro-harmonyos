@@ -20,7 +20,14 @@ export interface ReplayEvidenceLink {
 }
 
 interface ElementWait { condition: 'visible' | 'notVisible'; budgetMs: number; elapsedMs: number; satisfied: boolean }
+export interface TraceLayout {
+  incomplete: boolean;
+  before?: { imageHash?: string };
+  after?: { imageHash?: string };
+}
+
 export interface ReplayStepEvidence {
+  layout?: TraceLayout;
   links: ReplayEvidenceLink[];
   reason?: string;
   elapsedMs?: number;
@@ -215,6 +222,13 @@ export async function replayEvidence(failure: ReplayFailure, stepId?: string, in
       const line = yaml.toString('utf8').slice(0, step.sourceOffset).split(/\r\n?|\n/).length;
       const label = step.outcome === 'Failed' ? '跳到失败 YAML' : '跳到执行 YAML';
       links.unshift({ label: `${label}（第 ${line} 行）`, file: source, offset: step.sourceOffset, sha256: step.sourceSha256 });
+      if (evidence.some(e => object(e) && e.kind === 'hierarchy' && e.phase === 'before')) {
+        const layouts = await import(pathToFileURL(path.resolve(__dirname, '../evidence-report/scripts/step-layout.mjs')).href);
+        details.layout = await layouts.recordedLayout(entries[0], step, line, details.elapsedMs, result, async (relative: string, _hash: string, limit: number) => {
+          const file = await localFile(root, relative);
+          return file ? boundedRead(file, limit).catch(() => undefined) : undefined;
+        }).catch(() => ({ incomplete: true }));
+      }
       if (review && step.outcome === 'Failed') {
         details.scene = await failureScene(result, index.entries, events, step, yaml.toString('utf8'), async (relative, hash) => {
           const file = await localFile(root, relative);
@@ -290,15 +304,21 @@ export async function evidenceImage(link: ReplayEvidenceLink): Promise<{ label: 
 }
 
 // A retry or a second Flow can produce identical basenames in another directory.
-export async function stepImages(links: ReplayEvidenceLink[]) {
+export async function stepImages(links: ReplayEvidenceLink[], layout?: TraceLayout) {
   const preview = (link?: ReplayEvidenceLink) => link && evidenceImage(link).catch(() => undefined);
   // Older runs may contain just the original rectangle overlay, without the compared inputs.
   const hasInputs = links.some(link => link.comparison?.role === 'expected' || link.comparison?.role === 'actual');
-  const before = links.find(link => link.screenshotPhase === 'before');
-  const after = links.find(link => link.screenshotPhase === 'failure' && !link.comparison) ??
-    links.find(link => link.screenshotPhase === 'after') ??
-    (!hasInputs ? links.find(link => link.comparison?.role === 'diff') : undefined);
-  const images = (await Promise.all([preview(before), preview(after)])).filter(Boolean);
+  const frame = (phase: ReplayEvidenceLink['screenshotPhase']) =>
+    links.find(link => link.screenshotPhase === phase && !link.comparison && path.basename(path.dirname(link.file)) === 'screenshots') ??
+    links.find(link => link.screenshotPhase === phase && !link.comparison);
+  const before = frame('before');
+  const after = frame('failure') ?? frame('after') ?? (!hasInputs ? links.find(link => link.comparison?.role === 'diff') : undefined);
+  const images = (await Promise.all([before,after].map(async (link,i) => {
+    const item = await preview(link);
+    if (!item) return;
+    const side = i === 0 ? 'before' : 'after';
+    return link?.sha256 && link.sha256 === layout?.[side]?.imageHash && !link.comparison ? { ...item, side } : item;
+  }))).filter(Boolean);
   if (!hasInputs) return { images };
   type Group = { expected?: ReplayEvidenceLink; actual?: ReplayEvidenceLink; diff?: ReplayEvidenceLink; duplicate?: boolean };
   const groups = new Map<string, Group>();

@@ -171,7 +171,7 @@ if ($LASTEXITCODE) { throw '检查原始归档和执行结果' }
 - `--vary` 只接受一个变化项，如 `runnerSha256`、`hapSha256`、`backend` 或 `assignment`。同组环境混用、设备位置变化、额外的环境差异和未观察到声明的变化，都会阻止计算提速。`--require-success` 检查本组是否通过。`--require-comparable` 要求有对照组和环境记录，无法计算差异时仍写入报告并返回 1。查 `comparison.reasons` 看阻止比较的原因。每轮的 `summarySha256` 可用来核对原始汇总。
 - `firstPass.passed` 是有完整轨迹、未观察到重试的通过批数。`passedWithRetry` 单列重试后通过。`unknown` 单列无法确认重试的通过批数。逐入口查看 `flows`，其中 `retried: null` 表示证据不足。
 - `launch.afterStop` 只收集紧接成功 `stopApp` 的启动。其余归入 `launch.other`，不能据此断定操作系统完成了冷启动或热启动。`dispatch` 从派发 `aa start` 计到命令返回。`firstFocus` 与 `stableFocus` 都从命令返回时开始，前者计到第一次观察到目标窗口，后者计到连续确认。两项耗时重叠。`firstVisible` 从启动命令开始，计到紧接着的 `assertVisible` 通过，缺少该断言就留空。它反映指定控件的检查时间，不能当作首帧时间。
-- `focusChecks` 统计有焦点记录的启动次数、稳定次数、有效采样、查询超时、读取错误和重新激活。查询超时后仍可能在原有时限内完成连续确认。该计数不代表 Flow 重跑。旧版未记录焦点时这一项是 `null`。
+- `focusChecks` 统计有焦点记录的启动次数、稳定次数、有效采样、查询超时、读取错误和重新激活。普通启动最多等待 12 秒，受命令超时限制。中点只决定是否允许再次激活，不会截短这次窗口查询。无参数启动过了中点，且刚刚完成的查询明确返回未获焦点时，最多再激活一次。超时、窗口读取失败或早先的未命中均不能单独触发再次激活。仍需连续两次确认目标窗口。该计数不代表 Flow 重跑。旧版未记录焦点时这一项是 `null`。
 
 ## 在专用模拟器使用 RPC
 

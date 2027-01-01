@@ -146,3 +146,19 @@ test('baseline saving requires a separate path, explicit overwrite and an unchan
   assert.deepEqual(await fs.readFile(source), png);
   assert.ok(!(await fs.readdir(root)).some(file => file.endsWith('.tmp')));
 });
+
+test('step preview pairs the automatic frame instead of the explicit takeScreenshot output', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'maestro-frame-'));
+  t.after(() => fs.rm(root,{ recursive:true, force:true }));
+  const automatic = path.join(root,'screenshots','step-005-takeScreenshot.png');
+  const explicit = path.join(root,'takeScreenshot','receipt.png');
+  for (const file of [automatic,explicit]) {
+    await fs.mkdir(path.dirname(file)); await fs.writeFile(file,png);
+  }
+  const links = [explicit,automatic].map(file => ({file,label:path.basename(file),sha256:replayFileHash(png),screenshotPhase:'after' as const}));
+  const selected = await stepImages(links,{incomplete:false,after:{imageHash:replayFileHash(png)}});
+  assert.equal(selected.images[0]?.label,path.basename(automatic));
+  assert.equal((selected.images[0] as { side?: string }).side,'after');
+  const unverified = await stepImages(links,{incomplete:true,after:{imageHash:'unverified'}});
+  assert.ok(!('side' in unverified.images[0]!));
+});

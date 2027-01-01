@@ -7,7 +7,13 @@
   let selectedPoint = null;
   let lastSnapshotId = null;
   let selectorPreview = null;
-  const send = (type, extra = {}) => host.postMessage({ type, ...extra });
+  const traceOption = element('stepTrace');
+  traceOption.checked = false;
+  traceOption.addEventListener('change', () => { element('traceWarning').hidden = !traceOption.checked; });
+  const send = (type, extra = {}) => {
+    const trace = traceOption.checked && ['replay','runFile','debugFile','debugFailure','debugStep','runFileWithHap','rerun'].includes(type);
+    host.postMessage({ type, ...extra, ...(trace && {stepTrace:true}) });
+  };
   const workbench = window.createWorkbench(send, host.controls);
   const action = data => { if (state.connected && !state.busy) send('action', { action: data }); };
   const selectNode = (node, point = null) => {
@@ -44,6 +50,7 @@
     element('stop').disabled = state.run?.active
       ? !state.run.canStop || state.run.status === '正在停止'
       : !state.busy && !state.connected;
+    traceOption.disabled = state.busy || !!state.run?.active;
     element('runFile').disabled = state.busy;
     element('runFileWithHap').disabled = state.busy;
     element('startTouch').disabled = state.busy;
@@ -52,6 +59,8 @@
     element('checkTouchSyntax').disabled = !state.touch?.canReplay;
     element('runArtifacts').disabled = !state.run?.artifacts;
     element('history').disabled = state.busy;
+    element('listTraces').disabled = state.busy || state.connected;
+    element('openTrace').disabled = state.busy || state.connected || !element('archiveNames').value;
     element('rerun').disabled = state.busy || state.run?.status === '结果未确认' || !(state.run?.release || state.run?.notStarted);
     element('runPreview').disabled = !state.run?.active || !state.run.canPreview || state.run.status === '正在停止';
     element('runEvidence').hidden = !state.run?.artifacts || state.run.active || state.run.status === '通过';
@@ -200,7 +209,7 @@
   window.addEventListener('message', event => {
     if (host.local && (event.origin !== window.location.origin || event.source !== window)) return;
     if (!event.data || typeof event.data !== 'object') return;
-    if (['notice','workbenchSource'].includes(event.data.type)) { workbench.message(event.data); return; }
+    if (['notice','workbenchSource','traceOptions'].includes(event.data.type)) { workbench.message(event.data); return; }
     if (event.data?.type === 'selectorPreview') {
       const { snapshotId, nodeId, candidates } = event.data;
       if (snapshotId === state.snapshot?.snapshotId && nodeId === selectedNode?.nodeId) {
@@ -218,7 +227,7 @@
       const panel = element('stepEvidence');
       panel.hidden = evidence.type === 'clearEvidence';
       element('evidenceHeading').textContent = evidence.stepLabel ? `步骤证据 · ${evidence.stepLabel}` : '步骤证据';
-      element('evidenceReason').textContent = evidence.reason || (evidence.links?.length ? '' : '本步骤暂无可用产物。');
+      element('evidenceReason').textContent = evidence.reason || (evidence.links?.length || evidence.images?.length || evidence.code ? '' : '本步骤暂无可用产物。');
       const timing = element('evidenceTiming');
       timing.hidden = !Number.isSafeInteger(evidence.elapsedMs);
       timing.textContent = timing.hidden ? '' : `步骤耗时 ${(evidence.elapsedMs / 1000).toFixed(2)} 秒`;

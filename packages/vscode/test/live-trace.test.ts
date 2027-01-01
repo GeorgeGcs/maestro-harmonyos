@@ -119,3 +119,23 @@ test('new activity in an earlier discovered flow heads the recent list', async t
   await one('after');
   assert.deepEqual((await trace.read()).steps.map(step => step.command), ['after', 'middle', 'before']);
 });
+
+test('a finished loop exposes every occurrence past the 200-row live window, with a bounded fallback', () => {
+  const trace = new LiveTrace('ignored'), file = path.resolve('nested.yaml');
+  const add = (count: number) => {
+    const events = Array.from({ length: count }, (_, n) => {
+      const row = { commandName:'TapOnElementCommand', executionSequence:n, stepId:randomUUID(),
+        sourceIdentity:file, sourcePath:'sources/'+'1'.repeat(64)+'.yaml', sourceSha256:'1'.repeat(64),sourceOffset:42 };
+      return [{...row,event:'stepStarted'}, {...row,event:'stepFinished',outcome:'Completed'}];
+    }).flat();
+    trace.loadSealed(randomUUID(),file,events);
+  };
+  add(231);
+  assert.equal(trace.snapshot(false).steps.length,200);
+  assert.equal(trace.snapshot(true).steps.length,231);
+  assert.equal(trace.snapshot(true).steps.at(-1)?.sequence,0);
+  assert.equal(trace.snapshot(true).limited,false);
+  add(4096);
+  assert.equal(trace.snapshot(true).limited,true);
+  assert.equal(trace.snapshot(true).steps.length,200);
+});

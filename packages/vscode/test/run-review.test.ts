@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { TraceHistory } from '../src/trace-history';
 import { changedInputs, failureSelection, historyAttempt, historyNames, reviewRun, selectEntries } from '../src/run-review';
 import { replayFileHash } from '../src/replay-evidence';
 import type { ImpactSuite } from '../src/flow-impact';
@@ -33,7 +34,7 @@ test('selecting all uses the original suite and a subset never widens silently',
 
 const hash = (s: string) => replayFileHash(Buffer.from(s));
 
-async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed', passed: boolean | null = false, outcome: string | null = 'Failed', indexStatus = 'failed') {
+async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed', passed: boolean | null = false, outcome: string | null = 'Failed', indexStatus = 'failed', clean = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-review-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const name = 'replay-2026-01-27T14-03-09-100Z-' + randomUUID();
@@ -55,7 +56,7 @@ async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed',
   const trace = [{ protocol: 'maestro.harmonyos.retry-trace', schemaVersion: 2, event: 'traceStarted',
     runId, attemptId, flowPath: file, flowSha256: hash(source), flowExecutionId: id },
   { event: 'stepStarted', stepId, executionSequence: 0, sequence: 0, flowExecutionId: id,
-    sourceIdentity: file, sourceSha256: hash(source), sourceOrigin: 'yaml', sourceOffset: source.indexOf('assertTrue'),
+    sourceIdentity: file, sourceSha256: hash(source), sourcePath: 'sources/'+hash(source)+'.yaml', sourceOrigin: 'yaml', sourceOffset: source.indexOf('assertTrue'),
     commandName: 'AssertConditionCommand' },
   { event: outcome === null ? 'stepInterrupted' : 'stepFinished', stepId, executionSequence: 0, outcome, sequence: 1, flowExecutionId: id },
   { event: 'flowFinished', success: passed, sequence: 2, flowExecutionId: id },
@@ -66,8 +67,8 @@ async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed',
   const entries = [{ stepId, status: indexStatus, evidence: evidence.map(([file, content]) => ({
     kind: 'log', path: file, state: 'available', sha256: hash(content),
   })) }];
-  const result = envelope('runResult', { status, deviceId: 'emulator', error: { code: 'ASSERTION_FAILED' },
-    failedStepId: stepId, cleanup: { state: 'complete', errors: [] }, input: { path: 'input.json', sha256: hash(input) } });
+  const result = envelope('runResult', { status, deviceId: 'emulator', error: clean ? null : { code: 'ASSERTION_FAILED' },
+    failedStepId: clean ? null : stepId, cleanup: { state: 'complete', errors: [] }, input: { path: 'input.json', sha256: hash(input) } });
   const files = [['result.json', result], ['input.json', input], ['evidence-index.json', envelope('evidenceIndex', { entries })]];
   for (const [name, content] of files) await fs.writeFile(path.join(dir, name), content);
   await fs.writeFile(path.join(dir, 'agent-manifest.json'), JSON.stringify({ runId, attemptId, schemaVersion: 1,
@@ -79,6 +80,47 @@ async function fixture(t: TestContext, status = 'failed', receipt = 'confirmed',
   const attempt = await historyAttempt(root, name);
   return { root, attempt, marker, exit, file, name, stepId };
 }
+
+test('history view binds a step to the sealed attempt, never exposes a replay action or opens an arbitrary path', async t => {
+  const { root, name, attempt, stepId } = await fixture(t);
+  const store = new TraceHistory();
+  assert.deepEqual((await store.list(root)).names,[name]);
+  await assert.rejects(store.open(root, '../'+name, () => true), /刷新历史/);
+  assert.equal(await store.open(root, name, () => false),false);
+  assert.equal(store.active,false);
+  assert.equal(await store.open(root, name, () => true),true);
+  const { run, canExportEvidence } = store.presentation();
+  assert.ok(run?.archived && !canExportEvidence);
+  assert.equal(run.progress.steps.length,1);
+  assert.ok(!JSON.stringify(run).includes(path.basename(root)));
+  assert.equal(await store.evidence('stale',stepId),undefined);
+  assert.equal(await store.evidence(run.id,randomUUID()),undefined);
+  const item = await store.evidence(run.id,stepId);
+  assert.deepEqual(item?.links,[]);
+  assert.ok(!item?.failureDebug || !('line' in item.failureDebug));
+  await fs.appendFile(path.join(attempt.attemptDir,'evidence-index.json'),' ');
+  await assert.rejects(store.evidence(run.id,stepId),/变化/);
+  store.clear();
+  assert.equal(await store.evidence(run.id,stepId),undefined);
+  assert.deepEqual(store.presentation(),{});
+});
+
+test('debugging a completed step is a separate path and requires completion, release, exit and input receipts', async t => {
+  const { root, attempt, stepId, marker } = await fixture(t,'passed','confirmed',true,'Completed','passed',true);
+  const review = () => reviewRun(root,attempt,stepId,{ completed:true });
+  assert.equal((await reviewRun(root,attempt,stepId)).debugPath,undefined);
+  const plan = await review();
+  assert.equal(plan.reason,undefined);
+  assert.equal(plan.debugPath?.length,1);
+  assert.equal((await reviewRun(root,attempt,randomUUID(),{ completed:true })).debugPath,undefined);
+  await fs.unlink(marker);
+  assert.match((await review()).reason!,/释放/);
+  for (const [outcome, receipt] of [['Completed','unknown'], ['Failed','confirmed'], ['Skipped','confirmed']]) {
+    const other = await fixture(t,'passed',receipt,true,outcome,'passed',true);
+    const result = await reviewRun(other.root,other.attempt,other.stepId,{ completed:true });
+    assert.ok(result.reason);
+  }
+});
 
 test('failure debug prefix requires the actual failed step and a verified trace', async t => {
   const { root, attempt, file, stepId } = await fixture(t);

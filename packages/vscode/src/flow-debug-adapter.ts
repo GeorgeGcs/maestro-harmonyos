@@ -184,14 +184,14 @@ class FlowAdapter implements vscode.DebugAdapter {
 
 export function registerFlowDebugger(context: vscode.ExtensionContext, hooks: Hooks): void {
   context.subscriptions.push(
-    vscode.commands.registerCommand('harmonyosRecorder.debugFlow', async (uri?: vscode.Uri, fromPanel = false) => {
+    vscode.commands.registerCommand('harmonyosRecorder.debugFlow', async (uri?: vscode.Uri, fromPanel = false, stepTrace = false) => {
       const file = uri ?? vscode.window.activeTextEditor?.document.uri;
       if (file?.scheme !== 'file' || !/\.ya?ml$/i.test(file.fsPath)) {
         await vscode.window.showErrorMessage('请先打开一个本地 YAML 文件。');
         return;
       }
       return vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(file),
-        { type, name: '调试 HarmonyOS Flow', request: 'launch', flow: file.fsPath, stopOnEntry: true, fromPanel: fromPanel === true });
+        { type, name: '调试 HarmonyOS Flow', request: 'launch', flow: file.fsPath, stopOnEntry: true, fromPanel: fromPanel === true, stepTrace: stepTrace === true });
     }),
     vscode.debug.registerDebugConfigurationProvider(type, {
       resolveDebugConfiguration(_folder, config) {

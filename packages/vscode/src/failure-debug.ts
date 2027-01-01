@@ -6,8 +6,8 @@ import type { InteractiveRun } from './interactive-run';
 import { boundedRead, localFile, replayFileHash } from './replay-evidence';
 import { reviewRun, type TraceLocation } from './run-review';
 
-const changed = '入口或依赖已修改，无法复现原失败位置。请保存后重新运行。';
-const unsafe = '无法核对失败步骤或设备释放状态，请查看原报告。';
+const changed = '入口或依赖已修改，无法复现原执行位置。请保存后重新运行。';
+const unsafe = '无法核对所选步骤或设备释放状态，请查看原报告。';
 const limit = 8 * 1024 * 1024;
 
 // A loop can visit the same child many times. Count line endings once per
@@ -64,8 +64,9 @@ export async function checkedPath(root: string, entry: string, hashes: Map<strin
   }));
 }
 
-export async function failureDebugPlan(run: InteractiveRun | undefined, id: unknown, stepId: unknown) {
-  if (!run || run.viewId !== id || run.status !== '失败' || !run.failure || run.failure !== stepId ||
+export async function failureDebugPlan(run: InteractiveRun | undefined, id: unknown, stepId: unknown, completed = false) {
+  if (!run || run.viewId !== id || typeof stepId !== 'string' || !stepId ||
+      (completed ? run.status !== '通过' || !!run.failure : run.status !== '失败' || run.failure !== stepId) ||
       !run.attempt || !run.releaseConfirmed || !await run.canRepeat()) throw new Error(unsafe);
   const { root, input, connection } = run.request;
   const entry = input.flowPath;
@@ -73,13 +74,13 @@ export async function failureDebugPlan(run: InteractiveRun | undefined, id: unkn
       input.gitSelection || !/\.ya?ml$/i.test(entry)) {
     throw new Error('请用已保存的单个入口运行，暂不支持草稿、套件和安装任务。');
   }
-  const review = await reviewRun(root, run.attempt, run.failure);
+  const review = await reviewRun(root, run.attempt, stepId, { completed });
   if (review.reason) throw new Error(review.reason);
-  if (review.deviceId !== connection.deviceId || !review.released || review.status !== 'failed' ||
+  if (review.deviceId !== connection.deviceId || !review.released || review.status !== (completed ? 'passed' : 'failed') ||
       review.flows.length !== 1 || review.sources.length !== 1 || review.sources[0] !== pathKey(entry) ||
       pathKey(path.resolve(root, review.flows[0].file)) !== pathKey(entry) || !review.debugPath?.length) throw new Error(unsafe);
   const target = review.debugPath.at(-1)!;
-  const live = run.progress.steps.find(step => step.id === stepId && step.state === '失败');
+  const live = run.progress.steps.find(step => step.id === stepId && step.state === (completed ? '通过' : '失败'));
   if (!live?.source || live.source.sha256 !== target.hash || live.source.offset !== target.offset ||
       pathKey(live.source.identity) !== pathKey(target.file) || live.command !== target.command) throw new Error(unsafe);
   const route = await checkedPath(root, entry, review.files, review.debugPath);

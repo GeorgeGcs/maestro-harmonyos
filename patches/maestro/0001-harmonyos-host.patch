@@ -1262,7 +1262,7 @@ index e28b868..246bfd9 100644
  
      override fun call(): Int {
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
-index 885ea92..714eaba 100644
+index 885ea92..969e56c 100644
 --- a/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/command/TestCommand.kt
 @@ -19,6 +19,7 @@
@@ -1354,7 +1354,7 @@ index 885ea92..714eaba 100644
      @Option(names = ["-c", "--continuous"])
      private var continuous: Boolean = false
  
-@@ -156,6 +190,23 @@ class TestCommand : Callable<Int> {
+@@ -156,6 +190,28 @@ class TestCommand : Callable<Int> {
      )
      private var testOutputDir: String? = null
  
@@ -1370,6 +1370,11 @@ index 885ea92..714eaba 100644
 +    @Option(names = ["--harmonyos-attempt-no"])
 +    private var harmonyOsAttemptNo: Int = 1
 +
++    @Option(names = ["--harmonyos-step-trace"], description = [
++        "Save extra before/after screenshots and UI trees for up to 100 visible steps. May capture sensitive data. Requires --harmonyos-agent-output.",
++    ])
++    private var harmonyOsStepTrace: Boolean = false
++
 +    @Option(names = ["--harmonyos-debug-port"], hidden = true)
 +    private var harmonyOsDebugPort: Int? = null
 +
@@ -1378,7 +1383,7 @@ index 885ea92..714eaba 100644
      @Option(
          names = ["--flatten-debug-output"],
          description = ["All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with --debug-output. Useful for CI."]
-@@ -220,7 +271,7 @@ class TestCommand : Callable<Int> {
+@@ -220,7 +276,7 @@ class TestCommand : Callable<Int> {
      )
      private var appleTeamId: String? = null
  
@@ -1387,10 +1392,16 @@ index 885ea92..714eaba 100644
      var platform: String? = null
  
      @Option(
-@@ -248,6 +299,154 @@ class TestCommand : Callable<Int> {
+@@ -248,6 +304,160 @@ class TestCommand : Callable<Int> {
      }
    
      override fun call(): Int {
++        @Suppress("DEPRECATION")
++        if (harmonyOsStepTrace && (!isHarmonyOs() || harmonyOsAgentOutput == null || continuous || analyze ||
++                changedSince != null || shardHistory != null || shardAffinity != null || shardOutput != null ||
++                shardSplit != null || shardAll != null || legacyShardCount != null)) {
++            throw CliError("--harmonyos-step-trace requires a finite, unsharded HarmonyOS test with --harmonyos-agent-output.")
++        }
 +        if (harmonyOsDebugPort != null && (!isHarmonyOs() || harmonyOsAgentOutput == null ||
 +                System.getenv("MAESTRO_HARMONYOS_INTERACTIVE") != "1" || continuous || analyze ||
 +                flowFiles.size != 1 || !flowFiles.first().isFile)) {
@@ -1461,7 +1472,7 @@ index 885ea92..714eaba 100644
 +                "ability" to System.getenv("MAESTRO_HARMONYOS_ABILITY"), "module" to System.getenv("MAESTRO_HARMONYOS_MODULE"),
 +                "includeTags" to includeTags, "excludeTags" to excludeTags, "continuous" to continuous,
 +                "shardSplit" to shardSplit, "shardAll" to shardAll, "analyze" to analyze,
-+                "format" to format.name),
++                "format" to format.name).let { if (harmonyOsStepTrace) it + ("stepTrace" to true) else it },
 +        )
 +        val report = harmonyOsAgentReport!!
 +        if (System.getenv("MAESTRO_HARMONYOS_INTERACTIVE") == "1") {
@@ -1542,7 +1553,7 @@ index 885ea92..714eaba 100644
          TestDebugReporter.install(
              debugOutputPathAsString = debugOutput,
              flattenDebugOutput = flattenDebugOutput,
-@@ -273,14 +472,9 @@ class TestCommand : Callable<Int> {
+@@ -273,14 +483,9 @@ class TestCommand : Callable<Int> {
          }
  
          val executionPlan = try {
@@ -1559,7 +1570,7 @@ index 885ea92..714eaba 100644
          }
  
          val resolvedTestOutputDir = resolveTestOutputDir(executionPlan)
-@@ -290,7 +484,7 @@ class TestCommand : Callable<Int> {
+@@ -290,7 +495,7 @@ class TestCommand : Callable<Int> {
          val debugOutputPath = TestDebugReporter.getDebugOutputPath()
  
          // Track test execution start
@@ -1568,7 +1579,7 @@ index 885ea92..714eaba 100644
          val platform = parent?.platform ?: "unknown"
          val deviceCount = getDeviceCount(executionPlan)
  
-@@ -332,6 +526,7 @@ class TestCommand : Callable<Int> {
+@@ -332,6 +537,7 @@ class TestCommand : Callable<Int> {
       * Get the list of device IDs that will be used for test execution
       */
      private fun getDeviceIds(plan: ExecutionPlan): List<String> {
@@ -1576,7 +1587,7 @@ index 885ea92..714eaba 100644
          val includeWeb = executionPlanIncludesWebFlow(plan)
          val connectedDevices = DeviceService.listConnectedDevices(
              includeWeb = includeWeb,
-@@ -345,6 +540,29 @@ class TestCommand : Callable<Int> {
+@@ -345,6 +551,29 @@ class TestCommand : Callable<Int> {
              .toList()
      }
  
@@ -1606,7 +1617,7 @@ index 885ea92..714eaba 100644
      private fun resolveTestOutputDir(plan: ExecutionPlan): Path? {
          // Command line flag takes precedence
          testOutputDir?.let { return File(it).toPath() }
-@@ -369,27 +587,53 @@ class TestCommand : Callable<Int> {
+@@ -369,27 +598,53 @@ class TestCommand : Callable<Int> {
            PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
          }
  
@@ -1679,7 +1690,7 @@ index 885ea92..714eaba 100644
  
          val missingDevices = requestedShards - deviceIds.size
          if (missingDevices > 0) {
-@@ -408,10 +652,11 @@ class TestCommand : Callable<Int> {
+@@ -408,10 +663,11 @@ class TestCommand : Callable<Int> {
              else -> 1
          }
  
@@ -1695,7 +1706,7 @@ index 885ea92..714eaba 100644
  
          val chunkPlans = makeChunkPlans(plan, effectiveShards, onlySequenceFlows)
  
-@@ -469,12 +714,14 @@ class TestCommand : Callable<Int> {
+@@ -469,12 +725,14 @@ class TestCommand : Callable<Int> {
          chunkPlans: List<ExecutionPlan>,
          debugOutputPath: Path,
      ): Triple<Int?, Int?, TestExecutionSummary?> {
@@ -1711,7 +1722,7 @@ index 885ea92..714eaba 100644
          return MaestroSessionManager.newSession(
              host = parent?.host,
              port = parent?.port,
-@@ -485,49 +732,95 @@ class TestCommand : Callable<Int> {
+@@ -485,50 +743,96 @@ class TestCommand : Callable<Int> {
              isHeadless = headless,
              screenSize = screenSize,
              reinstallDriver = reinstallDriver,
@@ -1787,8 +1798,8 @@ index 885ea92..714eaba 100644
 +            } finally {
 +                if (interactive != null && driver != null) {
 +                    driver.stopFramePreview()
-+                }
-+            }
+                 }
+             }
 +        }.also {
 +            agentSession?.let { harmonyOsAgentReport?.sessionClosedNormally(it) }
 +        }
@@ -1828,7 +1839,7 @@ index 885ea92..714eaba 100644
 +            if (continuous) {
 +                if (!flattenDebugOutput) {
 +                    TestDebugReporter.deleteOldFiles()
-                 }
++                }
 +                TestRunner.runContinuous(
 +                    maestro,
 +                    device,
@@ -1840,10 +1851,11 @@ index 885ea92..714eaba 100644
 +                )
 +            } else {
 +                runSingleFlow(maestro, device, flowFile, debugOutputPath, deviceId)
-             }
++            }
          }
      }
-@@ -574,6 +867,7 @@ class TestCommand : Callable<Int> {
+ 
+@@ -574,6 +878,7 @@ class TestCommand : Callable<Int> {
              analyze = analyze,
              apiKey = authToken,
              deviceId = deviceId,
@@ -1851,7 +1863,7 @@ index 885ea92..714eaba 100644
          )
          val duration = System.currentTimeMillis() - startTime
  
-@@ -621,6 +915,7 @@ class TestCommand : Callable<Int> {
+@@ -621,6 +926,7 @@ class TestCommand : Callable<Int> {
              reporter = ReporterFactory.buildReporter(format, testSuiteName),
              captureSteps = format == ReportFormat.HTML_DETAILED,
              captureFullArtifacts = analyze,
@@ -4319,10 +4331,10 @@ index 0000000..0cda661
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
 new file mode 100644
-index 0000000..fabd60a
+index 0000000..54d8968
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,521 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -4339,6 +4351,7 @@ index 0000000..fabd60a
 +import maestro.orchestra.debug.ExecutionTraceEnd
 +import maestro.orchestra.debug.RetryExecutionEvent
 +import maestro.orchestra.debug.OrchestraListener
++import maestro.orchestra.debug.StepTraceCapture
 +import maestro.orchestra.yaml.YamlCommandReader
 +import java.io.File
 +import java.nio.file.Files
@@ -4366,6 +4379,8 @@ index 0000000..fabd60a
 +    private var closedSession: UUID? = null
 +    internal var interactive: HarmonyOsInteractiveRun? = null
 +    internal var debugger: HarmonyOsFlowDebug? = null
++    internal var stepTrace: StepTraceCapture? = null
++        private set
 +
 +    internal fun checkStop() {
 +        if (interactive?.shouldStop() == true) attempt.requestCancel()
@@ -4639,7 +4654,7 @@ index 0000000..fabd60a
 +                                else -> "after"
 +                            }
 +                            attempt.recordFile(id, kind, path, phase, capturedAt)
-+                            captured.getOrPut(id) { mutableSetOf() } += kind
++                            if (phase != "before") captured.getOrPut(id) { mutableSetOf() } += kind
 +                        }
 +                    }
 +                }
@@ -4707,7 +4722,7 @@ index 0000000..fabd60a
 +                                    else -> "after"
 +                                }
 +                                attempt.recordFile(id, kind, path, phase, time)
-+                                captured.getOrPut(id) { mutableSetOf() } += kind
++                                if (phase != "before") captured.getOrPut(id) { mutableSetOf() } += kind
 +                            }
 +                        }
 +                    }
@@ -4810,6 +4825,9 @@ index 0000000..fabd60a
 +                null, deviceId ?: "unselected", "flow", mapper.valueToTree(mapOf("sources" to sources, "configuration" to configuration)),
 +            )
 +            val report = HarmonyOsCliAgentReport(attempt, sourceHashes)
++            if (configuration["stepTrace"] == true) {
++                report.stepTrace = StepTraceCapture { attempt.isCancellationRequested || report.interactive?.shouldStop() == true }
++            }
 +            try {
 +                if (flows.size == 1 && flows.first().isFile) attempt.setFlow(flows.first().toPath())
 +            } catch (error: Throwable) {
@@ -8301,7 +8319,7 @@ index ceab882..48cf6f9 100644
              }
          }
 diff --git a/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt b/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
-index b79b107..0852930 100644
+index b79b107..e54ae44 100644
 --- a/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
 @@ -1,6 +1,7 @@
@@ -8361,19 +8379,20 @@ index b79b107..0852930 100644
  
          var debugOutput = FlowDebugOutput()
          val flowStartTime = System.currentTimeMillis()
-@@ -191,7 +201,10 @@ class TestSuiteInteractor(
+@@ -191,7 +201,11 @@ class TestSuiteInteractor(
                      maestro = maestro,
                      artifactsDir = flowDir,
                      captureFullArtifacts = captureFullArtifacts,
 -                    listeners = listOf(CliConsoleListener(shardPrefix)),
 +                    captureStepEvidence = agentReport?.interactive != null,
++                    stepTrace = agentReport?.stepTrace,
 +                    listeners = listOfNotNull(CliConsoleListener(shardPrefix), agentObserver),
 +                    beforeCommand = agentObserver?.debugHook,
 +                    onCommandStart = { index, command -> agentObserver?.starting(command, index) },
                      onCommandFailed = { _, _, _ -> Orchestra.ErrorResolution.FAIL },
                      onCommandGeneratedOutput = { command, defects, screenshot ->
                          logger.info("${shardPrefix}${command.description()} generated output")
-@@ -205,10 +218,17 @@ class TestSuiteInteractor(
+@@ -205,10 +219,17 @@ class TestSuiteInteractor(
                      },
                  )
  
@@ -8392,7 +8411,7 @@ index b79b107..0852930 100644
                  logger.error("${shardPrefix}Failed to complete flow", e)
                  flowStatus = FlowStatus.ERROR
                  errorMessage = ErrorViewUtils.exceptionToMessage(e)
-@@ -223,7 +243,7 @@ class TestSuiteInteractor(
+@@ -223,7 +244,7 @@ class TestSuiteInteractor(
                  status = flowStatus,
                  duration = flowDuration,
                  shardIndex = shardIndex,
@@ -8401,7 +8420,7 @@ index b79b107..0852930 100644
              )
          )
  
-@@ -261,7 +281,7 @@ class TestSuiteInteractor(
+@@ -261,7 +282,7 @@ class TestSuiteInteractor(
                  status = flowStatus,
                  failure = if (flowStatus == FlowStatus.ERROR) {
                      TestExecutionSummary.Failure(
@@ -14434,10 +14453,10 @@ index 0000000..6f5cc51
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
 new file mode 100644
-index 0000000..abf08b5
+index 0000000..0c03f71
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,718 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -15023,6 +15042,20 @@ index 0000000..abf08b5
 +        write("suite/media/approved.png", "other fixture")
 +        WorkspaceExecutionPlanner.plan(setOf(suite), emptyList(), emptyList(), null)
 +        check(suite, "passed")
++    }
++
++    @Test fun `step trace needs an agent evidence root and rejects sharding before device selection`() {
++        val yaml = flow("- back")
++        mockkObject(HarmonyOsSessionSupport) {
++            every { HarmonyOsSessionSupport.selectDevice(any(), any()) } throws AssertionError("Unexpected HDC selection")
++            for (extra in listOf(emptyArray(), arrayOf("--harmonyos-agent-output", root.resolve("agent").toString(), "--shard-split", "1"))) {
++                val rc = CommandLine(App()).execute("--platform", "harmonyos", "test", "--harmonyos-step-trace",
++                    *extra, "--", yaml.toString())
++                assertThat(rc).isNotEqualTo(0)
++            }
++            verify(exactly = 0) { HarmonyOsSessionSupport.selectDevice(any(), any()) }
++            assertThat(Files.exists(root.resolve("agent"))).isFalse()
++        }
 +    }
 +
 +    @Test fun `web targets are detected from url on selected entries before any device selection`() {
@@ -20665,10 +20698,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..8958803
+index 0000000..8853b4f
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,881 @@
+@@ -0,0 +1,879 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -20878,52 +20911,50 @@ index 0000000..8958803
 +            )
 +        }
 +
-+        fun pollUntil(until: Long): Boolean {
-+            while (true) {
-+                val probeDeadline = if (timeouts == 0) until else deadline
-+                val remaining = Duration.ofNanos(probeDeadline - System.nanoTime())
-+                if (remaining <= Duration.ZERO) return false
-+                // Both the window table and its PID lookup share the probe budget. A slow but
-+                // healthy HDC connection may need more than the normal two seconds for that pair.
-+                val budget = if (timeouts == 0) minOf(Duration.ofSeconds(2), remaining) else remaining
-+                val focused = query {
-+                    try {
-+                        device.hasAppFocus(appId, budget)
-+                    } catch (error: maestro.harmonyos.driver.HarmonyOSWindowFormatException) {
-+                        throw error
-+                    } catch (_: HdcTimeoutException) {
-+                        checkInterrupted()
-+                        timeouts++
-+                        null
-+                    } catch (_: HdcException) {
-+                        checkInterrupted()
-+                        readErrors++
-+                        null
-+                    }
-+                }
-+                if (focused != null) observed++
-+                if (focused == true && firstFocusedMs == null) firstFocusedMs = (System.nanoTime() - started) / 1_000_000
-+                if (focused == true && lastFocused == true) {
-+                    report(true)
-+                    return true
-+                }
-+                lastFocused = focused
-+                if (!pause(probeDeadline)) return false
-+            }
-+        }
-+
-+        if (reactivation != null) {
-+            if (pollUntil(started + wait / 2)) return
-+            // Only a completed negative observation justifies another activation. A failed
-+            // read says nothing about the window owner; keep observing the original launch.
++        // The midpoint decides when a plain launch can be reactivated. It is
++        // not an HDC deadline: truncating a probe here can manufacture a timeout.
++        val midpoint = started + wait / 2
++        while (true) {
 +            val remaining = Duration.ofNanos(deadline - System.nanoTime())
-+            if (lastFocused == false && remaining > Duration.ZERO) {
-+                aa(reactivation, "start ability successfully.", remaining)
++            if (remaining <= Duration.ZERO) break
++            // The window table and PID lookup share this budget. A slow query
++            // may borrow the remaining time without disabling future checks.
++            val budget = if (timeouts == 0) minOf(Duration.ofSeconds(2), remaining) else remaining
++            val focused = query {
++                try {
++                    device.hasAppFocus(appId, budget)
++                } catch (error: maestro.harmonyos.driver.HarmonyOSWindowFormatException) {
++                    throw error
++                } catch (_: HdcTimeoutException) {
++                    checkInterrupted()
++                    timeouts++
++                    null
++                } catch (_: HdcException) {
++                    checkInterrupted()
++                    readErrors++
++                    null
++                }
++            }
++            if (focused != null) observed++
++            if (focused == true && firstFocusedMs == null) firstFocusedMs = (System.nanoTime() - started) / 1_000_000
++            if (focused == true && lastFocused == true) {
++                report(true)
++                return
++            }
++            lastFocused = focused
++            val now = System.nanoTime()
++            if (reactivation != null && !reactivated && focused == false && now - midpoint >= 0) {
++                // Use only this completed negative foreground check.
++                // Never reuse a negative from before a timeout or resend arguments.
++                val left = Duration.ofNanos(deadline - now)
++                if (left <= config.pollInterval) break
++                aa(reactivation, "start ability successfully.", left)
 +                lastFocused = null
 +                reactivated = true
++                continue
 +            }
++            if (!pause(deadline)) break
 +        }
-+        if (pollUntil(deadline)) return
 +        report(false)
 +        val reason = if (lastFocused == false) {
 +            "Application $appId did not acquire window focus after aa start."
@@ -28727,10 +28758,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..b0fcafe
+index 0000000..7d5775e
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1183 @@
+@@ -0,0 +1,1241 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -29154,6 +29185,64 @@ index 0000000..b0fcafe
 +        assertThat(device.focusSamples).isEqualTo(3)
 +        assertThat(device.focusBudgets.first()).isEqualTo(Duration.ofSeconds(2))
 +        assertThat(device.focusBudgets.drop(1).all { it > Duration.ofSeconds(6) && it <= Duration.ofSeconds(12) }).isTrue()
++    }
++
++    @Test
++    fun `a timed out probe cannot suppress a later confirmed negative focus check`() {
++        val device = Device()
++        var negativesAfterTimeout = 0
++        device.focused = {
++            when {
++                device.focusSamples == 2 -> throw HdcTimeoutException(device.focusBudgets.last())
++                device.commands.size > 1 -> true
++                else -> {
++                    if (device.focusSamples > 2) negativesAfterTimeout++
++                    false
++                }
++            }
++        }
++        val wait = Duration.ofMillis(900)
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(
++            abilityName = "TestAbility", commandTimeout = wait, pollInterval = Duration.ofMillis(5),
++        ))
++        driver.open()
++        driver.launchApp("org.example.demo", emptyMap())
++        val start = listOf("aa", "start", "-b", "org.example.demo", "-a", "TestAbility")
++        assertThat(device.commands).containsExactly(start, start).inOrder()
++        assertThat(negativesAfterTimeout).isAtLeast(1)
++        // The midpoint is an activation checkpoint, not a deadline for an HDC subprocess.
++        assertThat(device.focusBudgets.first()).isGreaterThan(wait.dividedBy(2))
++        assertThat(device.focusBudgets.all { it <= wait }).isTrue()
++    }
++
++    @Test
++    fun `a pre-timeout negative cannot authorize reactivation when subsequent checks fail`() {
++        val device = Device()
++        device.focused = {
++            if (device.focusSamples == 1) false else throw HdcTimeoutException(device.focusBudgets.last())
++        }
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(
++            abilityName = "TestAbility", commandTimeout = Duration.ofMillis(220), pollInterval = Duration.ofMillis(5),
++        ))
++        driver.open()
++        val error = assertThrows(HarmonyOSCommandException::class.java) { driver.launchApp("org.example.demo", emptyMap()) }
++        assertThat(error).hasMessageThat().contains("observed=1, timeouts=")
++        assertThat(error).hasMessageThat().contains("reactivated=false")
++        assertThat(device.commands).hasSize(1)
++    }
++
++    @Test
++    fun `a permanently backgrounded app can be reactivated only once and still fails`() {
++        val device = Device()
++        device.focused = { false }
++        val driver = HarmonyOSDriver(device, HarmonyOSDriverConfig(
++            abilityName = "TestAbility", commandTimeout = Duration.ofMillis(400), pollInterval = Duration.ofMillis(5),
++        ))
++        driver.open()
++        val error = assertThrows(HarmonyOSCommandException::class.java) { driver.launchApp("org.example.demo", emptyMap()) }
++        assertThat(error).hasMessageThat().contains("reactivated=true")
++        val start = listOf("aa", "start", "-b", "org.example.demo", "-a", "TestAbility")
++        assertThat(device.commands).containsExactly(start, start).inOrder()
 +    }
 +
 +    @Test
@@ -38021,7 +38110,7 @@ index 0000000..001faeb
 +    return count
 +}
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
-index 8cf7afb..60723d4 100644
+index 8cf7afb..072a407 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 @@ -20,7 +20,10 @@
@@ -38053,7 +38142,7 @@ index 8cf7afb..60723d4 100644
  import maestro.ai.cloud.Defect
  import maestro.ai.CloudAIPredictionEngine
  import maestro.ai.AIPredictionEngine
-@@ -52,6 +61,15 @@ import maestro.orchestra.debug.ArtifactsGenerator
+@@ -52,8 +61,18 @@ import maestro.orchestra.debug.ArtifactsGenerator
  import maestro.orchestra.debug.BundleLayout
  import maestro.orchestra.debug.ArtifactCollector
  import maestro.orchestra.debug.CommandOutcome
@@ -38068,8 +38157,11 @@ index 8cf7afb..60723d4 100644
 +import maestro.orchestra.debug.RetryExecutionFrame
  import maestro.orchestra.debug.FlowDebugOutput
  import maestro.orchestra.debug.OrchestraListener
++import maestro.orchestra.debug.StepTraceCapture
  import maestro.orchestra.debug.startScreenRecordingInto
-@@ -68,6 +86,7 @@ import maestro.utils.Insight
+ import maestro.orchestra.filter.FilterWithDescription
+ import maestro.orchestra.filter.TraitFilters
+@@ -68,6 +87,7 @@ import maestro.utils.Insight
  import maestro.utils.Insights
  import maestro.utils.MaestroTimer
  import maestro.utils.NoopInsights
@@ -38077,7 +38169,7 @@ index 8cf7afb..60723d4 100644
  import maestro.utils.StringUtils.toRegexSafe
  import okhttp3.OkHttpClient
  import okio.Buffer
-@@ -83,6 +102,8 @@ import java.nio.file.Path
+@@ -83,6 +103,8 @@ import java.nio.file.Path
  import java.nio.file.Files
  import java.nio.file.Paths
  import java.util.logging.Filter
@@ -38086,11 +38178,12 @@ index 8cf7afb..60723d4 100644
  import kotlin.coroutines.coroutineContext
  import java.time.LocalDateTime
  import java.time.format.DateTimeFormatter
-@@ -153,10 +174,12 @@ class Orchestra(
+@@ -153,10 +175,13 @@ class Orchestra(
      private val onCommandReset: (MaestroCommand) -> Unit = {},
      private val onCommandMetadataUpdate: (MaestroCommand, CommandMetadata) -> Unit = { _, _ -> },
      private val onStepScreenshotCaptured: (sequenceNumber: Int, relativePath: String) -> Unit = { _, _ -> },
 +    private val captureStepEvidence: Boolean = false,
++    private val stepTrace: StepTraceCapture? = null,
      private val onCommandGeneratedOutput: (command: Command, defects: List<Defect>, screenshot: Buffer) -> Unit = { _, _, _ -> },
      private val apiKey: String? = null,
      private val AIPredictionEngine: AIPredictionEngine? = apiKey?.let { CloudAIPredictionEngine(it) },
@@ -38099,7 +38192,7 @@ index 8cf7afb..60723d4 100644
      internal val jsEngineFactory: (MaestroConfig?) -> JsEngine = { config ->
          // Defense-in-depth: WorkspaceValidator is the primary gate for `jsEngine: rhino`,
          // but throw here too in case Orchestra is invoked outside the validation pipeline.
-@@ -174,6 +197,33 @@ class Orchestra(
+@@ -174,6 +199,33 @@ class Orchestra(
      private var copiedText: String? = null
  
      private var timeMsOfLastInteraction = System.currentTimeMillis()
@@ -38133,16 +38226,16 @@ index 8cf7afb..60723d4 100644
  
      private var screenRecording: ScreenRecording? = null
  
-@@ -182,7 +232,7 @@ class Orchestra(
+@@ -182,7 +234,7 @@ class Orchestra(
      // ArtifactsGenerator is always the first listener: it writes the bundle when
      // artifactsDir is set and populates debugOutput either way.
      private val artifactsGenerator: ArtifactsGenerator =
 -        ArtifactsGenerator(artifactsDir, maestro, captureFullArtifacts, onStepScreenshotCaptured)
-+        ArtifactsGenerator(artifactsDir, maestro, captureFullArtifacts, onStepScreenshotCaptured, captureStepEvidence)
++        ArtifactsGenerator(artifactsDir, maestro, captureFullArtifacts, onStepScreenshotCaptured, captureStepEvidence, stepTrace)
      private val effectiveListeners: List<OrchestraListener> = listOf(artifactsGenerator) + listeners
  
      private var commandSequenceCounter: Int = 0
-@@ -194,10 +244,32 @@ class Orchestra(
+@@ -194,10 +246,32 @@ class Orchestra(
      // equality, so two identical commands would collide as map keys.
      private val commandStartTimes = mutableMapOf<Int, Long>()
  
@@ -38175,7 +38268,7 @@ index 8cf7afb..60723d4 100644
      )
  
      /** The flow's declared app, with `${...}` evaluated. Null when it has none or it doesn't evaluate. */
-@@ -226,8 +298,31 @@ class Orchestra(
+@@ -226,8 +300,31 @@ class Orchestra(
      }
  
      suspend fun runFlow(commands: List<MaestroCommand>): FlowResult {
@@ -38208,7 +38301,7 @@ index 8cf7afb..60723d4 100644
  
          val config = YamlCommandReader.getConfig(commands)
  
-@@ -236,9 +331,15 @@ class Orchestra(
+@@ -236,9 +333,15 @@ class Orchestra(
  
          onFlowStart(commands)
          dispatch("onFlowStart") { it.onFlowStart() }
@@ -38224,7 +38317,7 @@ index 8cf7afb..60723d4 100644
          try {
              executeDefineVariablesCommands(commands, config)
              // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
-@@ -253,6 +354,8 @@ class Orchestra(
+@@ -253,6 +356,8 @@ class Orchestra(
                      commands = it,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -38233,7 +38326,7 @@ index 8cf7afb..60723d4 100644
                  )
              } ?: true
  
-@@ -261,52 +364,103 @@ class Orchestra(
+@@ -261,52 +366,103 @@ class Orchestra(
                      commands = filteredCommands,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -38367,7 +38460,7 @@ index 8cf7afb..60723d4 100644
              }
  
              exception?.let { throw it }
-@@ -315,14 +469,33 @@ class Orchestra(
+@@ -315,14 +471,33 @@ class Orchestra(
                  success = onCompleteSuccess && flowSuccess,
                  debugOutput = artifactsGenerator.debugOutput,
                  artifactManifest = artifactsGenerator.artifactManifest,
@@ -38401,7 +38494,7 @@ index 8cf7afb..60723d4 100644
      ): Boolean {
          if (shouldReinitJsEngine) {
              initJsEngine(config)
-@@ -338,11 +511,7 @@ class Orchestra(
+@@ -338,11 +513,7 @@ class Orchestra(
                  // Check for pause before executing each command
                  flowController.waitIfPaused()
  
@@ -38414,7 +38507,7 @@ index 8cf7afb..60723d4 100644
  
                  jsEngine.onLogMessage { msg ->
                      val metadata = getMetadata(command)
-@@ -370,7 +539,7 @@ class Orchestra(
+@@ -370,7 +541,7 @@ class Orchestra(
                          // failed command instead of leaving the step stuck in RUNNING.
                          val evaluatedCommand = command.evaluateScripts(jsEngine)
                          updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
@@ -38423,7 +38516,7 @@ index 8cf7afb..60723d4 100644
                          dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                          onCommandComplete(index, command)
                      } catch (e: MaestroException) {
-@@ -397,16 +566,21 @@ class Orchestra(
+@@ -397,16 +568,21 @@ class Orchestra(
                  } catch (e: DeviceConnectionException) {
                      throw e
                  } catch (e: Throwable) {
@@ -38446,7 +38539,7 @@ index 8cf7afb..60723d4 100644
              }
          return true
      }
-@@ -428,10 +602,21 @@ class Orchestra(
+@@ -428,10 +604,21 @@ class Orchestra(
      /**
       * Returns true if the command mutated device state (i.e. interacted with the device), false otherwise.
       */
@@ -38469,7 +38562,7 @@ index 8cf7afb..60723d4 100644
  
          return when (command) {
              is TapOnElementCommand -> {
-@@ -439,6 +624,7 @@ class Orchestra(
+@@ -439,6 +626,7 @@ class Orchestra(
                      command = command,
                      retryIfNoChange = command.retryIfNoChange ?: false,
                      waitUntilVisible = command.waitUntilVisible ?: false,
@@ -38477,7 +38570,7 @@ index 8cf7afb..60723d4 100644
                      config = config
                  )
              }
-@@ -455,7 +641,7 @@ class Orchestra(
+@@ -455,7 +643,7 @@ class Orchestra(
              is SwipeCommand -> swipeCommand(command)
              is AssertCommand -> assertCommand(command)
              is AssertScreenshotCommand -> assertScreenshotCommand(command)
@@ -38486,7 +38579,7 @@ index 8cf7afb..60723d4 100644
              is AssertNoDefectsWithAICommand -> assertNoDefectsWithAICommand(command, maestroCommand)
              is AssertWithAICommand -> assertWithAICommand(command, maestroCommand)
              is ExtractTextWithAICommand -> extractTextWithAICommand(command, maestroCommand)
-@@ -494,7 +680,7 @@ class Orchestra(
+@@ -494,7 +682,7 @@ class Orchestra(
              else -> true
          }.also { mutating ->
              if (mutating) {
@@ -38495,7 +38588,7 @@ index 8cf7afb..60723d4 100644
              }
          }
      }
-@@ -557,7 +743,8 @@ class Orchestra(
+@@ -557,7 +745,8 @@ class Orchestra(
          return true
      }
  
@@ -38505,7 +38598,7 @@ index 8cf7afb..60723d4 100644
          val timeout = (command.timeoutMs() ?: lookupTimeoutMs)
          val debugMessage = """
              Assertion '${command.condition.description()}' failed. Check the UI hierarchy in debug artifacts to verify the element state and properties.
-@@ -567,7 +754,49 @@ class Orchestra(
+@@ -567,7 +756,49 @@ class Orchestra(
              - Element may be temporarily unavailable due to loading state
              - This could be a real regression that needs to be addressed
          """.trimIndent()
@@ -38556,7 +38649,7 @@ index 8cf7afb..60723d4 100644
              throw MaestroException.AssertionFailure(
                  message = "Assertion is false: ${command.condition.description()}",
                  hierarchyRoot = maestro.viewHierarchy().root,
-@@ -678,17 +907,14 @@ class Orchestra(
+@@ -678,17 +909,14 @@ class Orchestra(
          return false
      }
  
@@ -38579,7 +38672,7 @@ index 8cf7afb..60723d4 100644
                      "If you are using a variable, make sure it evaluates to a numeric value."
              )
  
-@@ -715,15 +941,19 @@ class Orchestra(
+@@ -715,15 +943,19 @@ class Orchestra(
                      "Create it at one of the searched locations above."
              )
  
@@ -38607,7 +38700,7 @@ index 8cf7afb..60723d4 100644
              val elementResult = findElement(cropOn, optional = command.optional)
              val bounds = elementResult.element.bounds
              if (bounds.width <= 0 || bounds.height <= 0) {
-@@ -733,31 +963,37 @@ class Orchestra(
+@@ -733,31 +965,37 @@ class Orchestra(
                      debugMessage = "The assertScreenshot command with cropOn requires an element with positive dimensions. The found element has bounds: x=${bounds.x}, y=${bounds.y}, width=${bounds.width}, height=${bounds.height}."
                  )
              }
@@ -38660,7 +38753,7 @@ index 8cf7afb..60723d4 100644
              is ScreenshotMatch.Result.Match -> return false // Screenshots are non-interactive
              is ScreenshotMatch.Result.SizeMismatch -> throw MaestroException.AssertionFailure(
                  message = "Screenshot size mismatch: ${command.description()} - expected ${result.expectedWidth}x${result.expectedHeight}, actual ${result.actualWidth}x${result.actualHeight}. Screenshots must have the same dimensions to compare.",
-@@ -767,7 +1003,11 @@ class Orchestra(
+@@ -767,7 +1005,11 @@ class Orchestra(
              is ScreenshotMatch.Result.Mismatch -> throw MaestroException.AssertionFailure(
                  message = "Comparison error: ${command.description()} - threshold not met, current: ${result.matchPercent}%",
                  hierarchyRoot = maestro.viewHierarchy().root,
@@ -38673,7 +38766,7 @@ index 8cf7afb..60723d4 100644
              )
          }
      }
-@@ -829,9 +1069,10 @@ class Orchestra(
+@@ -829,9 +1071,10 @@ class Orchestra(
  
      private suspend fun clearAppStateCommand(command: ClearStateCommand): Boolean {
          maestro.clearAppState(command.appId)
@@ -38687,7 +38780,7 @@ index 8cf7afb..60723d4 100644
  
          return true
      }
-@@ -864,7 +1105,7 @@ class Orchestra(
+@@ -864,7 +1107,7 @@ class Orchestra(
          do {
              yield()
              try {
@@ -38696,7 +38789,7 @@ index 8cf7afb..60723d4 100644
                  val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
  
                  logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
-@@ -953,7 +1194,7 @@ class Orchestra(
+@@ -953,7 +1196,7 @@ class Orchestra(
      }
  
      private suspend fun repeatCommand(command: RepeatCommand, maestroCommand: MaestroCommand, config: MaestroConfig?): Boolean {
@@ -38705,7 +38798,7 @@ index 8cf7afb..60723d4 100644
  
          var counter = 0
          var metadata = getMetadata(maestroCommand)
-@@ -993,30 +1234,62 @@ class Orchestra(
+@@ -993,30 +1236,62 @@ class Orchestra(
      }
  
      private suspend fun retryCommand(command: RetryCommand, config: MaestroConfig?): Boolean {
@@ -38785,7 +38878,7 @@ index 8cf7afb..60723d4 100644
      }
  
      private fun updateMetadata(rawCommand: MaestroCommand, metadata: CommandMetadata) {
-@@ -1047,8 +1320,52 @@ class Orchestra(
+@@ -1047,8 +1322,52 @@ class Orchestra(
      ) {
          val finishedAt = System.currentTimeMillis()
          val startedAt = commandStartTimes.remove(sequenceNumber) ?: finishedAt
@@ -38840,7 +38933,7 @@ index 8cf7afb..60723d4 100644
          }
      }
  
-@@ -1078,6 +1395,8 @@ class Orchestra(
+@@ -1078,6 +1397,8 @@ class Orchestra(
          condition: Condition?,
          commandOptional: Boolean,
          timeoutMs: Long? = null,
@@ -38849,7 +38942,7 @@ index 8cf7afb..60723d4 100644
      ): Boolean {
          if (condition == null) {
              return true
-@@ -1090,48 +1409,36 @@ class Orchestra(
+@@ -1090,48 +1411,36 @@ class Orchestra(
          }
  
          condition.scriptCondition?.let { value ->
@@ -38915,7 +39008,7 @@ index 8cf7afb..60723d4 100644
                      )
                      // Element is still visible
                      null
-@@ -1140,6 +1447,8 @@ class Orchestra(
+@@ -1140,6 +1449,8 @@ class Orchestra(
                      true
                  }
              }
@@ -38924,7 +39017,7 @@ index 8cf7afb..60723d4 100644
  
              if (disappeared != true) {
                  return false
-@@ -1149,7 +1458,10 @@ class Orchestra(
+@@ -1149,7 +1460,10 @@ class Orchestra(
          return true
      }
  
@@ -38936,7 +39029,7 @@ index 8cf7afb..60723d4 100644
          jsEngine.enterScope()
          subflowDepth++
  
-@@ -1157,20 +1469,15 @@ class Orchestra(
+@@ -1157,20 +1471,15 @@ class Orchestra(
              commands
                  .mapIndexed { index, command ->
                      yield()
@@ -38960,7 +39053,7 @@ index 8cf7afb..60723d4 100644
                                  .also {
                                      dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                                      onCommandComplete(index, command)
-@@ -1201,6 +1508,7 @@ class Orchestra(
+@@ -1201,6 +1510,7 @@ class Orchestra(
                      } catch (e: DeviceConnectionException) {
                          throw e
                      } catch (e: Throwable) {
@@ -38968,7 +39061,7 @@ index 8cf7afb..60723d4 100644
                          dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                          when (onCommandFailed(index, command, e)) {
                              ErrorResolution.FAIL -> throw e
-@@ -1210,6 +1518,7 @@ class Orchestra(
+@@ -1210,6 +1520,7 @@ class Orchestra(
                              }
                          }
                      }
@@ -38976,7 +39069,7 @@ index 8cf7afb..60723d4 100644
                  }
                  .any { it }
          } finally {
-@@ -1234,7 +1543,7 @@ class Orchestra(
+@@ -1234,7 +1545,7 @@ class Orchestra(
              val onCompleteSuccess: Boolean
              try {
                  val onStartSuccess = subflowConfig?.onFlowStart?.commands?.let {
@@ -38985,7 +39078,7 @@ index 8cf7afb..60723d4 100644
                  } ?: true
  
                  if (onStartSuccess) {
-@@ -1247,7 +1556,7 @@ class Orchestra(
+@@ -1247,7 +1558,7 @@ class Orchestra(
              } finally {
                  onCompleteSuccess = if (currentCoroutineContext().isActive) {
                      subflowConfig?.onFlowComplete?.commands?.let {
@@ -38994,7 +39087,7 @@ index 8cf7afb..60723d4 100644
                      } ?: true
                  } else {
                      true
-@@ -1342,9 +1651,12 @@ class Orchestra(
+@@ -1342,9 +1653,12 @@ class Orchestra(
              maestro.clearAppState(command.appId)
          }
  
@@ -39010,7 +39103,7 @@ index 8cf7afb..60723d4 100644
  
          maestro.launchApp(
              appId = command.appId,
-@@ -1392,39 +1704,44 @@ class Orchestra(
+@@ -1392,39 +1706,44 @@ class Orchestra(
          command: TapOnElementCommand,
          retryIfNoChange: Boolean,
          waitUntilVisible: Boolean,
@@ -39085,7 +39178,7 @@ index 8cf7afb..60723d4 100644
      }
  
      private suspend fun tapOnPoint(
-@@ -1487,6 +1804,18 @@ class Orchestra(
+@@ -1487,6 +1806,18 @@ class Orchestra(
          selector: ElementSelector,
          optional: Boolean,
          timeoutMs: Long? = null,
@@ -39104,7 +39197,7 @@ index 8cf7afb..60723d4 100644
      ): FindElementResult {
          val timeout =
              timeoutMs ?: adjustedToLatestInteraction(
-@@ -1501,8 +1830,7 @@ class Orchestra(
+@@ -1501,8 +1832,7 @@ class Orchestra(
              var fullHierarchy = ViewHierarchy(TreeNode())
              val found = MaestroTimer.withTimeoutSuspend(timeout) {
                  fullHierarchy = maestro.viewHierarchy()
@@ -39114,7 +39207,7 @@ index 8cf7afb..60723d4 100644
              }
              if (found == null) {
                  // Both "parent never matched" and "parent matched but child isn't in it" leave `found`
-@@ -1540,7 +1868,7 @@ class Orchestra(
+@@ -1540,7 +1870,7 @@ class Orchestra(
                      debugMessage = childOfDebugMessage
                  )
              }
@@ -39123,7 +39216,7 @@ index 8cf7afb..60723d4 100644
          }
  
  
-@@ -1557,7 +1885,7 @@ class Orchestra(
+@@ -1557,7 +1887,7 @@ class Orchestra(
              filter = filterFunc
          ) ?: throw MaestroException.ElementNotFound(
              "Element not found: $description",
@@ -39132,7 +39225,7 @@ index 8cf7afb..60723d4 100644
              debugMessage = exceptionDebugMessage
          )
      }
-@@ -1610,6 +1938,19 @@ class Orchestra(
+@@ -1610,6 +1940,19 @@ class Orchestra(
          return listOfNotNull(whatFailed, elsewhere).joinToString(" ") + "\n\nPossible causes:\n" + causes
      }
  
@@ -39152,7 +39245,7 @@ index 8cf7afb..60723d4 100644
      private fun resolveParentHierarchy(
          selector: ElementSelector?,
          hierarchy: ViewHierarchy,
-@@ -1628,7 +1969,7 @@ class Orchestra(
+@@ -1628,7 +1971,7 @@ class Orchestra(
          val onDeviceQueries = Filters.OnDeviceQueries(maestro)
          val built = buildFilter(selector, onDeviceQueries)
          return built.copy(
@@ -39161,7 +39254,7 @@ index 8cf7afb..60723d4 100644
          )
      }
  
-@@ -1839,10 +2180,17 @@ class Orchestra(
+@@ -1839,10 +2182,17 @@ class Orchestra(
          return true
      }
  
@@ -39183,7 +39276,7 @@ index 8cf7afb..60723d4 100644
  
      private suspend fun copyTextFromCommand(command: CopyTextFromCommand): Boolean {
          val result = findElement(command.selector, optional = command.optional)
-@@ -1888,7 +2236,8 @@ class Orchestra(
+@@ -1888,7 +2238,8 @@ class Orchestra(
              executeCommands(
                  commands = it,
                  config = config,
@@ -40198,7 +40291,7 @@ index 9876692..72b0d01 100644
 \ No newline at end of file
 +)
 diff --git a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactCollector.kt b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactCollector.kt
-index 8001308..7e83c51 100644
+index 8001308..062d11e 100644
 --- a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactCollector.kt
 +++ b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactCollector.kt
 @@ -7,7 +7,9 @@ import maestro.orchestra.ArtifactKind
@@ -40211,13 +40304,18 @@ index 8001308..7e83c51 100644
  import java.nio.file.Path
  
  /**
-@@ -68,6 +70,25 @@ internal class ArtifactCollector(artifactsDir: Path) {
+@@ -68,6 +70,30 @@ internal class ArtifactCollector(artifactsDir: Path) {
          return file
      }
  
 +    /** Unlike allocate(), a collision must never associate someone else's PNG with this assertion. */
-+    fun publishComparison(png: Path, name: String, sequenceNumber: Int): File {
-+        val kind = ArtifactKind.SCREENSHOT_DIFF
++    fun publishComparison(png: Path, name: String, sequenceNumber: Int): File =
++        publishStepArtifact(ArtifactKind.SCREENSHOT_DIFF, png, name, sequenceNumber, "failure")
++
++    fun publishHierarchy(json: Path, name: String, sequenceNumber: Int, phase: String): File =
++        publishStepArtifact(ArtifactKind.SCREEN_HIERARCHY, json, name, sequenceNumber, phase)
++
++    private fun publishStepArtifact(kind: ArtifactKind, source: Path, name: String, sequenceNumber: Int, phase: String): File {
 +        val collection = collectionKinds.getValue(kind)
 +        val folder = artifactsDir.resolve(collection.dir)
 +        val relative = confinedTo(artifactsDir, "${collection.dir}/$name")
@@ -40225,19 +40323,19 @@ index 8001308..7e83c51 100644
 +        require(target.parent == folder)
 +        Files.createDirectories(folder)
 +        check(Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS) && folder.toRealPath() == folder) {
-+            "Invalid screenshot comparison folder"
++            "Invalid artifact folder"
 +        }
 +        // Files.copy without REPLACE_EXISTING fails if a competing writer has already claimed this name.
-+        Files.copy(png, target)
-+        check(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(png, target) == -1L)
-+        records += Record(kind, collection.format, relative, mapOf("phase" to "failure"), sequenceNumber)
++        Files.copy(source, target)
++        check(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(source, target) == -1L)
++        records += Record(kind, collection.format, relative, mapOf("phase" to phase), sequenceNumber)
 +        return target.toFile()
 +    }
 +
      /**
       * Allocate flow-supplied [path] in the folder this collector owns for [kind]. An absolute path
       * is allowed: what decides is where it lands, not how it is written.
-@@ -136,7 +157,7 @@ internal class ArtifactCollector(artifactsDir: Path) {
+@@ -136,7 +162,7 @@ internal class ArtifactCollector(artifactsDir: Path) {
      fun artifactsForStep(sequenceNumber: Int): List<CommandArtifact> =
          records.filter { it.sequenceNumber == sequenceNumber && it.fileExists() }
              .distinctBy { it.relativePath }
@@ -40247,7 +40345,7 @@ index 8001308..7e83c51 100644
      /** Collection kinds folded to one folder entry with a member count; everything else 1:1. */
      fun manifest(): ArtifactManifest {
 diff --git a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
-index 821f3b4..99e98b5 100644
+index 821f3b4..a0cd9bd 100644
 --- a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
 +++ b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
 @@ -14,13 +14,18 @@ import maestro.orchestra.ArtifactKind
@@ -40269,15 +40367,27 @@ index 821f3b4..99e98b5 100644
  
  /**
   * Internal listener Orchestra always installs. Populates [FlowDebugOutput]
-@@ -49,6 +54,7 @@ internal class ArtifactsGenerator(
+@@ -31,8 +36,8 @@ import java.nio.file.StandardCopyOption
+  * happens. Under [captureFullArtifacts] (worker, not the CLI) every step gets a
+  * pre-command screenshot plus a full-run recording; failed/warned steps overwrite
+  * theirs with an at-outcome frame paired with a view hierarchy (so the two match).
+- * With the flag off, only failed/warned steps capture that pair. The ~1s hierarchy
+- * round-trip is why only they ever pay for it.
++ * Interactive runs also capture both frames. Only an explicit [stepTrace] adds
++ * before/after layout queries to successful visible leaves.
+  *
+  * Each per-step shot is the screen *before* that step, so step N+1's is also step N's
+  * end state; a single flow-end shot (`screenshots/final.png`, flow-level) closes the
+@@ -49,6 +54,8 @@ internal class ArtifactsGenerator(
      private val maestro: Maestro,
      private val captureFullArtifacts: Boolean = false,
      private val onStepScreenshotCaptured: (sequenceNumber: Int, relativePath: String) -> Unit = { _, _ -> },
 +    private val captureStepEvidence: Boolean = false,
++    private val stepTrace: StepTraceCapture? = null,
  ) : OrchestraListener {
  
      val debugOutput = FlowDebugOutput()
-@@ -62,6 +68,8 @@ internal class ArtifactsGenerator(
+@@ -62,6 +69,8 @@ internal class ArtifactsGenerator(
      private var fullRunRecordingFile: File? = null
      private var capturer: DeviceArtifactCapturer? = null
      private var flowStartMs: Long = 0L
@@ -40286,7 +40396,7 @@ index 821f3b4..99e98b5 100644
  
      /**
       * The app crash/ANR reports are collected for. [Orchestra] sets it from the flow's `appId` once
-@@ -71,6 +79,8 @@ internal class ArtifactsGenerator(
+@@ -71,12 +80,15 @@ internal class ArtifactsGenerator(
  
      /** The app's crash report, when [Orchestra] found one for this flow. Saved into the bundle at [onFlowEnd]. */
      internal var appCrashReport: AppCrashReport? = null
@@ -40295,20 +40405,30 @@ index 821f3b4..99e98b5 100644
  
      /**
       * Artifacts are emitted synchronously by the currently-executing leaf
-@@ -107,7 +117,11 @@ internal class ArtifactsGenerator(
+      * command, so a single reference (no stack) is enough to attribute them.
+      */
+     private var currentCommandMetadata: CommandDebugMetadata? = null
++    private val tracedSteps = mutableSetOf<Int>()
+ 
+     override fun onFlowStart() {
+         if (artifactsDir == null) return
+@@ -107,7 +119,14 @@ internal class ArtifactsGenerator(
          currentCommandMetadata = metadata
  
          // Pre-command shot: the screen the step is about to act on.
 -        if (captureFullArtifacts && StepArtifactNaming.capturesScreenshot(cmd)) captureStepScreenshot(metadata)
-+        if (captureStepEvidence && StepArtifactNaming.capturesHierarchy(cmd)) {
-+            captureSupplementalScreenshot(metadata, "before", suffix = "-before")
++        if (stepTrace != null && artifactsDir != null && StepArtifactNaming.capturesHierarchy(cmd) && stepTrace.begin()) {
++            tracedSteps.add(sequenceNumber)
++            captureSupplemental(metadata, "before", stepTrace)
++        } else if (captureStepEvidence && StepArtifactNaming.capturesHierarchy(cmd)) {
++            captureSupplemental(metadata, "before")
 +        } else if (captureFullArtifacts && StepArtifactNaming.capturesScreenshot(cmd)) {
 +            captureStepScreenshot(metadata)
 +        }
      }
  
      /**
-@@ -122,6 +136,18 @@ internal class ArtifactsGenerator(
+@@ -122,6 +141,18 @@ internal class ArtifactsGenerator(
          )
      }
  
@@ -40327,7 +40447,7 @@ index 821f3b4..99e98b5 100644
      /**
       * The running assertScreenshot's diff, named from the step like its screenshot and hierarchy, so
       * two failing assertions never share a file. Null when no bundle is produced.
-@@ -137,6 +163,34 @@ internal class ArtifactsGenerator(
+@@ -137,6 +168,34 @@ internal class ArtifactsGenerator(
          )
      }
  
@@ -40362,23 +40482,26 @@ index 821f3b4..99e98b5 100644
      override fun onCommandFinished(
          cmd: MaestroCommand,
          outcome: CommandOutcome,
-@@ -156,6 +210,15 @@ internal class ArtifactsGenerator(
+@@ -155,7 +214,18 @@ internal class ArtifactsGenerator(
+                 debugOutput.exception = outcome.error
              }
          }
++        val traced = tracedSteps.remove(metadata.sequenceNumber)
          if (artifactsDir == null || outcome is CommandOutcome.Skipped) return
-+        if (captureStepEvidence && StepArtifactNaming.capturesHierarchy(cmd)) {
++        if (traced || (captureStepEvidence && StepArtifactNaming.capturesHierarchy(cmd))) {
 +            if (outcome is CommandOutcome.Failed || outcome is CommandOutcome.Warned) {
-+                captureStepHierarchy(metadata)
-+                captureStepScreenshotFile(metadata, if (outcome is CommandOutcome.Failed) "failure" else "after")
++                val phase = if (outcome is CommandOutcome.Failed) "failure" else "after"
++                captureStepHierarchy(metadata, phase)
++                captureStepScreenshotFile(metadata, phase)
 +            } else {
-+                captureSupplementalScreenshot(metadata, "after")
++                captureSupplemental(metadata, "after", if (traced) stepTrace else null)
 +            }
 +            return
 +        }
          // Passing steps keep their pre-command shot from onCommandStart; nothing to do at finish.
          if (outcome !is CommandOutcome.Failed && outcome !is CommandOutcome.Warned) return
          // Non-visible leaves (defineVariables/applyConfiguration) and empty commands have no screen.
-@@ -235,10 +298,11 @@ internal class ArtifactsGenerator(
+@@ -235,10 +305,11 @@ internal class ArtifactsGenerator(
          if (artifactsDir != null && collector != null) {
              // Device logs + crash/ANR land under logs/ and are adopted flow-level
              // (no owning command) so they appear in the manifest like any artifact.
@@ -40391,7 +40514,7 @@ index 821f3b4..99e98b5 100644
              artifactManifest = collector.manifest()
              try {
                  TestOutputWriter.saveManifest(artifactsDir, artifactManifest)
-@@ -262,11 +326,15 @@ internal class ArtifactsGenerator(
+@@ -262,17 +333,21 @@ internal class ArtifactsGenerator(
          adopt(kind, "${BundleLayout.LOGS_DIR}/${captured.file.name}", ArtifactFormat.TXT, metadata)
      }
  
@@ -40410,15 +40533,41 @@ index 821f3b4..99e98b5 100644
          } catch (e: Exception) {
              logger.warn("Failed to save the crash report under $artifactsDir", e)
          }
-@@ -293,10 +361,20 @@ internal class ArtifactsGenerator(
+     }
+ 
+-    private fun captureStepHierarchy(metadata: CommandDebugMetadata) {
++    private fun captureStepHierarchy(metadata: CommandDebugMetadata, phase: String? = null) {
+         val collector = collector ?: return
+         try {
+             val tree = runBlocking { maestro.viewHierarchy() }.root
+@@ -280,6 +355,7 @@ internal class ArtifactsGenerator(
+                 ArtifactKind.SCREEN_HIERARCHY,
+                 ArtifactFormat.JSON,
+                 "${BundleLayout.SCREEN_HIERARCHY_DIR}/${StepArtifactNaming.stem(metadata.sequenceNumber, metadata.command)}.json",
++                metadata = if (phase == null) emptyMap() else mapOf("phase" to phase),
+                 sequenceNumber = metadata.sequenceNumber,
+             )
+             TestOutputWriter.bundleWriter.writeValue(destFile, tree)
+@@ -293,10 +369,31 @@ internal class ArtifactsGenerator(
          onStepScreenshotCaptured(metadata.sequenceNumber, relativePath)
      }
  
 -    private fun captureStepScreenshotFile(metadata: CommandDebugMetadata): String? =
-+    private fun captureSupplementalScreenshot(metadata: CommandDebugMetadata, phase: String, suffix: String = "") {
++    private fun captureSupplemental(metadata: CommandDebugMetadata, phase: String, trace: StepTraceCapture? = null) {
 +        val started = System.nanoTime()
 +        try {
-+            captureStepScreenshotFile(metadata, phase, suffix)
++            if (trace != null) {
++                try {
++                    collector?.let { trace.write(it, metadata, phase) { runBlocking { maestro.viewHierarchy() }.root } }
++                } catch (e: InterruptedException) {
++                    Thread.currentThread().interrupt()
++                    return
++                } catch (e: Exception) {
++                    logger.warn("No $phase hierarchy for trace step ${metadata.sequenceNumber}", e)
++                }
++                if (trace.stopped()) return
++            }
++            captureStepScreenshotFile(metadata, phase, if (phase == "before") "-before" else "")
 +        } finally {
 +            supplementalScreenshotNanos += System.nanoTime() - started
 +        }
@@ -40433,7 +40582,7 @@ index 821f3b4..99e98b5 100644
          )
  
      /** Flow-end shot of the resting screen — flow-level (owns no step). */
-@@ -308,12 +386,13 @@ internal class ArtifactsGenerator(
+@@ -308,12 +405,13 @@ internal class ArtifactsGenerator(
       * Captures [relativePath] (via a sibling temp moved into place on success, so a failed recapture
       * never destroys a frame already there), returning the bundle-relative path or null on failure.
       */
@@ -40731,6 +40880,82 @@ index e3ad6f0..021d6ef 100644
              out
          }.getOrElse {
              out.delete() // don't leak a zero-byte file if capture threw mid-write
+diff --git a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/StepTraceCapture.kt b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/StepTraceCapture.kt
+new file mode 100644
+index 0000000..eb2d1b2
+--- /dev/null
++++ b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/StepTraceCapture.kt
+@@ -0,0 +1,70 @@
++package maestro.orchestra.debug
++
++import maestro.TreeNode
++import maestro.utils.TempFileHandler
++import org.slf4j.LoggerFactory
++import java.io.IOException
++import java.io.OutputStream
++import java.nio.file.Files
++
++/** One explicit local opt-in, shared by every Flow of this attempt. Existing failure captures have their own policy. */
++class StepTraceCapture internal constructor(
++    private var steps: Int,
++    private var bytes: Int,
++    private val cancelled: () -> Boolean,
++) {
++    constructor(cancelled: () -> Boolean = { false }) : this(100, 32 * 1024 * 1024, cancelled)
++
++    private val logger = LoggerFactory.getLogger(StepTraceCapture::class.java)
++    private var warned = false
++
++    internal fun stopped() = Thread.currentThread().isInterrupted || cancelled()
++
++    @Synchronized
++    internal fun begin(): Boolean {
++        if (stopped()) return false
++        if (steps <= 0 || bytes <= 0) {
++            if (!warned) logger.warn("Step trace capture limit reached. Further commands still produce execution events.")
++            warned = true
++            return false
++        }
++        steps--
++        return true
++    }
++
++    /** Check the remaining allowance before asking the device. A partial JSON is never an artifact. */
++    @Synchronized
++    internal fun write(collector: ArtifactCollector, metadata: CommandDebugMetadata, phase: String, root: () -> TreeNode) {
++        if (stopped() || bytes <= 0) return
++        val limit = minOf(4 * 1024 * 1024, bytes)
++        val tree = root()
++        if (stopped()) return
++        val name = StepArtifactNaming.stem(metadata.sequenceNumber, metadata.command) +
++            if (phase == "before") "-before.json" else ".json"
++        TempFileHandler().use { temp ->
++            val file = temp.createTempFile("maestro-tree-", ".json").toPath()
++            Files.newOutputStream(file).use { out ->
++                val bounded = object : OutputStream() {
++                    var remaining = limit
++                    override fun write(b: Int) {
++                        if (remaining <= 0) overflow()
++                        remaining--
++                        out.write(b)
++                    }
++                    override fun write(b: ByteArray, off: Int, len: Int) {
++                        if (len > remaining) overflow()
++                        remaining -= len
++                        out.write(b, off, len)
++                    }
++                    fun overflow(): Nothing {
++                        if (limit == bytes) bytes = 0
++                        throw IOException("Step hierarchy exceeds the trace allowance.")
++                    }
++                }
++                TestOutputWriter.bundleWriter.writeValue(bounded, tree)
++            }
++            collector.publishHierarchy(file, name, metadata.sequenceNumber, phase)
++            bytes -= Files.size(file).toInt()
++        }
++    }
++}
 diff --git a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt b/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt
 index b728631..12df121 100644
 --- a/maestro-orchestra/src/test/java/maestro/orchestra/workspace/DependencyResolverTest.kt
@@ -41050,10 +41275,10 @@ index 8a9eacb..794c026 100644
      }
  
 diff --git a/maestro-orchestra/src/test/kotlin/maestro/orchestra/debug/ArtifactsGeneratorTest.kt b/maestro-orchestra/src/test/kotlin/maestro/orchestra/debug/ArtifactsGeneratorTest.kt
-index fa610d7..0f662b5 100644
+index fa610d7..ada8a75 100644
 --- a/maestro-orchestra/src/test/kotlin/maestro/orchestra/debug/ArtifactsGeneratorTest.kt
 +++ b/maestro-orchestra/src/test/kotlin/maestro/orchestra/debug/ArtifactsGeneratorTest.kt
-@@ -136,6 +136,33 @@ class ArtifactsGeneratorTest {
+@@ -136,6 +136,117 @@ class ArtifactsGeneratorTest {
              .contains(CommandArtifact(ArtifactKind.SCREENSHOT, "screenshots/step-001-scroll.png"))
      }
  
@@ -41084,10 +41309,94 @@ index fa610d7..0f662b5 100644
 +        assertThat(gen.artifactManifest.entries.none { it.kind == ArtifactKind.SCREEN_RECORDING }).isTrue()
 +    }
 +
++    @Test
++    fun `step trace keeps the four artifacts for each occurrence including the failing retry`() {
++        val maestro = mockMaestro()
++        val gen = ArtifactsGenerator(tempDir, maestro, captureStepEvidence = true, stepTrace = StepTraceCapture())
++        val reused = MaestroCommand(scrollCommand = ScrollCommand())
++        gen.onFlowStart()
++        listOf(CommandOutcome.Failed(RuntimeException("first try")), CommandOutcome.Completed).forEachIndexed { n, outcome ->
++            gen.onCommandStart(reused, n)
++            gen.onCommandFinished(reused, outcome, 0L, 1L)
++        }
++        gen.onFlowEnd()
++        coVerify(exactly = 4) { maestro.viewHierarchy(any()) }
++        val rows = gen.debugOutput.executedSteps
++        assertThat(rows).hasSize(2)
++        for ((n, step) in rows.withIndex()) {
++            val stem = "step-00${n + 1}-scroll"
++            val phase = if (n == 0) "failure" else "after"
++            assertThat(step.artifacts).containsExactly(
++                CommandArtifact(ArtifactKind.SCREENSHOT, "screenshots/$stem-before.png", "before"),
++                CommandArtifact(ArtifactKind.SCREENSHOT, "screenshots/$stem.png", phase),
++                CommandArtifact(ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/$stem-before.json", "before"),
++                CommandArtifact(ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/$stem.json", phase),
++            )
++            assertThat(Files.readString(tempDir.resolve("screen-hierarchy/$stem-before.json"))).contains("root")
++        }
++    }
++
++    @Test
++    fun `normal interactive runs and the step after the cap never request a successful hierarchy`() {
++        val maestro = mockMaestro()
++        val trace = StepTraceCapture(1, 1024) { false }
++        val cmd = MaestroCommand(scrollCommand = ScrollCommand())
++        for (n in 0..2) {
++            val gen = ArtifactsGenerator(tempDir.resolve("flow-$n"), maestro, captureStepEvidence = true,
++                stepTrace = if (n > 0) trace else null)
++            gen.onFlowStart()
++            gen.onCommandStart(cmd, 0)
++            gen.onCommandFinished(cmd, CommandOutcome.Completed, 0L, 1L)
++            gen.onFlowEnd()
++            val step = gen.debugOutput.executedSteps.single()
++            assertThat(step.artifacts.count { it.type == ArtifactKind.SCREENSHOT }).isEqualTo(2)
++            assertThat(step.artifacts.count { it.type == ArtifactKind.SCREEN_HIERARCHY }).isEqualTo(if (n == 1) 2 else 0)
++        }
++        coVerify(exactly = 2) { maestro.viewHierarchy(any()) }
++    }
++
++    @Test
++    fun `trace omits partial files and never substitutes a previous tree or drops failure evidence`() {
++        val maestro = mockMaestro()
++        val gen = ArtifactsGenerator(tempDir, maestro, stepTrace = StepTraceCapture(2, 3) { false })
++        val cmd = MaestroCommand(scrollCommand = ScrollCommand())
++        gen.onFlowStart()
++        gen.onCommandStart(cmd, 0)
++        gen.onCommandFinished(cmd, CommandOutcome.Completed, 0L, 1L)
++        gen.onCommandStart(cmd, 1)
++        gen.onCommandFinished(cmd, CommandOutcome.Failed(RuntimeException("boom")), 0L, 1L)
++        gen.onFlowEnd()
++        coVerify(exactly = 2) { maestro.viewHierarchy(any()) }
++        assertThat(tempDir.resolve("screen-hierarchy/step-001-scroll-before.json").exists()).isFalse()
++        assertThat(tempDir.resolve("screen-hierarchy/step-001-scroll.json").exists()).isFalse()
++        assertThat(tempDir.resolve("screen-hierarchy/step-002-scroll.json").exists()).isTrue()
++        assertThat(gen.debugOutput.executedSteps.first().artifacts.map { it.phase }).containsExactly("before", "after")
++    }
++
++    @Test
++    fun `trace skips extra device reads after a stop and does not replace a frame on a JSON collision`() {
++        val maestro = mockMaestro()
++        var cancelled = false
++        val gen = ArtifactsGenerator(tempDir, maestro, stepTrace = StepTraceCapture { cancelled })
++        val cmd = MaestroCommand(scrollCommand = ScrollCommand())
++        gen.onFlowStart()
++        val tree = tempDir.resolve("screen-hierarchy/step-001-scroll-before.json")
++        Files.createDirectories(tree.parent)
++        Files.writeString(tree, "existing")
++        gen.onCommandStart(cmd, 0)
++        cancelled = true
++        gen.onCommandFinished(cmd, CommandOutcome.Completed, 0L, 1L)
++        gen.onFlowEnd()
++        assertThat(Files.readString(tree)).isEqualTo("existing")
++        assertThat(gen.debugOutput.executedSteps.single().artifacts).containsExactly(
++            CommandArtifact(ArtifactKind.SCREENSHOT, "screenshots/step-001-scroll-before.png", "before"))
++        coVerify(exactly = 1) { maestro.viewHierarchy(any()) }
++    }
++
      @Test
      fun `screenshot failure does not block hierarchy capture`() {
          // Screenshot throws; hierarchy file still lands.
-@@ -426,11 +453,15 @@ class ArtifactsGeneratorTest {
+@@ -426,11 +537,15 @@ class ArtifactsGeneratorTest {
          val cmd = MaestroCommand(scrollCommand = ScrollCommand())
  
          gen.onFlowStart()
@@ -41107,7 +41416,7 @@ index fa610d7..0f662b5 100644
      }
  
      @Test
-@@ -564,10 +595,14 @@ class ArtifactsGeneratorTest {
+@@ -564,10 +679,14 @@ class ArtifactsGeneratorTest {
          val cmd = MaestroCommand(tapOnElement = null)
  
          gen.onFlowStart()
@@ -41125,7 +41434,7 @@ index fa610d7..0f662b5 100644
      }
  
      @Test
-@@ -1155,13 +1190,17 @@ class ArtifactsGeneratorTest {
+@@ -1155,13 +1274,17 @@ class ArtifactsGeneratorTest {
          val cmd = MaestroCommand(scrollCommand = ScrollCommand())
  
          gen.onFlowStart()
@@ -41150,7 +41459,7 @@ index fa610d7..0f662b5 100644
      }
  
      @Test
-@@ -1310,4 +1349,4 @@ class ArtifactsGeneratorTest {
+@@ -1310,4 +1433,4 @@ class ArtifactsGeneratorTest {
          assertThat(crashEntry.metadata["message"]).isEqualTo("App crashed (SIGABRT)")
          assertThat(tempDir.resolve(crashEntry.relativePath).toFile().readText()).isEqualTo("crash content")
      }

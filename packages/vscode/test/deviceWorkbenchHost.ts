@@ -84,14 +84,49 @@ window.createWorkbench = send => {
     await recorded(5);
     click('#save');
     await new Promise(resolve => setTimeout(resolve,1100));
+    if ($('#stepTrace').checked) throw Error('Step trace must be opt-in');
+    click('#stepTrace');
     click('#replay');
     await wait('order replay', () => mode() === 'report' && text('#runStatus').includes('通过') && text('#runStatus').includes('已释放'));
+    async function inspectReorder() {
+      const taps = [...document.querySelectorAll('#reportSteps .mh-step')].filter(n => n.textContent.includes('点击控件'));
+      if (taps.length !== 3) throw Error('Expected the three recorded taps');
+      taps[1].click();
+      const order = () => [...document.querySelectorAll('#layoutRows button')].find(n => n.textContent.includes('orderCardB / order.open'));
+      await wait('paired trace', () => text('#reportCount') === '3 / 5' && text('#layoutPhase') === '操作后控件树' &&
+        $('#stepFrame').naturalWidth && order());
+      const requests = sends;
+      order().click();
+      const after = text('#layoutNote');
+      click('#photoOptions button');
+      if (text('#layoutPhase') !== '操作前控件树' || !text('#layoutNote').includes('orderCardB / order.open') ||
+          text('#layoutNote') === after || $('#traceBound').hidden || sends !== requests) throw Error('Mismatched before/after mapping');
+    }
+    await inspectReorder();
+    click('#listTraces');
+    await wait('archive names', () => !$('#archiveBar').hidden && !$('#openTrace').disabled);
+    click('#openTrace');
+    await wait('read only archive', () => $('#mh-workbench').dataset.archive === 'true');
+    await inspectReorder();
+    if (!$('#debugFailure').hidden || $('#rerun').getClientRects().length) throw Error('Archive exposes device actions');
+    click('#closeTrace');
+    await wait('return to active report', () => $('#mh-workbench').dataset.archive === 'false');
+    mark('paired trace and read-only archive, no replay');
     mark('done');
   }
   async function run() {
     await wait('ready', () => !$('#connect').disabled);
     click('#connect');
     if (window.testScopedOrders) return scopedOrders();
+    // Bringing a running ComponentCollection to the front can preserve tab 3.
+    // A second tap on the active tab correctly offers no navigation assertion.
+    await wait('initial tabs', () => !$('#refresh').disabled && !!$('#nodes button'));
+    mark(text('#nodes').includes('BindContextMenu') ? 'warm start on global methods' : 'other initial tab');
+    await tap('tabBar0');
+    await wait('components selected', () => text('#stepCount') === '1 步' && !$('#undo').disabled);
+    if (text('#nodes').includes('BindContextMenu')) throw Error('Did not reach the components tab');
+    click('#undo');
+    await wait('draft reset', () => text('#stepCount') === '0 步' && !$('#refresh').disabled);
     await tap('tabBar3');
     await wait('suggestion',() => !$('#acceptHint').disabled && text('#hintYaml').includes('弹窗'));
     if ($('#highlight').hidden || !text('#targetLabel')) throw Error('missing assertion target');
@@ -282,7 +317,9 @@ export async function run(): Promise<void> {
       assert.equal(yaml.match(/childOf:/g)?.length, 2);
       assert.equal(yaml.match(/^- /gm)?.length, 5);
       assert.doesNotMatch(yaml,/point:/);
-      console.log('PASS: packaged recorder chose unique containers after a reorder, saved and replayed five steps and released the device.');
+      const runs = await fs.readdir(path.join(root, 'artifacts', 'recorder'));
+      assert.equal(runs.filter(name => name.startsWith('replay-')).length, 1);
+      console.log('PASS: packaged recorder chose unique containers after a reorder, replayed five steps, released and inspected both traces without a second run.');
       return;
     }
     assert.match(yaml,/tabBar3[\s\S]*assertVisible[\s\S]*弹窗[\s\S]*tabBar0/);

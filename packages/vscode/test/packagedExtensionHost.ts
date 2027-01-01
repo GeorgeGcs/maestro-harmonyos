@@ -16,6 +16,8 @@ export async function run(): Promise<void> {
   const { exportRunEvidence, buildEvidenceSummary } = await import(pathToFileURL(exporter).href);
   assert.equal(typeof exportRunEvidence, 'function');
   assert.equal(typeof buildEvidenceSummary, 'function');
+  const layout = await import(pathToFileURL(path.join(path.dirname(exporter), 'step-layout.mjs')).href);
+  assert.equal(typeof layout.stepLayout, 'function');
   const diagnostics = await import(pathToFileURL(path.join(path.dirname(exporter), 'step-diagnostics.mjs')).href);
   assert.equal(diagnostics.summarizeTransport('step=2 input=1 kind=INPUT_TAP hdc=requested', 2).missing, 1);
   console.log('PASS: the installed offline exporter loads all bundled modules.');

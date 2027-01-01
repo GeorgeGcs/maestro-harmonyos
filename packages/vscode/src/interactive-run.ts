@@ -106,6 +106,7 @@ export class InteractiveRun {
       if (this.timer) clearInterval(this.timer);
       await this.monitor;
       await this.poll();
+      this.progress = this.trace!.snapshot(true);
       const attempt = this.attempt!;
       const data = await record(attempt.attemptDir, 'result.json', 'runResult');
       const matching = matchesAttempt(data, attempt, connection.deviceId);
@@ -122,7 +123,7 @@ export class InteractiveRun {
       else this.status = '结果未确认';
       if (this.debug?.failureReason) this.failureReason = this.debug.failureReason;
       else if (this.debug?.targetPending && this.status === '通过') {
-        this.failureReason = '本次运行已结束，未到达上次失败的步骤。';
+        this.failureReason = '本次运行已结束，未到达所选步骤。';
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

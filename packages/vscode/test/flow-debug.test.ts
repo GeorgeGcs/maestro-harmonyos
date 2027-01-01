@@ -85,7 +85,7 @@ test('a changed failure path never grants permission to execute the unexpected c
   const end = once(client, 'close');
   step(2, 4, false);
   await end;
-  assert.match(failures[0], /路径与失败记录不一致/);
+  assert.match(failures[0], /路径与原记录不一致/);
   assert.equal(debug.failureReason, failures[0]);
 });
 

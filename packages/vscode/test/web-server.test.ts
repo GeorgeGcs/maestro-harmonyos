@@ -19,7 +19,7 @@ test('the local workbench accepts a single tab, never exposes projects through G
   assert.ok(!html.includes(launch));
   assert.ok(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
   assert.match(html,/data-host="web"/);
-  for (const path of ['/media/recorder.css','/media/web-transport.js','/media/recorder.js','/media/workbench.js']) {
+  for (const path of ['/media/recorder.css','/media/web-transport.js','/media/recorder.js','/media/workbench.js','/media/trace-view.js']) {
     const response = await fetch(base + path);
     assert.equal(response.status,200);
     assert.ok((await response.text()).length > 100);

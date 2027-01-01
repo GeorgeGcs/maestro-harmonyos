@@ -212,7 +212,7 @@ export class FlowDebug {
       const expected = this.route[this.seq - 1];
       if (!expected || pathKey(source.file) !== pathKey(expected.file) || source.hash !== expected.hash ||
           line !== expected.line || frames[0].command !== expected.command) {
-        throw new Error('本次执行路径与失败记录不一致，已在派发下一条命令前停止。');
+        throw new Error('本次执行路径与原记录不一致，已在派发下一条命令前停止。');
       }
       reached = this.seq === this.route.length;
       if (reached) this.route = undefined;

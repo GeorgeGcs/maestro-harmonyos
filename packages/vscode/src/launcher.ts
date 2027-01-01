@@ -197,6 +197,7 @@ export interface ReplayInput {
   yaml?: string; flowPath?: string; additionalFlows?: readonly string[]; env?: readonly string[];
   previousAttemptId?: string;
   gitSelection?: boolean;
+  stepTrace?: boolean;
 }
 
 export function replayInputs(input: ReplayInput): string | string[] | undefined {
@@ -230,6 +231,7 @@ export async function runFlow(root: string, settings: ToolSettings, connection: 
     '--test-output-dir', artifactsDir, '--harmonyos-agent-output', agent,
     '--harmonyos-run-id', runId, '--harmonyos-attempt-id', attemptId,
     ...(debug ? ['--harmonyos-debug-port', String(debug.port)] : []),
+    ...(input.stepTrace === true ? ['--harmonyos-step-trace'] : []),
     ...hapArgs(input.hapPreparation, artifactsDir),
     ...(input.env ?? []).flatMap(entry => ['-e', entry]), '--', flow, ...(input.additionalFlows ?? [])], connection);
   if (settings.hostRecordingFfmpeg) {

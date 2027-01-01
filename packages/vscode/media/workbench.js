@@ -3,6 +3,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   'use strict';
   const byId = id => document.getElementById(id);
   const root = byId('mh-workbench');
+  const layouts = window.createTraceReview();
   const layout = root.querySelector('.mh-layout');
   const narrow = () => root.clientWidth <= 565;
   const node = (tag, cls = '', text = '') => {
@@ -71,6 +72,13 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
   for (const button of root.querySelectorAll('nav button')) button.addEventListener('click', () => switchTo(button.dataset.mode));
   for (const button of panes) button.addEventListener('click', () => pane(button.dataset.pane));
   on('closeNotice', () => show('notice',false));
+  on('listTraces', () => send('listTraces'));
+  on('hideTraces', () => show('archiveBar',false));
+  on('openTrace', () => {
+    const name = byId('archiveNames').value;
+    if (name && !state.busy) send('openTrace',{ name });
+  });
+  on('closeTrace', () => send('closeTrace'));
   on('undo', () => send('undo'));
   on('debugFile', () => send('debugFile'));
   let confirmStep, reviewing, evidenceRevision = 0;
@@ -82,6 +90,9 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     reviewing = undefined;
     show('failureScene',false);
     show('reportSteps',true);
+    byId('layoutReview').hidden = !evidence?.layout;
+    show('traceNav',executionSteps().length > 0);
+    show('stepPages',matching().length > pageSize);
     byId('sceneFrames').replaceChildren();
     byId('sceneFacts').replaceChildren();
     text('sceneSummary','');
@@ -162,14 +173,19 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
       Number.isFinite(data.elapsedMs) ? seconds(data.elapsedMs) : ''].filter(Boolean).join(' · ')+'。仅查看本次执行记录，不会重放。');
     show('failureScene',true);
     show('reportSteps',false);
+    show('layoutReview',false);
+    show('traceNav',false);
+    show('stepPages',false);
     byId('reviewFailure').setAttribute('aria-expanded','true');
   }
   function failureAction(expand = false) {
     const run = state.run;
-    const target = run?.failure === stepId && run?.id === evidence?.id && evidence?.stepId === stepId && evidence?.failureDebug;
+    const completed = !!evidence?.completedTarget && run?.status === '通过' && !run.archived;
+    const target = (run?.failure === stepId || completed) && run?.id === evidence?.id && evidence?.stepId === stepId && evidence?.failureDebug;
+    text('debugFailure',completed ? '调试到所选步骤' : '调试到失败步骤');
     const open = sceneOpen();
     const enabled = !open && target?.line && run?.release && !state.busy && !run.active;
-    confirmStep = enabled && expand ? { runId:run.id, stepId } : undefined;
+    confirmStep = enabled && expand ? { runId:run.id, stepId, completed } : undefined;
     show('failureEntry',!!target);
     show('reviewFailure',!!target && !!evidence?.scene);
     text('reviewFailure',open ? '返回步骤列表' : '查看失败现场');
@@ -190,7 +206,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     const target = confirmStep;
     failureAction();
     disabled('debugFailure',true);
-    send('debugFailure',{...target,confirmed:true});
+    send(target.completed ? 'debugStep' : 'debugFailure',{runId:target.runId,stepId:target.stepId,confirmed:true});
   });
   for (const id of ['resume','next','stepIn','stepOut','pause']) on(id, () => {
     const run = state.run;
@@ -247,7 +263,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
       current === '失败' || current === '结果未确认' || current === '录制中' ? 'is-bad' :
       ['尚未运行','未连接','已断开','已停止'].includes(current) ? 'is-dim' : '');
     const project = state.project || state.appId || 'Maestro';
-    text('projectName',project); byId('projectName').title = state.appId || project;
+    text('projectName',r?.archived ? '只读回看 · '+r.date.replace('T',' ').replace(/(\d\d)-(\d\d)-(\d\d)$/,'$1:$2:$3')+' UTC' : project); byId('projectName').title = state.appId || project;
     text('deviceLabel',draft ? state.device || '未连接' : r?.device || '未选择');
     show('webBar', !r?.active && !connected);
     show('online',connected || !draft && r?.active);
@@ -261,7 +277,11 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         id === 'stepOut' && r.pause?.frames.length < 2);
     }
     show('stop',(!state.exportingEvidence && busy) || r?.active || touch);
-    show('rerun',r && !r.active);
+    root.dataset.archive = String(!!r?.archived);
+    for (const button of root.querySelectorAll('nav button')) button.disabled = !!r?.archived && button.dataset.mode !== 'report';
+    show('closeTrace',!!r?.archived);
+    if (mode !== 'report' || busy) show('archiveBar',false);
+    show('rerun',r && !r.active && !r.archived);
     show('imageWrap',draft && state.snapshot);
     show('frameWrap',mode === 'debug' && r?.preview && r.frame);
     show('evidenceWrap',mode === 'report' && byId('stepFrame').hasAttribute('src'));
@@ -422,11 +442,43 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     list.replaceChildren(...(rows.length ? rows : [info('等待 Flow 执行')]));
     list.scrollTop = list.scrollHeight;
   }
+  const pageSize = 40;
+  let page = 0, shownStep, shownFrame;
+  const findStep = byId('findStep'), onlyState = byId('onlyState');
+  function resetFilters() {
+    page = 0;
+    findStep.value = onlyState.value = '';
+    layouts.clear();
+    shownStep = shownFrame = undefined;
+  }
+  function matching() {
+    const pattern = findStep.value.toLowerCase().trim();
+    return executionSteps().filter(step => (!onlyState.value || step.state === onlyState.value) &&
+      (!pattern || [step.command,actionName(step.command),step.source,step.child].join(' ').toLowerCase().includes(pattern)));
+  }
+  function filtered() {
+    page = 0;
+    lastList = undefined;
+    display();
+  }
+  findStep.addEventListener('input',filtered);
+  onlyState.addEventListener('change',filtered);
+  function navigate(direction) {
+    const steps = matching();
+    const index = steps.findIndex(s => s.id === stepId);
+    const next = steps[index === -1 ? (direction < 0 ? steps.length-1 : 0) : index+direction];
+    if (next) { loadDetail(next); display(); }
+  }
+  on('stepPrev',()=>navigate(-1));
+  on('stepNext',()=>navigate(1));
+  on('pageBack',()=>{ page--; lastList = undefined; display(); });
+  on('pageNext',()=>{ page++; lastList = undefined; display(); });
   function loadDetail(step) {
     if (!step || state.busy || state.run?.active || requested === step.id) return;
     if (reviewing) closeReview();
     evidence = confirmStep = undefined;
     stepId = requested = step.id;
+    page = Math.max(0,Math.floor(matching().findIndex(item => item.id === stepId) / pageSize));
     lastList = undefined;
     send('reportStep',{runId:state.run.id, id:stepId});
   }
@@ -443,8 +495,20 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     if (lastList === key) return;
     lastList = key;
     const list = byId('reportSteps');
+    const filtered = matching();
+    const idx = filtered.findIndex(s => s.id === stepId);
+    const pages = Math.ceil(filtered.length/pageSize);
+    page = Math.max(0,Math.min(pages-1,page));
+    text('traceCount',filtered.length+' / '+steps.length);
+    text('pageIndex',(page+1)+' / '+pages);
+    show('traceNav',steps.length && !r.active && !reviewing);
+    show('stepPages',pages > 1 && !reviewing);
+    disabled('pageBack',!page);
+    disabled('pageNext',page+1 >= pages);
+    disabled('stepPrev',!filtered.length || idx === 0 || !!requested || state.busy);
+    disabled('stepNext',!filtered.length || idx === filtered.length-1 || !!requested || state.busy);
     const longest = Math.max(1,...steps.map(s => s.elapsedMs || 0));
-    const rows = steps.map(step => {
+    const rows = filtered.slice(page*pageSize,(page+1)*pageSize).map(step => {
       const row = btn('mh-step'+(step.state === '失败' ? ' is-bad' : '')+(step.id === stepId?' is-selected':''),() => {
         loadDetail(step); display(); if (narrow()) pane('info');
       });
@@ -460,7 +524,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         chart,node('small','',seconds(step.elapsedMs)));
       return row;
     });
-    list.replaceChildren(...(rows.length ? rows : [info(r?.failureReason || '回放或调试结束后，在这里选择步骤查看证据。')]));
+    list.replaceChildren(...(rows.length ? rows : [info(steps.length ? '没有符合筛选条件的步骤。' : r?.failureReason || '回放或调试结束后，在这里选择步骤查看证据。')]));
     byId('reportFile').replaceChildren(node('span','',item?.source || r?.name || '执行记录'),
       node('small','', steps.length ? (r?.progress.recent ? '最近 ' : '共 ')+steps.length+' 步' : ''));
     text('reportCount',item ? (steps.indexOf(item)+1)+' / '+steps.length : '');
@@ -484,11 +548,17 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
     const options = byId('photoOptions');
     options.replaceChildren();
     const images = data?.images || [];
-    if (!images.length) image.removeAttribute('src');
+    if (!images.length) {
+      image.removeAttribute('src');
+      layouts.present(stepId,data?.layout,undefined);
+    }
     else {
       const pick = index => {
-        image.src = images[index].image;
+        shownStep = stepId;
+        shownFrame = index;
+        if (image.getAttribute('src') !== images[index].image) image.src = images[index].image;
         image.alt = images[index].label;
+        layouts.present(stepId,data?.layout,images[index].side);
         for (const [i,button] of Array.from(options.children).entries()) button.setAttribute('aria-pressed',String(i === index));
       };
       if (images.length > 1) images.forEach((entry,i) => {
@@ -496,7 +566,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         button.textContent = entry.label;
         options.append(button);
       });
-      pick(images.length - 1);
+      pick(shownStep === stepId && images[shownFrame] ? shownFrame : images.length - 1);
     }
   }
   function draftView() {
@@ -559,6 +629,8 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
       state = value;
       if (r?.id !== runId) {
         show('notice',false);
+        show('archiveBar',false);
+        resetFilters();
         runId = r?.id;
         source = evidence = requested = stepId = lastKey = lastList = undefined;
         if (r) switchTo(r.active?'debug':'report',true);
@@ -583,7 +655,19 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
       }
     },
     message(message) {
-      if (message.type === 'workbenchSource' && message.id === runId &&
+      if (message.type === 'traceOptions') {
+        const records = byId('archiveNames');
+        records.replaceChildren(...message.names.map(name => {
+          const option = node('option','',name.slice(7,26).replace('T',' ').replace(/(\d\d)-(\d\d)-(\d\d)$/,'$1:$2:$3')+' UTC · '+name.slice(-8));
+          option.value = name;
+          return option;
+        }));
+        if (records.value && mode === 'report') {
+          show('archiveBar',true);
+          disabled('openTrace',!!state.busy);
+          records.focus();
+        } else if (!records.value) notice('当前项目还没有可回看的本地记录。');
+      } else if (message.type === 'workbenchSource' && message.id === runId &&
         (message.seq === undefined || message.seq === state.run?.pause?.seq)) {
         source = message; display();
       } else if (message.type === 'notice') {
@@ -596,6 +680,7 @@ window.createWorkbench = function createWorkbench(send, hostControls) {
         }
         if (reviewing) closeReview();
         evidence = requested = stepId = confirmStep = lastList = undefined;
+        layouts.clear();
         show('failureEntry',false);
         show('stepEvidence',false);
         show('failureConfirm',false);

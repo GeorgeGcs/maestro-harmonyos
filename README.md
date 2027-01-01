@@ -68,7 +68,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 ## 主干新增功能
 
-当前发行包仍为 **v0.2.5**。体验以下改动，请从包含所需功能的[同一份源码构建](docs/build-reproducibility.md) CLI 和 VSIX。
+当前发行包仍为 **v0.2.5**。以下介绍源码版的功能，使用时请从[同一份源码构建](docs/build-reproducibility.md) CLI 和 VSIX。常驻执行、容器内录制、局部比图、系统主题断言和完整 Trace 需要包含这些改动的开发分支。
 
 - **反复调试同一组用例时**，用 [`harmonyos-replay`](docs/local-replay.md) 在一个 JVM 里连跑多批。每批单独出报告、释放设备，发现子 Flow 或依赖有改动就重新检查。普通 `test` 保留原来的用法。
 - **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
@@ -76,6 +76,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 - **只关心一块画面时**，先裁剪控件，再指定要比较的矩形，排除时间等允许变化的内容。[图标样例](docs/visual-calibration.md#只比较图标)只比较 7,600 个像素，校准和实际断言都检出 3,482 个变化。
 - **检查系统主题时**，可在 API 20+ 测试设备上安装[只读测试包](examples/theme-probe/README.md)，启用 `assertLightMode` 和 `assertDarkMode`。应用自己的主题仍需单独断言。
 - **核对单击和双击时**，用[独立的 ArkUI 示例](examples/command-lab/README.md)观察两个计数。省略 `delay` 的 `doubleTapOn` 会发出一次原生双击。显式指定间隔时按两次点击执行。
+- **想知道同一行第二次点到了哪里时**，在工作台勾选[完整 Trace](docs/workbench.md#回看操作前后画面)。选中那次执行，点图看控件，切换前后画面。要实际复现，可从原入口重跑，在这一次点击前暂停。只查历史无需重跑。
 - **排查失败时**，在「执行报告」中点「查看失败现场」，对照同一次尝试的截图、布局、匹配数量和等待耗时。只读取已有记录，不会重新点击或提交数据。
 - **给跨框架页面写用例时**，先看系统能读到什么。[横竖屏实测](docs/progress/2027-01-01-frameworks/README.md)里，Taro 可以凭 ID 再次点到已改名的按钮，uni-app 按文字和输入提示完成跨页回放。Kuikly 样例需要宿主用 ArkUI 渲染标签，系统树里才有对应的 ID。
 
@@ -162,7 +163,8 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
-| 1 月 1 日，API 22 模拟器，ComponentCollection 六条 Flow，新旧各 3 批 | 普通进程与常驻执行的单批中位耗时为 104.637 秒和 74.394 秒，缩短 **28.90%**。三批合计含退出缩短 **16.46%**。首批较慢，36 次 Flow 均通过 | [对照范围与原始计时](docs/progress/2027-01-01-local-replay/README.md) |
+| 1 月 1 日，API 22 模拟器，ComponentCollection 六条 Flow，新旧各 3 批 | 按批启动与常驻执行的中位耗时为 89.659 秒和 74.307 秒，缩短 **17.12%**。三批含退出共省 **53.748 秒（19.16%）**。36 次 Flow 均通过，6 批都已释放设备 | [最终复测与计时明细](docs/progress/2027-01-01-local-replay/README.md#最终复测) |
+| 同日，同一模拟器和用例，首次性能对照 | 单批中位耗时从 104.637 秒降至 74.394 秒，三批总耗时缩短 **16.46%**。首批较慢。两轮对照均开启自动选路，另测强制 ID 查询时定位反而变慢 | [首次对照](docs/progress/2027-01-01-local-replay/README.md#首次对照) · [单独查 ID 的耗时](docs/progress/2027-01-01-local-replay/README.md#单独验证设备侧-id-查询) |
 | 1 月 1 日，VS Code 检查 YAML，v0.2.5 与源码版各 20 次 | 把 `text` 写成 `txet` 时，源码版一次调用就能返回行列。中位耗时从 3.94 秒降至 1.87 秒，缩短 **52.62%**。正确文件耗时接近 | [正确与错误文件对照](docs/progress/2027-01-01-flow-runtime/README.md#检查一个-yaml-文件要启动几次-java) |
 | 1 月 1 日，单台 API 22 模拟器，HDC 直连 | v0.2.5 与性能改动提交 `695a26ba` 各 20 次，40 次首跑通过。启动应用至截图的中位耗时从 14.961 秒降至 13.767 秒，缩短 **7.98%**。两次点击合计的 P95 增加约 201 毫秒 | [分步计时和逐次结果](docs/progress/2027-01-01-flow-runtime/README.md) |
 | 1 月 1 日，两台 API 22 模拟器，RPC 并行跑 5 条 Flow | 同一对构建各跑 20 批，200 次用例首跑通过，80 个分片均已释放。整批中位耗时从 61.213 秒降至 59.248 秒，缩短 **3.21%** | [分片耗时和复算方法](docs/progress/2027-01-01-flow-runtime/README.md#两台模拟器并行执行五条-flow) |

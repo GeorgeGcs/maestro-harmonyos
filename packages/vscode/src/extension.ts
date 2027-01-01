@@ -20,6 +20,7 @@ import { coordinateTaps, importTouchRecording, TouchLayouts } from './touch-impo
 import { TouchRecording } from './touch-recording';
 import { failureDebugPlan } from './failure-debug';
 import { hdc, archiveTouch, recoverRecording } from './workbench-device';
+import { TraceHistory } from './trace-history';
 import { activeFrame, panelCommand, selectorChoices, stepDetail, WorkbenchSource, workbenchState } from './workbench';
 import { editor } from './recorder-panel';
 import { FlowCheck, syntax } from './flow-check';
@@ -125,13 +126,14 @@ class Recorder implements vscode.Disposable {
   private bridge: BridgeClient | undefined;
   private run?: InteractiveRun;
   private activeDebug?: FlowDebug;
-  private failureLaunch?: { id: string; step: string };
+  private failureLaunch?: { id: string; step: string; completed: boolean };
   private debugSession?: vscode.DebugSession;
   private readonly panelSource = new WorkbenchSource();
   private readonly plans = new WeakMap<InteractiveRun, PlannedRun>();
   private runTask?: Promise<void>;
   private evidenceLinks: ReplayEvidenceLink[] = [];
   private evidenceRequest = 0;
+  private readonly archives = new TraceHistory();
   private exportingEvidence = false;
   private touch?: TouchRecording;
   private touchTask?: Promise<void>;
@@ -640,10 +642,10 @@ class Recorder implements vscode.Disposable {
     if (!destination) return;
     await saveRecordedFlow(destination, this.session.yaml());
   }
-  async replay(): Promise<void> {
+  async replay(stepTrace = false): Promise<void> {
     const connection = this.session.replayConnection;
     if (!connection || !this.session.state.steps.length) throw new Error('请先录制至少一个步骤。');
-    await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml() }, tools: this.settings() }));
+    await this.prepare(async root => ({ root, connection, input: { yaml: this.session.yaml(), stepTrace }, tools: this.settings() }));
   }
   registerDebugger(): void {
     registerFlowDebugger(this.context, {
@@ -662,18 +664,20 @@ class Recorder implements vscode.Disposable {
           const previous = this.run;
           let target: Awaited<ReturnType<typeof failureDebugPlan>> | undefined;
           if (session.configuration.failureTarget !== undefined) {
-            if (!ticket || session.configuration.failureTarget !== ticket.id || !previous) throw new Error('请从本轮失败报告重新发起调试。');
-            target = await failureDebugPlan(previous, ticket.id, ticket.step);
+            if (!ticket || session.configuration.failureTarget !== ticket.id || !previous) throw new Error('请从本轮执行报告重新发起调试。');
+            target = await failureDebugPlan(previous, ticket.id, ticket.step, ticket.completed);
             if (this.run !== previous || pathKey(root) !== pathKey(previous.request.root) ||
                 pathKey(file) !== pathKey(target.entry) || device !== target.device) throw new Error('调试入口或目标设备已变化。');
             debug.stopBeforeFailure(target.route);
           }
           await this.prepare(async (dir, bridge) => {
             const request = await this.flowRequest(dir, [file], device, bridge);
+            const stepTrace = session.configuration.fromPanel === true && session.configuration.stepTrace === true;
+            if (request) request.input.stepTrace = stepTrace;
             if (!target || !request || !previous) return request;
             if (request.connection.deviceId !== target.device) throw new Error('请先连接原设备。');
             return { ...request, connection: previous.request.connection,
-              input: { ...previous.request.input, previousAttemptId: target.previous } };
+              input: { ...previous.request.input, stepTrace, previousAttemptId: target.previous } };
           }, root, target?.verify, debug);
           if (this.run?.debug === debug) return { status: this.run.status, released: this.run.releaseConfirmed };
         } finally { this.activeDebug = undefined; this.debugSession = undefined; }
@@ -681,7 +685,7 @@ class Recorder implements vscode.Disposable {
     });
   }
 
-  async pickFlow(withHap = false): Promise<void> {
+  async pickFlow(withHap = false, stepTrace = false): Promise<void> {
     await this.prepare(async root => {
       const selected = await vscode.window.showOpenDialog({
         defaultUri: vscode.Uri.file(root), canSelectFiles: true, canSelectFolders: true, canSelectMany: false,
@@ -689,6 +693,7 @@ class Recorder implements vscode.Disposable {
       });
       if (selected?.[0]?.scheme !== 'file') return;
       const request = await this.flowRequest(root, [selected[0].fsPath]);
+      if (request) request.input.stepTrace = stepTrace;
       if (!request || !withHap) return request;
       return this.confirmHap(request);
     });
@@ -744,7 +749,7 @@ class Recorder implements vscode.Disposable {
     return { root, tools, connection, input: { flowPath, additionalFlows, env: [...env] } };
   }
 
-  private async startPlanned(plan: PlannedRun): Promise<InteractiveRun | undefined> {
+  private async startPlanned(plan: PlannedRun, stepTrace = false): Promise<InteractiveRun | undefined> {
     this.trusted();
     const { state, selection, token, previous } = plan;
     const root = state.folder.uri.fsPath;
@@ -774,6 +779,7 @@ class Recorder implements vscode.Disposable {
         const request = await this.flowRequest(root, selection.files.map(f => path.resolve(root, f)), plan.deviceId);
         if (!request || token?.isCancellationRequested) return;
         if (state.stale) throw new Error('套件已变更，请刷新后重试。');
+        if (stepTrace) request.input.stepTrace = true;
         if (state.query.since) request.input.gitSelection = true;
         if (previous) request.input.previousAttemptId = previous.attempt.attemptId;
         return request;
@@ -786,20 +792,20 @@ class Recorder implements vscode.Disposable {
     } finally { cancel?.dispose(); }
   }
 
-  async rerun(): Promise<void> {
+  async rerun(stepTrace = false): Promise<void> {
     const previous = this.run;
     if (!previous || !await previous.canRepeat() || previous !== this.run) throw new Error('未确认上一轮结果或设备释放，无法重跑。');
     const plan = this.plans.get(previous);
     if (plan) {
       if (plan.state.stale) throw new Error('原套件已变化，请刷新后重新选择要运行的入口。');
-      await this.startPlanned(plan);
+      await this.startPlanned(plan, stepTrace);
       return;
     }
     const request = previous.request;
     await this.prepare(async () => {
       const inputs = replayInputs(request.input);
       if (inputs) await assertSavedFlowInputs(inputs, request, this.preparingInputs?.signal);
-      const next = { ...request, input: { ...request.input, previousAttemptId: previous.attempt?.attemptId } };
+      const next = { ...request, input: { ...request.input, stepTrace, previousAttemptId: previous.attempt?.attemptId } };
       return request.input.hapPreparation ? this.confirmHap(next) : next;
     });
   }
@@ -1022,22 +1028,41 @@ class Recorder implements vscode.Disposable {
 
   private async message(message: unknown): Promise<void> {
     if (!object(message) || !string(message.type, 30)) throw new Error('无效的面板消息。');
+    if (this.archives.active && !['closeTrace','openTrace','listTraces','reportStep','ready'].includes(message.type)) {
+      throw new Error('请先退出历史回看。');
+    }
     switch (message.type) {
+      case 'listTraces':
+        this.trusted();
+        if (!this.busy) await this.panel?.webview.postMessage(await this.archives.list(await this.workspaceRoot()));
+        return;
+      case 'openTrace':
+        this.trusted();
+        if (this.busy || this.session.state.connected) throw new Error('请结束录制或运行后回看历史。');
+        if (await this.archives.open(await this.workspaceRoot(),message.name,() => !this.busy && !this.session.state.connected && !!this.panel)) {
+          this.clearEvidence(); this.render();
+        }
+        return;
+      case 'closeTrace':
+        this.archives.clear(); this.clearEvidence(); this.render(); return;
       case 'ready': this.displayedRecording = undefined; this.render(); this.refreshSource(true); return;
+      case 'debugStep':
       case 'debugFailure': {
         this.trusted();
         if (this.busy || this.activeDebug || !this.run || message.confirmed !== true) return;
         const previous = this.run;
-        const plan = await failureDebugPlan(previous, message.runId, message.stepId);
+        const completed = message.type === 'debugStep';
+        if (typeof message.stepId !== 'string') return;
+        const plan = await failureDebugPlan(previous, message.runId, message.stepId, completed);
         const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(plan.entry));
         if (!folder || pathKey(folder.uri.fsPath) !== pathKey(previous.request.root)) throw new Error('请打开原工作区。');
         await assertSavedFlowInputs(plan.entry, previous.request);
         if (this.busy || this.activeDebug || this.run !== previous) return;
-        const ticket = this.failureLaunch = { id: previous.viewId, step: previous.failure! };
+        const ticket = this.failureLaunch = { id: previous.viewId, step: message.stepId, completed };
         try {
-          if (await vscode.debug.startDebugging(folder, { type: 'maestro-harmonyos', name: '调试到失败步骤',
+          if (await vscode.debug.startDebugging(folder, { type: 'maestro-harmonyos', name: completed ? '调试到所选步骤' : '调试到失败步骤',
             request: 'launch', flow: plan.entry, deviceId: plan.device, stopOnEntry: false,
-            fromPanel: true, failureTarget: ticket.id })) return;
+            fromPanel: true, stepTrace: message.stepTrace === true, failureTarget: ticket.id })) return;
           throw new Error('调试未启动，请检查调试控制台。');
         } catch (error) {
           if (this.failureLaunch === ticket) this.failureLaunch = undefined;
@@ -1048,7 +1073,7 @@ class Recorder implements vscode.Disposable {
         if (this.busy) return;
         const root = await this.workspaceRoot();
         const uri = await editor.debugFile(root);
-        if (uri && !this.busy) await vscode.commands.executeCommand('harmonyosRecorder.debugFlow', uri, true);
+        if (uri && !this.busy) await vscode.commands.executeCommand('harmonyosRecorder.debugFlow', uri, true, message.stepTrace === true);
         return;
       }
       case 'debugControl': {
@@ -1133,11 +1158,11 @@ class Recorder implements vscode.Disposable {
       case 'saveBaseline': await this.pickBaseline(); return;
       case 'checkTouchSyntax': await this.checkSyntax(this.touchFlow?.input.flowPath); return;
       case 'save': await this.save(); return;
-      case 'replay': await this.replay(); return;
-      case 'runFile': await this.pickFlow(); return;
-      case 'runFileWithHap': await this.pickFlow(true); return;
+      case 'replay': await this.replay(message.stepTrace === true); return;
+      case 'runFile': await this.pickFlow(false, message.stepTrace === true); return;
+      case 'runFileWithHap': await this.pickFlow(true, message.stepTrace === true); return;
       case 'history': await this.tests.history(); return;
-      case 'rerun': await this.rerun(); return;
+      case 'rerun': await this.rerun(message.stepTrace === true); return;
       case 'runPreview':
         if (this.run?.active && typeof message.enabled === 'boolean') {
           this.run.previewEnabled = message.enabled;
@@ -1147,6 +1172,12 @@ class Recorder implements vscode.Disposable {
         return;
       case 'reportStep':
       case 'runStep': {
+        if (this.archives.active) {
+          const request = ++this.evidenceRequest;
+          const data = await this.archives.evidence(message.runId,message.id);
+          if (data && request === this.evidenceRequest && !this.busy) await this.panel?.webview.postMessage({...data,request});
+          return;
+        }
         if (message.runId && message.runId !== this.run?.viewId) return;
         const step = this.run?.progress.steps.find(item => item.id === message.id);
         if (message.type === 'runStep' && step?.source && step.state !== '失败') await this.showSource(step.source);
@@ -1171,6 +1202,7 @@ class Recorder implements vscode.Disposable {
     const panel = this.panel;
     if (!panel) return;
     const state = this.session.state, { steps } = state;
+    if (this.busy || state.connected) this.archives.clear();
     if (!state.snapshot || (object(this.webCheck) && this.webCheck.snapshotId !== state.snapshot.snapshotId)) this.webCheck = undefined;
     const recording = this.displayedRecording;
     const recordingChanged = !recording || recording.appId !== state.appId || recording.count !== steps.length ||
@@ -1182,6 +1214,7 @@ class Recorder implements vscode.Disposable {
         preparing: this.connecting ? '连接中' : this.preparingRun && !this.run?.active ? '准备运行' : undefined,
         project: this.root ? path.basename(this.root) : vscode.workspace.workspaceFolders?.[0]?.name,
       }),
+      ...this.archives.presentation(),
       touchHints: this.touchHints,
       touch: { active: !!this.touch, stopping: this.touchStopped, status: this.touchStatus, canReplay: !!this.touchFlow },
     });

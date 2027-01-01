@@ -11,6 +11,7 @@ import { checkFlowSyntax, createRunDirectory, javaLaunch, ReplayInput, ToolSetti
 import { Connection, Transport } from './protocol';
 import { boundedRead, localFile } from './replay-evidence';
 import { errorMessage, RecorderSession } from './session';
+import { TraceHistory } from './trace-history';
 import { activeFrame, panelCommand, selectorChoices, stepDetail, WorkbenchSource, workbenchState } from './workbench';
 import { recoverRecording } from './workbench-device';
 import { failureDebugPlan } from './failure-debug';
@@ -69,6 +70,7 @@ export class WebSession implements LocalClient {
   private webCheck?: unknown;
   private exporting = false;
   private revision = 0;
+  private readonly archives = new TraceHistory();
 
   constructor(private readonly settings: LocalSettings, private readonly send: (event: object) => void,
       private readonly openBridge: () => Promise<Transport> = async () =>
@@ -99,7 +101,7 @@ export class WebSession implements LocalClient {
       preparing: this.run?.active ? undefined : this.pending?.preparing,
     });
     const saved = this.lastSaved;
-    this.send({...state, recordName:saved && saved.yaml === state.yaml ? saved.name : undefined});
+    this.send({...state, ...this.archives.presentation(), recordName:saved && saved.yaml === state.yaml ? saved.name : undefined});
     void this.updateSource().catch(error => this.notice(errorMessage(error)));
   }
 
@@ -178,12 +180,12 @@ export class WebSession implements LocalClient {
   }
 
   private async start(message: Message, signal: AbortSignal) {
-    const fromFailure = message.type === 'debugFailure';
+    const fromFailure = message.type === 'debugFailure' || message.type === 'debugStep';
     const previous = message.type === 'rerun' || fromFailure ? this.run : undefined;
     if (fromFailure && (message.confirmed !== true || !previous || message.device !== previous.request.connection.deviceId)) {
       throw new Error('请选回原设备并确认从入口重新执行。');
     }
-    const failure = fromFailure ? await failureDebugPlan(previous, message.runId, message.stepId) : undefined;
+    const failure = fromFailure ? await failureDebugPlan(previous, message.runId, message.stepId, message.type === 'debugStep') : undefined;
     if (message.type === 'rerun' && (!previous || previous.viewId !== message.runId || !await previous.canRepeat())) {
       throw new Error('上轮结果或设备释放未确认，不能重跑。');
     }
@@ -214,6 +216,7 @@ export class WebSession implements LocalClient {
     if (this.recording.state.connected && this.recording.replayConnection?.deviceId !== connection.deviceId) {
       throw new Error('切换运行设备前请先断开录制。');
     }
+    if (message.stepTrace === true) input.stepTrace = true;
     if (previous) input.previousAttemptId = previous.attempt?.attemptId;
     await project.ensureArtifacts();
     signal.throwIfAborted();
@@ -259,6 +262,12 @@ export class WebSession implements LocalClient {
   }
 
   private async evidence(message: Message) {
+    if (this.archives.active) {
+      const request = ++this.revision;
+      const data = await this.archives.evidence(message.runId,message.id);
+      if (data && request === this.revision && !this.busy) this.send({...data,request});
+      return;
+    }
     const run = this.run;
     if (!run?.attempt || this.busy || message.runId !== run.viewId) return;
     const id = message.type === 'replayFailure' ? undefined : run.progress.steps.find(s => s.id === message.id)?.id;
@@ -292,7 +301,7 @@ export class WebSession implements LocalClient {
         await this.files(saved);
         return;
       }
-      case 'debugFailure': case 'debugFile': case 'runFile': case 'replay': case 'rerun': return this.start(message,signal);
+      case 'debugStep': case 'debugFailure': case 'debugFile': case 'runFile': case 'replay': case 'rerun': return this.start(message,signal);
       case 'browserCheck': {
         const {flowPath,verify,checkedSource} = await project.inputs(message.file,true);
         await verify(signal);
@@ -315,7 +324,25 @@ export class WebSession implements LocalClient {
   async receive(message: Message) {
     if (this.closed) throw new Error('本地工作台已关闭。');
     if (typeof message.type !== 'string') throw new Error('当前请求缺少操作名称。');
+    if (this.archives.active && !['closeTrace','openTrace','listTraces','reportStep','visible'].includes(message.type)) {
+      throw new Error('请先退出历史回看。');
+    }
     switch (message.type) {
+      case 'listTraces':
+        if (!this.busy) this.send(await this.archives.list(this.root));
+        return;
+      case 'openTrace':
+        if (this.busy || this.recording.state.connected) throw new Error('请结束录制或运行后回看历史。');
+        if (await this.archives.open(this.root,message.name,() => !this.busy && !this.recording.state.connected && !this.closed)) {
+          this.send({type:'clearEvidence',request:++this.revision});
+          this.render();
+        }
+        return;
+      case 'closeTrace':
+        this.archives.clear();
+        this.send({type:'clearEvidence',request:++this.revision});
+        this.render();
+        return;
       case 'ready':
         if (this.initialized) return;
         this.initialized = true;
@@ -355,13 +382,14 @@ export class WebSession implements LocalClient {
       }
     }
     if (this.busy) throw new Error('请等待当前操作完成。');
+    this.archives.clear();
     const cancel = new AbortController();
     const task = Promise.resolve().then(() => {
       cancel.signal.throwIfAborted();
       return this.perform(message,cancel.signal);
     });
     const preparing = message.type === 'connect' ? '连接中' : message.type === 'browserCheck' ? '检查中' :
-      ['replay','runFile','rerun','debugFile','debugFailure'].includes(message.type) ? '准备运行' : undefined;
+      ['replay','runFile','rerun','debugFile','debugFailure','debugStep'].includes(message.type) ? '准备运行' : undefined;
     this.pending = { task, cancel, preparing };
     this.render();
     try { await task; }
@@ -372,7 +400,7 @@ export class WebSession implements LocalClient {
 
   async report(id: unknown) {
     const run = this.run, attempt = run?.attempt;
-    if (this.closed || this.busy || !run || !attempt || run.viewId !== id) throw new Error('没有可导出的本轮报告。');
+    if (this.archives.active || this.closed || this.busy || !run || !attempt || run.viewId !== id) throw new Error('没有可导出的本轮报告。');
     this.exporting = true;
     this.render();
     try {

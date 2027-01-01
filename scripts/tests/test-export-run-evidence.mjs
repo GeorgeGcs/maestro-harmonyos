@@ -13,7 +13,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = false, screenshots = [],
   timed = false, reversed = false, recovered = false, firstSequence = 3, channel = 'step=4 input=1 kind=INPUT_TAP receipt=unknown',
-  resultFlowHash, manifestFlow = true, cleanupErrors = [], syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
+  resultFlowHash, manifestFlow = true, cleanupErrors = [], layout = false, syntheticFirstStep = false, temp = os.tmpdir() } = {}) {
   const directory = await fs.mkdtemp(path.join(temp, 'maestro-evidence-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runId = randomUUID(), attemptId = randomUUID(), flowExecutionId = randomUUID();
@@ -37,6 +37,7 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
       ...(timed ? [{ event: 'stepStarted', stepId, flowExecutionId, executionSequence: index + firstSequence, elapsedNanos: index * 1e9 }] : []),
       { event: 'stepFinished', stepId, flowExecutionId, executionSequence: index + firstSequence,
       elapsedNanos: index * 1e9 + (index ? 160 : 420) * 1e6,
+      ...(layout && {commandIndex: 0, outcome:'Failed'}),
       commandName: syntheticFirstStep && index === 0 ? 'DefineVariablesCommand' : 'AssertConditionCommand',
       retryContext: [{ tryNo: index + 1 }], sourcePath: source.path, sourceSha256: source.sha256,
       sourceOffset: yaml.indexOf('- assertVisible') }]),
@@ -45,13 +46,27 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
   for (const [i, stepId] of ids.entries()) {
     const log = await write(`step-${i + 1}.log`, `log for ${stepId}`);
     entries.push({ stepId, status: cleanupErrors.length || (recovered && i) ? 'passed' : 'failed',
-      source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand' },
+      source: syntheticFirstStep && i === 0 ? null : { flow: source.path, commandName: 'AssertConditionCommand', ...(layout && {commandIndex: 0}) },
       error: cleanupErrors.length ? null : { message: '<script>bad()</script>' },
       evidence: (recorder ? [log] : [log, trace]).map(link => ({ ...link, kind: 'log', state: 'available', phase: 'failure' })) });
     if (i && !recorder && channel) entries[i].evidence.push({
       ...await write(`transport-${stepId}.log`, channel),
       kind: 'log', state: 'available', phase: 'after',
     });
+    if (!i && layout) {
+      for (const [side, phase] of ['before','failure'].entries()) {
+        const stem = 'step-004-assertVisible' + (side ? '' : '-before');
+        const image = Buffer.alloc(layout === 'large' && !side ? 4194305 : 24);
+        Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(image);
+        image.writeUInt32BE(200, 16); image.writeUInt32BE(200, 20);
+        const tree = { attributes: { bounds: '[0,0][200,200]' }, children: [
+          { attributes: { id: 'submitOrder', bounds: '[20,0][90,90]', text: 'private-label-' + side } },
+        ] };
+        const item = { phase, state: 'available', capturedAt: side ? '2026-11-21T07:00:03Z' : '2026-11-21T07:00:01Z' };
+        entries[i].evidence.push({ ...item, kind:'hierarchy', ...await write('flows/a/screen-hierarchy/'+stem+'.json',JSON.stringify(tree)) },
+          { ...item, kind:'screenshot', ...await write('flows/a/screenshots/'+stem+'.png',image) });
+      }
+    }
     for (const { name, ...overrides } of screenshots[i] ?? []) {
       const link = await write(name, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(name)]));
       entries[i].evidence.push({ ...link, kind: 'screenshot', state: 'available', phase: 'failure', ...overrides });
@@ -60,12 +75,34 @@ async function fixture(t, { foreignTrace = false, traceVersion = 2, recorder = f
   if (reversed) entries.reverse();
   const index = await write('evidence-index.json', json('evidenceIndex', { entries }));
   const result = await write('result.json', json('runResult', { status: cleanupErrors.length || recovered ? 'passed' : 'failed',
+    ...(layout && { startedAt: '2026-11-21T07:00:00Z', endedAt: '2026-11-21T07:00:05Z' }),
     cleanup: { state: 'unknown', errors: cleanupErrors }, flow: recorder ? { path: source.path, sha256: resultFlowHash ?? source.sha256 } : null,
     failedStepId: cleanupErrors.length || recovered ? null : ids[1], artifacts: { baseDir: 'unavailable-on-this-host', evidenceIndexPath: index.path } }));
   const files = recorder && manifestFlow ? [index, result, source] : [index, result];
   await write('agent-manifest.json', JSON.stringify({ schemaVersion: 1, ...identity, files }));
   return { attempt, ids };
 }
+
+test('offline report pairs frames in one execution only, excludes labels, rejects changed layouts', async t => {
+  const { attempt } = await fixture(t, { timed:true, reversed:true, layout:true });
+  const html = await buildEvidenceReport(attempt);
+  assert.equal(html.match(/<figure class="pair">/g)?.length, 2);
+  assert.equal(html.match(/data:image\/png;base64,/g)?.length, 2);
+  assert.match(html, /操作前截图/);
+  assert.match(html, /失败时截图/);
+  assert.match(html, /submitOrder <small>文字<\/small>/);
+  assert.doesNotMatch(html, /private-label|<script/);
+  assert.doesNotMatch(JSON.stringify(await buildEvidenceSummary(attempt)), /private-label|submitOrder/);
+  await fs.writeFile(path.join(attempt, 'flows/a/screen-hierarchy/step-004-assertVisible-before.json'), '{}');
+  await assert.rejects(buildEvidenceReport(attempt), /hash differs/);
+});
+
+test('a large authenticated image is available without forcing a layout overlay', async t => {
+  const { attempt } = await fixture(t, { timed:true, layout:'large' });
+  const html = await buildEvidenceReport(attempt);
+  assert.equal(html.match(/data:image\/png;base64,/g)?.length, 2);
+  assert.match(html, /部分画面或控件树缺失/);
+});
 
 test('summary distinguishes the first failed try, the final outcome and cleanup', async t => {
   const { attempt, ids } = await fixture(t, { timed: true, reversed: true, recovered: true,

@@ -60,6 +60,7 @@ export interface RunProgress {
   flows: { name: string; state: string; subflows: LiveStep[] }[];
   current?: LiveStep;
   steps: LiveStep[];
+  limited?: boolean;
 }
 
 export class LiveTrace {
@@ -86,6 +87,14 @@ export class LiveTrace {
       }
     }
     return reported;
+  }
+
+  // These records have already been paired, bounded and digest-checked by reviewRun.
+  loadSealed(id: string, name: string, events: unknown[]): void {
+    if (this.flows.has(id)) throw new Error('同一执行记录出现多次。');
+    const flow: Flow = { id, name: path.basename(name), state: '运行中', nextEvent: 0, steps: new Map() };
+    this.flows.set(id, flow);
+    for (const event of events) if (object(event)) this.event(flow,event);
   }
 
   async read(): Promise<RunProgress> {
@@ -137,13 +146,23 @@ export class LiveTrace {
         }
       } finally { await handle.close(); }
     }
+    return this.snapshot(false);
+  }
+
+  snapshot(sealed: boolean): RunProgress {
     const flows = [...this.flows.values()];
+    const total = flows.reduce((n, flow) => n + flow.steps.size, 0);
+    const extended = sealed && total <= 4096;
+    // The live list stays small. Once sealed, use actual executions (including
+    // repeated source lines) and keep a bounded fallback for oversized suites.
+    const all = extended ? flows.flatMap(flow => [...flow.steps.values()]).reverse() : this.recent;
     const current = [...this.running].reverse().find(step => step.source);
     return {
       flows: flows.map(flow => ({ name: flow.name, state: flow.state,
         subflows: [...flow.steps.values()].filter(step => step.command === 'RunFlowCommand').slice(-12).map(step => ({ ...step })) })).slice(-8),
       current: current && { ...current },
-      steps: this.recent.map(step => ({ ...step })),
+      steps: all.map(step => ({ ...step })),
+      ...(sealed && { limited: total > all.length }),
     };
   }
 

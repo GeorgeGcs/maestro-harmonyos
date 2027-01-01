@@ -6,6 +6,8 @@
 
 [只读失败现场](workbench-review.jpg)于 2027 年 1 月 1 日截自同一应用的 API 22 模拟器。使用打包后解压的插件启动本地 Web 工作台，1280 × 720。运行[缺少页面跳转的四步用例](../workbench.md#对照失败现场)，选中第 4 步，在设备释放后打开回看。左上显示的是本机模拟器的回环地址。保留浏览器截图原始字节。
 
+[同名订单换序](workbench-step-trace.png)于 2027 年 1 月 1 日截自本地 Web 工作台，窗口为 1536 × 960。用打包后的插件在 API 22 模拟器上运行 [Command Lab](../../examples/command-lab/README.md)。订单 B 换到左侧后，选中第 5 步的 `orderCardB / order.open`，左侧高亮的是这张订单里的“查看”。图中保留本机回环地址，未改动截图。[用例和回看结果](../progress/2027-01-01-step-trace.md)
+
 ## 两台模拟器并行回放
 
 [首页动图](component-collection-parallel.gif)录于 2026 年 12 月 29 日。两台鸿蒙模拟器分担 ComponentCollection 的不同 Flow。左侧可见[滚动和输入](../../examples/component-collection/flows/04-scroll.yaml)，右侧可见[弹窗交互](../../examples/component-collection/flows/02-dialogs.yaml)。片段长约 26 秒，展示的是一批测试中的部分操作。

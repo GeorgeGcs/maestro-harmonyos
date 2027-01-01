@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import { failureDebugPlan } from './failure-debug';
 import type { DebugFrame, Advance } from './flow-debug';
 import type { InteractiveRun } from './interactive-run';
-import { LiveStep, sourceSnapshot } from './live-trace';
+import { LiveStep, sourceSnapshot, type RunProgress } from './live-trace';
 import type { Snapshot, Transport } from './protocol';
 import { preferredChoice, previewSelectors, readSelectorPreview, selectionNote } from './selector-preview';
 import { boundedRead, logTail, replayEvidence, replayFileHash, ReplayFailure, stepImages } from './replay-evidence';
@@ -26,22 +26,24 @@ export function reportSteps(steps: LiveStep[]) {
 }
 
 // Send display values only. CLI debug tokens, raw tool paths and device operation handles stay on the host.
+export function displayProgress({ steps, current, flows, limited }: RunProgress) {
+  const displayStep = ({ source, ...rest }: LiveStep) => ({
+    ...rest, source: source ? path.basename(source.identity).slice(0,256) : undefined,
+  });
+  return {
+    flows: flows.map(f => ({ name: path.basename(f.name), state: f.state, subflows: f.subflows.map(displayStep) })),
+    current: current && displayStep(current), steps: reportSteps(steps).map(displayStep), recent: limited ?? steps.length >= 200,
+  };
+}
 export function workbenchRun(run: InteractiveRun, visible: boolean) {
   const pause = run.debug?.paused;
-  const displayStep = ({ source, ...rest }: LiveStep) => ({
-    ...rest, source: source ? path.basename(source.identity) : undefined,
-  });
-  const { steps, current, flows } = run.progress;
   return {
     id: run.viewId, name: path.basename(run.request.input.flowPath || 'recorded-flow.yaml'),
     device: run.request.connection.deviceId, status: pause ? '已暂停' : run.status, active: run.active, canStop: run.active,
     canPreview: run.active && run.status !== '正在停止', preview: run.previewEnabled,
-    debug: !!run.debug, release: run.releaseConfirmed, notStarted: run.notStarted,
+    debug: !!run.debug, stepTrace: run.request.input.stepTrace === true, release: run.releaseConfirmed, notStarted: run.notStarted,
     failure: run.failure, failureReason: run.failureReason, artifacts: !!run.attempt,
-    progress: {
-      flows: flows.map(f => ({ name: path.basename(f.name), state: f.state, subflows: f.subflows.map(displayStep) })),
-      current: current && displayStep(current), steps: reportSteps(steps).map(displayStep), recent: steps.length >= 200,
-    },
+    progress: displayProgress(run.progress),
     pause: pause && {
       seq: pause.seq, reason: pause.reason, variables: pause.variables,
       frames: pause.frames.map(({ source, command, line }) => ({ file: path.basename(source.file), line, command })),
@@ -139,30 +141,38 @@ export class WorkbenchSource {
   }
 }
 
-export async function stepDetail(failure: ReplayFailure, run: InteractiveRun | undefined, stepId?: string) {
+export async function stepDetail(failure: ReplayFailure, run: InteractiveRun | undefined, stepId?: string,
+    archive?: { progress: RunProgress; failure?: string }) {
   const target = stepId ?? run?.failure;
-  const rows = reportSteps(run?.progress.steps ?? []);
+  const rows = reportSteps((archive ?? run)?.progress.steps ?? []);
   const index = rows.findIndex(step => step.id === target);
   const selected = rows[index];
-  const review = run?.status === '失败' && !run.active && target === run.failure;
+  const review = archive ? !!target && target === archive.failure : run?.status === '失败' && !run.active && target === run.failure;
   const { links, reason, ...details } = await replayEvidence(failure, target, stepId === undefined, review);
   const yaml = links.find(link => link.offset !== undefined);
   const log = links.find(link => link.label.startsWith('日志')) ?? links.find(link => link.label === '回放控制台日志');
   const [bytes, previews, logPreview] = await Promise.all([
     yaml ? boundedRead(yaml.file, 4 * 1024 * 1024).catch(() => undefined) : undefined,
-    stepImages(links),
+    stepImages(links, details.layout),
     log ? logTail(log).catch(error => errorMessage(error)) : undefined,
   ]);
   const code = yaml?.sha256 && yaml.offset !== undefined && bytes
     ? codeWindow(bytes, yaml.sha256, { offset: yaml.offset }, 4) : undefined;
   let failureDebug: { line?: number; entry?: string; reason?: string } | undefined;
-  if (run?.failure && target === run.failure && run.status === '失败') {
+  let completedTarget = false;
+  if (run?.status === '通过' && run.releaseConfirmed && selected?.state === '通过' && code &&
+      run.request.input.flowPath && !run.request.input.hapPreparation && !run.request.input.additionalFlows?.length &&
+      !run.request.input.gitSelection && run.request.input.yaml === undefined) {
+    // Verify the whole archived route only on confirmation, not on every row click.
+    completedTarget = true;
+    failureDebug = { line: code.line, entry: path.basename(run.request.input.flowPath) };
+  } else if (run?.failure && target === run.failure && run.status === '失败') {
     try {
       const plan = await failureDebugPlan(run, run.viewId, target);
       failureDebug = { line: plan.route.at(-1)!.line, entry: path.basename(plan.entry) };
     } catch (error) { failureDebug = { reason: errorMessage(error) }; }
   }
-  return { links, message: { type: 'stepEvidence', id: run?.viewId, stepId: target, failureDebug,
+  return { links, message: { type: 'stepEvidence', id: run?.viewId, stepId: target, failureDebug, completedTarget,
     stepLabel: selected ? `第 ${index + 1} 步${selected.tryNo ? ` · 第 ${selected.tryNo} 次尝试` : ''}` : undefined,
     reason: reason ?? (!stepId || stepId === run?.failure ? run?.failureReason : undefined),
     code, file: selected?.source && path.basename(selected.source.identity),

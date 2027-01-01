@@ -185,7 +185,7 @@ window.createLocalTransport = function () {
       }
       return;
     }
-    if (['connect','runFile','rerun','debugFile','debugFailure','replay','browserCheck'].includes(message.type)) byId('notice').hidden = true;
+    if (['connect','runFile','rerun','debugFile','debugFailure','debugStep','replay','browserCheck'].includes(message.type)) byId('notice').hidden = true;
     if (message.type === 'save' || message.type === 'clear') return confirm(message.type);
     if (message.type === 'copySelector') {
       await navigator.clipboard.writeText(message.yaml);
