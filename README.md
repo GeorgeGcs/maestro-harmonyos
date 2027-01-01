@@ -68,7 +68,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 ## 主干新增功能
 
-当前发行包仍为 **v0.2.5**。以下介绍源码版的功能，使用时请从[同一份源码构建](docs/build-reproducibility.md) CLI 和 VSIX。常驻执行、容器内录制、局部比图、系统主题断言和完整 Trace 需要包含这些改动的开发分支。
+当前发行包仍为 **v0.2.5**。以下功能可从 `main` [构建配套的 CLI 和 VSIX](docs/build-reproducibility.md) 后使用。日常回归可用常驻执行器。排查页面变化时再开启完整 Trace，减少额外的截图和布局采集。
 
 - **反复调试同一组用例时**，用 [`harmonyos-replay`](docs/local-replay.md) 在一个 JVM 里连跑多批。每批单独出报告、释放设备，发现子 Flow 或依赖有改动就重新检查。普通 `test` 保留原来的用法。
 - **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
