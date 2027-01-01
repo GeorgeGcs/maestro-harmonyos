@@ -1064,7 +1064,7 @@
       }
     },
     "flowAssetKind": {
-      "enum": ["screenshot", "media"]
+      "enum": ["screenshot", "media", "regions"]
     },
     "frozenFlowAsset": {
       "type": "object",

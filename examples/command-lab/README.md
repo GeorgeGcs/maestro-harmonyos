@@ -1,6 +1,6 @@
 # 用应用自己的状态核对手势、输入和启动行为
 
-`app` 是一个独立的 ArkUI Stage 工程，`flows` 放了五条可以分别运行的用例。本例使用测试数据，不需要账号、网络权限或后端服务。为了便于重复观察，页面在前台时保持亮屏。
+`app` 是一个独立的 ArkUI Stage 工程，`flows` 放了六条可以分别运行的用例。本例使用测试数据，不需要账号、网络权限或后端服务。为了便于重复观察，页面在前台时保持亮屏。
 
 ## 运行
 
@@ -23,7 +23,24 @@ maestro --platform harmonyos --device $device test -- examples/command-lab/flows
 | [lifecycle.yaml](flows/lifecycle.yaml) | `scroll`、`extendedWaitUntil`、`killApp` 和带查询参数的 `openLink` | 页面先显示“已向下滚动”。通过自定义链接重新启动后，参数匹配且页面回到列表顶部。 |
 | [clipboard.yaml](flows/clipboard.yaml) | `copyTextFrom`、`pasteText`、`setClipboard`、再次粘贴 | 文本框下方先显示 `收到 Review27`，再显示 `收到 Review27Plus9`。这里验证的是 Maestro 的复制缓冲区。 |
 | [generated-input.yaml](flows/generated-input.yaml) | 用 Maestro 生成数字、邮箱、人名、城市、国家、颜色和普通文本，`action: hideKeyboard` 后等待画面静止 | 断言应用回显中有 7 个非空字段，首段是数字，第二段含邮箱的 `@`。不依赖某个随机样本，也不检查内容在现实中是否真实存在。 |
+| [child-of.yaml](flows/child-of.yaml) | 在两个同名、同 ID 的“查看”按钮中指定订单，换序并再次选择 | 结果依次显示“当前订单 B”“当前订单 A”“当前订单 B”，最后保存截图。 |
 | [retry.yaml](flows/retry.yaml) | 使用 `evalScript` 初始化计数，在 `retry` 中执行 `runScript` 和 `assertTrue` | 第一次计数为 1，断言失败。第二次为 2，断言通过。重试块以外也要断言计数为 2。 |
+
+## 录制两个同名的按钮
+
+在 VS Code 或本地 Web 工作台的控件树里选中订单 B 下的“查看”。文字 `查看` 和 ID `order.open` 都命中两项。选择“控件 ID · 容器内”，点“跟踪定位”，再点击控件。录制器从当前控件向上查找同一应用中有稳定 ID 的容器，导出标准的 `childOf` 写法。
+
+```yaml
+- tapOn:
+    id: "\\Qorder.open\\E"
+    childOf:
+      id: "\\QorderCardB\\E"
+    retryTapIfNoChange: false
+```
+
+点“换序”，观察跟踪栏中的位置变化。选择订单 A 下的“查看”，再录一条文字断言“当前订单 A”，保存后回放。这里的字面量会转义正则字符，生成的 YAML 不依赖控件在树中的序号。
+
+最多向上检查 12 层。容器 ID 必须在整棵树中唯一，控件必须在该容器内唯一。被折叠的重复匹配也参与计数。网页节点、其他应用、带时间戳或运行时地址的容器不会被推荐。没有唯一候选时请手动选择，不会自动改用坐标。
 
 ## 同一条双击用例，为什么一次失败一次通过
 

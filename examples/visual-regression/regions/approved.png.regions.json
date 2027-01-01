@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "imageSha256": "9b460a24a3422baa1dccfff544a4ab68e75b2d1ef26a0aeefcb2dd6aef96fae0",
+  "width": 314,
+  "height": 181,
+  "include": [
+    110,
+    20,
+    95,
+    144
+  ],
+  "ignore": [
+    [
+      110,
+      100,
+      95,
+      64
+    ]
+  ]
+}

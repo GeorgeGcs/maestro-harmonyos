@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import { pathKey } from './file-path';
 import type { CheckProcess } from './flow-check';
 
-export type ImpactStep = { from: string; line: number | null; to: string; kind: 'flow' | 'script' | 'screenshot' | 'media'; conditional: boolean };
+export type ImpactStep = { from: string; line: number | null; to: string; kind: 'flow' | 'script' | 'screenshot' | 'media' | 'regions'; conditional: boolean };
 export type ImpactEntry = {
   file: string; ordered: boolean; recording: boolean; affected: boolean; direct: boolean; truncated: boolean;
   paths: ImpactStep[][];
@@ -115,7 +115,7 @@ export function parseImpact(result: CheckProcess, query: ImpactQuery): ImpactRep
         let file = e.file;
         for (const step of chain) {
           if (!keys(step, ['from', 'line', 'to', 'kind', 'conditional']) || step.from !== file || !yaml(step.from) ||
-              !workspacePath(step.to) || !['flow', 'script', 'screenshot', 'media'].includes(step.kind) ||
+              !workspacePath(step.to) || !['flow', 'script', 'screenshot', 'media', 'regions'].includes(step.kind) ||
               typeof step.conditional !== 'boolean' || !(step.line === null || line(step.line))) invalid();
           file = step.to;
         }

@@ -8,6 +8,15 @@ const launch = 'kind=INPUT_TAP hdc=process_started callId=d3cfa0c9-8f29-4334-85c
 const ack = 'input=1 kind=INPUT_TAP receipt=confirmed';
 const fallback = 'layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback';
 
+test('only verified pixel ranges and region digests are reflected in the notes', () => {
+  const profile = 'd'.repeat(64);
+  const stats = n => summarizeTransport(log('visual=regions pixels=' + n + ' total=30 profile=' + profile), 4);
+  assert.deepEqual(stats(10).area, { pixels: 10, total: 30, profile });
+  assert.match(transportNotes(stats(10)).join(' '), /10 \/ 30/);
+  assert.equal(stats(0).available, false);
+  assert.equal(stats(31).available, false);
+});
+
 test('a focused lookup is neither a full layout nor proof of an input', () => {
   const hit = summarizeTransport(log('idQuery=hit elapsedMs=78', 'metrics lookupUs=78347'), 4);
   assert.deepEqual(hit.idQuery, { outcome: 'hit', elapsedMs: 78 });

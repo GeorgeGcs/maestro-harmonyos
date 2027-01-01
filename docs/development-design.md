@@ -80,6 +80,8 @@ JVM 适配代码保存在 [0001-harmonyos-host.patch](../patches/maestro/0001-ha
 
 [执行前检查设计](flow-check.md)说明了哪些问题在加载阶段拒绝、哪些检查必须留到设备执行，以及编辑器和自动化调用方如何读取诊断。`HarmonyOsFlowCheck` 复用 Maestro 的命令模型与套件选择逻辑。设备操作的实现状态来自 `HarmonyOsAgentCapabilities`。主机脚本只负责验证和固定本次输入。
 
+区域比较使用基准 PNG 旁边的 [`.regions.json`](visual-calibration.md#只比较图标)。`ScreenshotRegions` 校验 SHA-256、宽高及矩形边界，按行设置和清除位图，重叠的忽略区只扣一次。`harmonyos-check` 把选区文件列入依赖，离线校准与运行时断言共享同一组像素。默认比较整张基准图。
+
 `assertScreenshot` 由 Orchestra 调用已有的 `ScreenshotMatch` 比对，驱动提供全屏或裁剪后的截图。证据按执行序号送进 `ArtifactsGenerator`，再由 `HarmonyOsCliAgentReport` 关联到具体的 `stepId`。同一行 YAML 重试两次时，各次的实际画面可以不同。
 
 ### 同一 JVM 内的多次执行
@@ -283,7 +285,7 @@ HDC 进程退出 0 仅表示传输层结果，不能据此确认设备动作成�
 | HAP 安装 | 通过 `harmonyos-prepare-app` 在 Flow 外安装 | 显式设备、包名及 HAP 摘要。同包覆盖需指定 `--replace` | API 22 模拟器核对包名、版本、安装回执和会话释放 |
 | `setPermissions`、`launchApp.permissions` | 通过 `atm perm` 修改单个应用权限 | API 26 及以上，调试签名应用已声明用户授权权限。支持 `allow` 和 `deny` | API 26 手机已执行两条 `setPermissions` 步骤，授权、撤销及会话释放均通过 |
 | `setLocation`、`travel` | 不支持系统位置注入 | 测试包可单独提供固定测试点 | [应用内路线](../examples/frameworks/README.md#应用内测试路线)验证了到达、结束和重置，不改变其他应用的位置 |
-| 深色模式读写 | 没有通用实现 | 系统配置、应用资源和具体页面可能不同 | [主题样例](../examples/frameworks/README.md#系统主题和应用主题)核对应用切换与恢复 |
+| `isDarkModeEnabled` | 通过 [无界面测试包](../examples/theme-probe/README.md)查询系统配置。写入未实现 | API 20+、显式启用、调试签名和本次请求对应的 `aa test` 回执 | API 22 模拟器检查系统浅色，另用[主题样例](../examples/frameworks/README.md#系统主题和应用主题)核对应用切换与恢复 |
 | 代理、飞行模式 | 当前未接入 | 能力取决于系统公开接口 | 待验证 |
 
 详细条件与适用范围见[使用指南](user-guide.md#当前支持范围)。
@@ -340,6 +342,8 @@ CLI 与 CI 可在运行前共用 `harmonyos-prepare-app`。命令复制并校验
 服务端串行读取请求。`connect` 进入 `withSession` 后保持会话，`disconnect` 必须等驱动关闭、文件锁释放后才返回确认。输入 EOF 也退出会话。设备错误会转换为可读错误，完整诊断留在标准错误。
 
 ### 跟踪一个选择器
+
+当编辑器快照带有 `scopedSelectorVersion: 1`，`previewSelector` 还会返回可以通过 `childOf` 区分的同名候选。插件只回传当前帧内的 `parentNodeId` 和选中的字段，服务端重新检查祖先关系、所属应用及唯一性。受限候选的跟踪条件保存容器和目标的字面量，换序后重新匹配。缺少容器时定位失败，不改用全局匹配。原有的 `agent.action` 参数和未声明此扩展的客户端保持原样。
 
 编辑器快照声明 `selectorWatchVersion: 1` 时，`watchSelector` 可以用 `snapshotId`、`nodeId` 和 `selectorSource` 指定当前应用内的唯一目标。服务端在同一棵树上重建点击时使用的选择器，不接收外部正则。客户端传入当前快照 ID 和 `clear: true` 可取消跟踪。
 

@@ -50,9 +50,9 @@ appId: org.example.demo
 |---|---:|---|
 | 驱动或断言直接支持 | 19 | `assertNotVisible`、`assertScreenshot`、`assertVisible`、`back`、`eraseText`、`extendedWaitUntil`、`hideKeyboard`、`inputText`、`killApp`、`launchApp`、`longPressOn`、`openLink`、`pressKey`、`scroll`、`scrollUntilVisible`、`stopApp`、`swipe`、`takeScreenshot`、`tapOn` |
 | 由 Maestro 编排或转换 | 19 | `action`、`assertTrue`、`copyTextFrom`、`doubleTapOn`、`evalScript`、`inputRandomCityName`、`inputRandomColorName`、`inputRandomCountryName`、`inputRandomEmail`、`inputRandomNumber`、`inputRandomPersonName`、`inputRandomText`、`pasteText`、`repeat`、`retry`、`runFlow`、`runScript`、`setClipboard`、`waitForAnimationToEnd` |
-| 需要设备、签名或工具条件 | 6 | `addMedia`、`clearState`、`setOrientation`、`setPermissions`、`startRecording`、`stopRecording` |
+| 需要设备、签名或工具条件 | 8 | `addMedia`、`assertDarkMode`、`assertLightMode`、`clearState`、`setOrientation`、`setPermissions`、`startRecording`、`stopRecording` |
 | 依赖外部服务 | 3 | `assertNoDefectsWithAI`、`assertWithAI`、`extractTextWithAI` |
-| 鸿蒙驱动暂不支持 | 9 | `assertDarkMode`、`assertLightMode`、`clearKeychain`、`setAirplaneMode`、`setDarkMode`、`setLocation`、`toggleAirplaneMode`、`toggleDarkMode`、`travel` |
+| 鸿蒙驱动暂不支持 | 7 | `clearKeychain`、`setAirplaneMode`、`setDarkMode`、`setLocation`、`toggleAirplaneMode`、`toggleDarkMode`、`travel` |
 
 - `pressKey` 已映射 9 个按键，分别为 `Enter`、`Backspace`、`Back`、`Home`、`Volume Up`、`Volume Down`、`Escape`、`Power`、`Tab`。
 - 编辑器桥接的 `action` 接口接受 `launchApp`、`tapOn`、`inputText`、`back`、`swipe`、`assertVisible`、`takeScreenshot`。手写 Flow 的范围更广。
@@ -66,9 +66,11 @@ appId: org.example.demo
 | `openLink` | `browser: true` 只接受 HTTP 和 HTTPS 链接，`autoVerify: true` 不可用。要确认链接是否生效，断言目标页中的内容。 |
 | `launchApp` | `clearState` 会清除应用数据。`permissions` 与独立的 `setPermissions` 使用同样的权限条件。 |
 | `setPermissions` | 需要 API 26 及以上和调试签名。一次仅处理一项已声明的 `user_grant` 权限，值为 `allow` 或 `deny`。 |
+| `assertLightMode`、`assertDarkMode` | 仅核对系统设置。需要 API 20+ 和[显式启用的调试包](../examples/theme-probe/README.md)，离线检查不判断设备安装情况。 |
+| `assertScreenshot` | [区域模式](visual-calibration.md#只比较图标)为 `required` 时，检查基准 PNG 和相邻的 `.regions.json`。两者都是回放依赖。 |
 | `doubleTapOn` | 省略 `delay` 才能使用原生双击。显式设置间隔后，设备通信时延会影响两次点击之间的实际时间。 |
 
-[独立 ArkUI 样例和五条 Flow](../examples/command-lab/README.md)可核对双击次数、最终输入内容、带参数的链接、滚动、进程重启和重试次数。先看页面的业务结果，再看退出码、报告和会话是否释放。
+[独立 ArkUI 样例和六条 Flow](../examples/command-lab/README.md)可核对同名按钮、双击次数、最终输入内容、带参数的链接、滚动、进程重启和重试次数。先看页面的业务结果，再看退出码、报告和会话是否释放。
 
 更新锁定版本后，使用配套源码构建 CLI，执行 `node scripts/export-flow-command-schema.mjs` 更新本表与插件数据。加 `--check` 只核对差异。该表不扩展 `agent.action` 的协议范围，接入方仍按 `agent.describe` 和 `agent.preflight` 判断设备能力。
 

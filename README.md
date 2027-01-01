@@ -72,12 +72,14 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 - **反复调试同一组用例时**，用 [`harmonyos-replay`](docs/local-replay.md) 在一个 JVM 里连跑多批。每批单独出报告、释放设备，发现子 Flow 或依赖有改动就重新检查。普通 `test` 保留原来的用法。
 - **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
-- **录制列表操作时**，选中一行，点「跟踪定位」。换序后再刷新，检查同一 ID 还能否唯一命中、点击位置有没有移动。出现第二个同名目标时，先修正选择器再回放。
+- **同名按钮分不清时**，在 VS Code 或本地 Web 工作台选择「容器内」。例如两个订单都叫“查看”，录制器可[生成带 `childOf` 的选择器](examples/command-lab/README.md#录制两个同名的按钮)。点「跟踪定位」，换序后检查同一目标的位置和匹配数。
+- **只关心一块画面时**，先裁剪控件，再指定要比较的矩形，排除时间等允许变化的内容。[图标样例](docs/visual-calibration.md#只比较图标)只比较 7,600 个像素，校准和实际断言都检出 3,482 个变化。
+- **检查系统主题时**，可在 API 20+ 测试设备上安装[只读测试包](examples/theme-probe/README.md)，启用 `assertLightMode` 和 `assertDarkMode`。应用自己的主题仍需单独断言。
 - **核对单击和双击时**，用[独立的 ArkUI 示例](examples/command-lab/README.md)观察两个计数。省略 `delay` 的 `doubleTapOn` 会发出一次原生双击。显式指定间隔时按两次点击执行。
 - **排查失败时**，在「执行报告」中点「查看失败现场」，对照同一次尝试的截图、布局、匹配数量和等待耗时。只读取已有记录，不会重新点击或提交数据。
 - **给跨框架页面写用例时**，先看系统能读到什么。[横竖屏实测](docs/progress/2027-01-01-frameworks/README.md)里，Taro 可以凭 ID 再次点到已改名的按钮，uni-app 按文字和输入提示完成跨页回放。Kuikly 样例需要宿主用 ArkUI 渲染标签，系统树里才有对应的 ID。
 
-[74 份示例](docs/progress/2027-01-01-flow-runtime/README.md#仓库里有多少命令能找到用例)用到了 40 个不同的命令名。查某条命令能否直接运行，请看[设备条件和参数限制](docs/flow-check.md#命令和参数速查)。
+[77 份示例](docs/progress/2027-01-01-scope-and-theme.md)用到了 42 个不同的命令名。查某条命令能否直接运行，请看[设备条件和参数限制](docs/flow-check.md#命令和参数速查)。
 
 ## 在 VS Code 里录制和回放
 

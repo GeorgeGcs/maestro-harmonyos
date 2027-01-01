@@ -1,4 +1,4 @@
-import { object, selectorSources, SelectorSource, Snapshot, string, UiNode } from './protocol';
+import { object, scopedParent, transientPart, selectorSources, SelectorSource, Snapshot, string, UiNode } from './protocol';
 
 export type Selector = { field: 'id' | 'text'; value: string; literal: RegExp };
 
@@ -9,7 +9,7 @@ export function runtimeId(value: unknown): boolean {
 
 // Numeric test ids are valid. Only demote identifiers with a recognisable volatile part.
 export function transientId(value: string): boolean {
-  return runtimeId(value) || /(?:^|[./:_-])(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{24,64}|1\d{12})(?:$|[./:_-])/i.test(value);
+  return runtimeId(value) || transientPart.test(value);
 }
 
 export const editableField = (type: string): boolean => /input|edittext|textfield|textarea|password|searchbox|richEditor/i.test(type);
@@ -52,7 +52,7 @@ export function matchesSelector({ field, value, literal }: Selector, id: unknown
 }
 
 export interface PreviewChoice {
-  source?: SelectorSource; yaml: string; count: number; unique: boolean; matches: string[];
+  source?: SelectorSource; parentNodeId?: string; yaml: string; count: number; unique: boolean; matches: string[];
 }
 
 export function previewSelectors(nodes: readonly UiNode[], target: UiNode): PreviewChoice[] {
@@ -77,7 +77,7 @@ export function readSelectorPreview(reply: unknown, snapshot: Snapshot, node: Ui
       reply.candidates.length > selectorSources.length) throw invalid();
   const ids = new Set(snapshot.nodes.map(n => n.nodeId));
   const seen = new Set<string>();
-  return reply.candidates.map((raw: unknown): PreviewChoice => {
+  const choices = reply.candidates.map((raw: unknown): PreviewChoice => {
     if (!object(raw) || !selectorSources.includes(raw.source as SelectorSource) ||
         !string(raw.yaml, 8192) || typeof raw.unique !== 'boolean' ||
         typeof raw.count !== 'number' || !Number.isSafeInteger(raw.count) || raw.count < 0 ||
@@ -99,6 +99,18 @@ export function readSelectorPreview(reply: unknown, snapshot: Snapshot, node: Ui
     } catch { throw invalid(); }
     return { source, yaml: prefix + JSON.stringify(pattern), unique: raw.unique, count: raw.count, matches: raw.matches };
   });
+  if (snapshot.scopedSelectorVersion !== 1) return choices;
+  if (!Array.isArray(reply.scoped) || reply.scoped.length > choices.length) throw invalid();
+  const scoped: PreviewChoice[] = [];
+  for (const raw of reply.scoped) {
+    if (!object(raw) || Object.keys(raw).some(k => !['source', 'parentNodeId'].includes(k))) throw invalid();
+    const base = choices.find(c => c.source === raw.source && c.count > 1);
+    const parent = scopedParent(snapshot, node.nodeId, raw.parentNodeId);
+    if (!base || !parent || scoped.some(c => c.source === base.source)) throw invalid();
+    const yaml = base.yaml + '\nchildOf:\n  id: ' + JSON.stringify('\\Q' + parent.resourceId + '\\E');
+    scoped.push({ source: base.source, parentNodeId: parent.nodeId, yaml, unique: true, count: 1, matches: [node.nodeId] });
+  }
+  return [...choices, ...scoped];
 }
 
 /** Keep all manual alternatives. Prefer a durable label over a generated identifier or typed value. */
@@ -115,6 +127,7 @@ export function preferredChoice(node: UiNode, choices: PreviewChoice[]): Preview
 
 export function selectionNote(node: UiNode, choices: PreviewChoice[]): string {
   const notes: string[] = [];
+  if (choices.some(c => c.parentNodeId)) notes.push('页面中有同名控件，可用 childOf 限定到当前容器。');
   if (runtimeId(node.resourceId)) notes.push('ID 含运行时地址，重新启动应用后可能改变，已排除。');
   else if (transientId(node.resourceId)) notes.push('ID 含可能变化的标识，优先使用唯一的固定文案。');
   if (editableField(node.className) && node.text) notes.push('输入框的当前值可能变化，建议选择 ID 或提示语。');

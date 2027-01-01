@@ -3,8 +3,8 @@
   "commands": {
     "action": "orchestrated",
     "addMedia": "experimental",
-    "assertDarkMode": "unsupported",
-    "assertLightMode": "unsupported",
+    "assertDarkMode": "experimental",
+    "assertLightMode": "experimental",
     "assertNoDefectsWithAI": "external",
     "assertNotVisible": "supported",
     "assertScreenshot": "supported",

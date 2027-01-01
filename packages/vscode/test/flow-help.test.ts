@@ -6,10 +6,10 @@ import { commandHelp, diagnosticHint, helpAt, helpOnLine } from '../src/flow-hel
 const header = 'appId: org.example.app\n---\n';
 
 test('explain experimental and blocked commands without extending the YAML schema', () => {
-  for (const command of ['clearState', 'setPermissions', 'setOrientation', 'addMedia', 'startRecording', 'stopRecording']) {
+  for (const command of ['clearState', 'setPermissions', 'setOrientation', 'addMedia', 'startRecording', 'stopRecording', 'assertDarkMode', 'assertLightMode']) {
     assert.equal(commandHelp(command)?.kind, '实验性', command);
   }
-  for (const command of ['assertDarkMode', 'assertLightMode', 'setDarkMode', 'toggleDarkMode',
+  for (const command of ['setDarkMode', 'toggleDarkMode',
     'setLocation', 'travel', 'toggleAirplaneMode', 'setAirplaneMode', 'clearKeychain']) {
     assert.equal(commandHelp(command)?.kind, '未支持', command);
   }

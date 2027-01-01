@@ -1,4 +1,4 @@
-import { Action, Connection, Snapshot, Transport, composeFlow, object, parseSnapshot, readHealth, selectorSources, SelectorSource, validateAction } from './protocol';
+import { Action, Connection, Snapshot, Transport, composeFlow, object, parseSnapshot, readHealth, scopedParent, selectorSources, SelectorSource, validateAction } from './protocol';
 import { AssertionHint, groupRepeatedSteps, Page, pageChange, recordingPage } from './recording-assist';
 import { readSelectorPreview } from './selector-preview';
 import { ReplayFailure } from './replay-evidence';
@@ -56,16 +56,17 @@ export class RecorderSession {
     });
   }
 
-  async watchSelector(snapshotId: unknown, nodeId: unknown, source: unknown, clear: boolean): Promise<void> {
+  async watchSelector(snapshotId: unknown, nodeId: unknown, source: unknown, clear: boolean, parentNodeId?: unknown): Promise<void> {
     await this.perform(async operation => {
       this.ensureConnected();
       const screen = this.state.snapshot;
       if (!screen || screen.snapshotId !== snapshotId || screen.selectorWatchVersion !== 1 ||
           screen.selectorPreviewVersion !== 1) throw new Error('请先刷新画面，再选择要核对的定位方式。');
       if (!clear && (!screen.nodes.some(n => n.nodeId === nodeId && n.inApp === true) ||
+          (parentNodeId !== undefined && !scopedParent(screen, nodeId, parentNodeId)) ||
           !selectorSources.includes(source as SelectorSource))) throw new Error('请选择当前应用中的控件和唯一的选择器。');
       const response = await this.transport!.request('watchSelector', clear
-        ? { snapshotId, clear: true } : { snapshotId, nodeId, selectorSource: source });
+        ? { snapshotId, clear: true } : { snapshotId, nodeId, selectorSource: source, ...(parentNodeId !== undefined ? { parentNodeId } : {}) });
       operation.check();
       if (this.state.snapshot !== screen) throw new Error('画面已更新，请重新选择。');
       if (clear) {
@@ -124,7 +125,7 @@ export class RecorderSession {
       try {
         const reply = await this.transport!.request('previewSelector', { snapshotId: screen.snapshotId, nodeId: node.nodeId });
         operation.check();
-        const choice = readSelectorPreview(reply, screen, node).find(c => c.source === candidate.source && c.unique);
+        const choice = readSelectorPreview(reply, screen, node).find(c => c.source === candidate.source && c.unique && !c.parentNodeId);
         if (!choice) continue;
         this.state.suggestion = { snapshotId: screen.snapshotId, nodeId: node.nodeId, selectorSource: candidate.source,
           reason: change.reason, yaml: `- assertVisible:\n    ${choice.yaml}` };

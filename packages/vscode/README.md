@@ -126,6 +126,8 @@ node dist/src/web-workbench.js --root D:/smoke --cli D:/maestro-cli
 
 ### 跟踪一个选择器
 
+两个控件都叫“查看”而且 ID 相同时，展开选择器列表。带「容器内」的项目会写入标准 `childOf` 条件。容器 ID 在全页唯一，按钮在容器内唯一，才会出现这个选项。可用[订单换序样例](../../examples/command-lab/README.md#录制两个同名的按钮)试录。没有稳定容器时不会擅自按行号或坐标选择。
+
 选择控件，确认 ID 或文案只匹配一项，点「跟踪定位」。后续刷新只核对同一个条件。选择器从一项变成两项、被弹窗遮挡或所在的 WebView 变化时，面板会显示原因。跟踪不产生 YAML，也不触发额外取树。连接旧版 CLI 时只显示它支持的录制功能。
 
 可以用[源码仓库](https://atomgit.com/HarmonyPandaWorkshop/maestro-harmonyos)里的 `examples/command-lab` 试一下。选「选择 A」的 ID，点「文案」后刷新，再点「重名」后刷新。前一次应仍然命中一项，后一次应显示 `1 → 2`。要换目标，先选新控件，再点「改为跟踪此项」。
@@ -314,6 +316,8 @@ npm run test:extension
 $env:MAESTRO_TEST_DEBUG_DEVICE = '<HDC 设备 ID>'
 node dist/test/runExtension.js D:/vsix/extension --device-workbench
 ```
+
+将 `--device-workbench` 换成 `--device-scoped` 可测试同名按钮。先在专用设备上安装并打开[操作核对样例](../../examples/command-lab/README.md)。测试会重启样例，跟踪订单 B，换序后选 A，保存 5 步 YAML 并回放。检查生成文件含两处 `childOf`，没有坐标点击。
 
 `--device-debug` 可单独验证 VS Code 原生调试。`--device-busy` 用于本地 Web 已占用同一设备时的互斥检查，需在 Web 点“连接”后单独执行。
 

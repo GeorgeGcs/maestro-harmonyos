@@ -77,6 +77,12 @@ export function summarizeTransport(text, sequence) {
       Object.assign(counts, metrics);
       continue;
     }
+    const area = /^visual=regions pixels=([1-9]\d{0,7}) total=([1-9]\d{0,7}) profile=([0-9a-f]{64})$/.exec(event);
+    if (area) {
+      if (counts.area || Number(area[1]) > Number(area[2]) || Number(area[2]) > 16_777_216) return invalid();
+      counts.area = { pixels: Number(area[1]), total: Number(area[2]), profile: area[3] };
+      continue;
+    }
     if (event === 'idQuery=skipped reason=full_layout_cheaper') {
       if (counts.idQuery) return invalid();
       counts.idQuery = { outcome: 'skipped' };
@@ -161,7 +167,7 @@ export function summarizeTransport(text, sequence) {
   }
   for (const input of inputs.values()) if (!input.receipt) counts.missing++;
   if ([...layouts.values()].includes('fallback') || counts.missing) counts.incomplete = true;
-  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch && !counts.phasesUs && !counts.idQuery) return invalid();
+  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch && !counts.phasesUs && !counts.idQuery && !counts.area) return invalid();
   return { available: true, ...counts };
 }
 
@@ -181,6 +187,9 @@ export function transportNotes(t) {
   if (t.retryTaps) notes.push(`未检测到变化，触发点击重试 ${t.retryTaps} 次。`);
   if (t.rpcOk || t.rpcFailed || t.hdcOk || t.hdcFailed) {
     notes.push(`读取控件树 · RPC 成功 ${t.rpcOk} 次，失败 ${t.rpcFailed} 次 · HDC 成功 ${t.hdcOk} 次，失败 ${t.hdcFailed} 次。`);
+  }
+  if (t.area && nonnegative(t.area.pixels) && nonnegative(t.area.total) && /^[0-9a-f]{64}$/.test(t.area.profile)) {
+    notes.push('视觉比对范围 ' + t.area.pixels + ' / ' + t.area.total + ' 像素，区域文件摘要 ' + t.area.profile.slice(0, 12) + '。');
   }
   if (t.idQuery?.outcome === 'skipped') notes.push('按本次连接的读取耗时，优先查询完整控件树。');
   else if (Object.hasOwn(lookupNotes, t.idQuery?.outcome) && nonnegative(t.idQuery.elapsedMs)) {

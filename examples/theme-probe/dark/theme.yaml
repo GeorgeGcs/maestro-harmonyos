@@ -1,0 +1,10 @@
+appId: org.harmonypanda.maestro.commandlab
+name: system-theme-dark
+---
+- launchApp
+- assertVisible:
+    id: demo[.]order
+- assertDarkMode
+- assertVisible:
+    id: demo[.]order
+- takeScreenshot: theme-check

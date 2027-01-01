@@ -10,6 +10,7 @@ const limited = (detail: string): Help => ({ kind: '参数限制', detail });
 const conditions = (detail: string): Help => ({ kind: '实验性', detail });
 const unsupported = (detail: string): Help => ({ kind: '未支持', detail });
 const recording = conditions('录屏默认关闭。选 host-frames 时需要 FFmpeg，选 huawei-system 时需要独占系统录屏服务。请成对使用 startRecording 和 stopRecording。');
+const themeRead = conditions('读取系统主题需要 API 20 及以上、专用调试包和 MAESTRO_HARMONYOS_THEME_PROBE=true。应用可以单独切换主题。');
 const theme = unsupported('系统设置和应用资源可能不同。请在受控应用里断言实际主题标识，截图亮度不能证明当前主题。');
 const airplane = unsupported('鸿蒙驱动暂不能设置飞行模式。需要断网场景时请在测试前准备并核实网络状态。');
 const location = unsupported('鸿蒙驱动暂不能注入定位或模拟路线。可在受控应用里配置固定位置。');
@@ -35,7 +36,7 @@ const notes = new Map<string, Help>([
   ['setLocation', location], ['travel', location],
   ['clearKeychain', unsupported('鸿蒙驱动没有清除钥匙串的等价操作。clearState 会清除应用数据，不能替代。')],
   ['setAirplaneMode', airplane], ['toggleAirplaneMode', airplane],
-  ['assertDarkMode', theme], ['assertLightMode', theme], ['setDarkMode', theme], ['toggleDarkMode', theme],
+  ['assertDarkMode', themeRead], ['assertLightMode', themeRead], ['setDarkMode', theme], ['toggleDarkMode', theme],
 ]);
 
 for (const [name, state] of Object.entries(catalog.commands)) {

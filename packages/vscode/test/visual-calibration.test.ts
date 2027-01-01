@@ -34,6 +34,20 @@ test('calibration keeps file identities and only accepts finite decimal percenta
   assert.throws(() => calibrationQuery(root, '0.png', ['1.png'], ['2.png'], NaN));
 });
 
+test('region calibration uses the effective pixel count and rejects partial or unrequested profiles', () => {
+  const parse = (r: object, regions = true) => parseCalibration(
+    { code: 0, stdout: JSON.stringify(r), output: '' }, { ...query, regions });
+  const valid = { ...report, comparedPixels: 80, regionsSha256: 'c'.repeat(64),
+    samples: report.samples.map((sample, i) => ({ ...sample, differentPixels: i ? 8 : 4 })) };
+  assert.equal(parse(valid).comparedPixels, 80);
+  for (const patch of [{ comparedPixels: 100 }, { comparedPixels: 0 }, { comparedPixels: 101 },
+    { regionsSha256: 'not-a-digest' }, { regionsSha256: undefined }, { comparedPixels: null }]) {
+    assert.throws(() => parse({ ...valid, ...patch }));
+  }
+  assert.throws(() => parse(report));
+  assert.throws(() => parse(valid, false));
+});
+
 test('reject mixed samples, rounded endpoints, mismatched masks and invalid output', () => {
   const parse = (r: object) => parseCalibration({ code: 0, stdout: JSON.stringify(r), output: '' }, query);
   const actual = parse(report);

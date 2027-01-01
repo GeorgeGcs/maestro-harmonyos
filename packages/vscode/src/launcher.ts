@@ -110,10 +110,11 @@ async function inspectInput(launch: Launch, maxBuffer: number, signal?: AbortSig
 }
 
 export async function inspectCalibration(root: string, settings: ToolSettings, query: CalibrationQuery, signal?: AbortSignal) {
-  const launch = await javaLaunch(root, settings, ['harmonyos-calibrate', '--root', root, '--diffs',
+  const regions = !!query.regions || process.env.MAESTRO_HARMONYOS_VISUAL_REGIONS?.trim().toLowerCase() === 'required';
+  const launch = await javaLaunch(root, settings, ['harmonyos-calibrate', '--root', root, '--diffs', ...(regions ? ['--regions'] : []),
     '--baseline=' + query.baseline, '--threshold=' + query.threshold,
     ...query.normal.map(s => '--normal=' + s), ...query.changed.map(f => '--changed=' + f)]);
-  return parseCalibration(await inspectInput(launch, 12 * 1024 * 1024, signal), query);
+  return parseCalibration(await inspectInput(launch, 12 * 1024 * 1024, signal), { ...query, regions });
 }
 
 export async function inspectImpact(root: string, settings: ToolSettings, query: ImpactQuery, signal?: AbortSignal) {

@@ -11,6 +11,7 @@ export interface Snapshot {
   snapshotId: string; width: number; height: number;
   selectorPreviewVersion?: number;
   selectorWatchVersion?: 1;
+  scopedSelectorVersion?: 1;
   selectorHealth?: SelectorHealth;
   layout?: { backend: 'rpc' | 'hdc-inline' | 'hdc-file'; reason: string };
   webContext?: WebContext;
@@ -43,11 +44,11 @@ export function readHealth(value: unknown, frame: string): SelectorHealth {
 
 export type Action =
   | { type: 'launchApp' | 'back' }
-  | { type: 'tapOn'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource }
+  | { type: 'tapOn'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource; parentNodeId?: string }
   | { type: 'tapOn'; snapshotId: string; point: { x: number; y: number } }
   | { type: 'inputText'; text: string }
   | { type: 'swipe'; direction: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'; duration: number }
-  | { type: 'assertVisible'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource }
+  | { type: 'assertVisible'; snapshotId: string; nodeId: string; selectorSource?: SelectorSource; parentNodeId?: string }
   | { type: 'assertVisible'; text: string }
   | { type: 'takeScreenshot'; name: string };
 export interface Transport {
@@ -72,6 +73,8 @@ export function parseSnapshot(value: unknown): Snapshot {
       !string(value.screenshot.base64, MAX_BRIDGE_RESPONSE_BYTES) ||
       !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(value.screenshot.base64) ||
       !Array.isArray(value.nodes) || value.nodes.length > 100000) throw new Error('桥接返回的截图格式无效。');
+  if (value.scopedSelectorVersion !== undefined &&
+      (value.scopedSelectorVersion !== 1 || value.selectorPreviewVersion !== 1)) throw new Error('容器定位版本不匹配。');
   if (value.selectorHealth !== undefined) {
     if (value.selectorWatchVersion !== 1 || value.selectorPreviewVersion !== 1) throw new Error('定位检查版本不匹配。');
   }
@@ -105,6 +108,24 @@ export function parseDevices(value: unknown): { id: string }[] {
   }
   return value.devices as { id: string }[];
 }
+export const transientPart = /(?:^|[./:_-])(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{24,64}|1\d{12})(?:$|[./:_-])/i;
+
+// Only use a real ancestor of the selected node. The CLI also checks all hidden matches.
+export function scopedParent(snapshot: Snapshot, nodeId: unknown, parentId: unknown): UiNode | undefined {
+  if (snapshot.scopedSelectorVersion !== 1 || !string(nodeId, 300) || !string(parentId, 300)) return;
+  const nodes = new Map(snapshot.nodes.map(n => [n.nodeId, n]));
+  let child = nodes.get(nodeId);
+  for (let depth = 0; depth < 12 && child?.inApp && child.parentId; depth++) {
+    const parent = nodes.get(child.parentId);
+    if (!parent?.inApp || parent.className === 'Web' || !child.nodeId.startsWith(parent.nodeId + '.')) return;
+    if (parent.nodeId === parentId) {
+      return /^[\p{L}_][\p{L}\p{N}_.:-]{0,127}$/u.test(parent.resourceId) &&
+        !transientPart.test(parent.resourceId) ? parent : undefined;
+    }
+    child = parent;
+  }
+}
+
 export function validateAction(value: unknown, snapshot: Snapshot | null): Action {
   if (!object(value) || !string(value.type, 30)) throw new Error('无效操作。');
   const exactKeys = (...keys: string[]) => Object.keys(value).every(key => keys.includes(key));
@@ -121,7 +142,9 @@ export function validateAction(value: unknown, snapshot: Snapshot | null): Actio
     if (string(value.nodeId, 300) && snapshot.nodes.some(node => node.nodeId === value.nodeId) &&
         (exactKeys('type', 'snapshotId', 'nodeId') ||
          (snapshot.selectorPreviewVersion === 1 && selectorSources.includes(value.selectorSource as SelectorSource) &&
-          exactKeys('type', 'snapshotId', 'nodeId', 'selectorSource')))) return value as Action;
+          (exactKeys('type', 'snapshotId', 'nodeId', 'selectorSource') ||
+           (exactKeys('type', 'snapshotId', 'nodeId', 'selectorSource', 'parentNodeId') &&
+            scopedParent(snapshot, value.nodeId, value.parentNodeId)))))) return value as Action;
     if (value.type === 'tapOn' && object(value.point) && Object.keys(value.point).every(key => ['x', 'y'].includes(key)) &&
         Number.isInteger(value.point.x) && Number.isInteger(value.point.y) && (value.point.x as number) >= 0 &&
         (value.point.y as number) >= 0 && (value.point.x as number) < snapshot.width &&

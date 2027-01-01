@@ -274,7 +274,7 @@ export class WebSession implements LocalClient {
     switch (message.type) {
       case 'connect': return this.connect(message,signal);
       case 'disconnect': return this.disconnect();
-      case 'watchSelector': return session.watchSelector(message.snapshotId, message.nodeId, message.source, message.clear === true);
+      case 'watchSelector': return session.watchSelector(message.snapshotId, message.nodeId, message.source, message.clear === true, message.parentNodeId);
       case 'refresh': return session.refresh();
       case 'undo': return session.undo();
       case 'clear': this.lastSaved = undefined; return session.clear();

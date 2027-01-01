@@ -20,6 +20,35 @@ const capture = (fields: object, finger = {}, sibling?: object, extended = false
   return importTouchRecording(appId, input, {initial: { attributes: root, children }, after: {}}, extended).yaml;
 };
 
+test('scoped choices require explicit support and a stable ancestor in this snapshot', () => {
+  const container = { ...node, nodeId: '0', parentId: null, resourceId: 'order.B', inApp: true };
+  const button = { ...node, inApp: true };
+  const screen: Snapshot = { ...snapshot, nodes: [container, button], scopedSelectorVersion: 1 };
+  const plain = { source: 'text', yaml: 'text: "\\\\Q保存\\\\E"', unique: false, count: 2, matches: ['0.0'] };
+  const scope = { source: 'text', parentNodeId: '0' };
+  const response = { snapshotId: 's', nodeId: '0.0', accessibility: false, candidates: [plain], scoped: [scope] };
+  const choices = readSelectorPreview(response, screen, button);
+  assert.deepEqual(choices[1], { ...plain, unique: true, count: 1, parentNodeId: '0',
+    yaml: plain.yaml + '\nchildOf:\n  id: "\\\\Qorder.B\\\\E"' });
+  assert.equal(choices[0].unique, false);
+  assert.match(selectionNote(button, choices), /childOf/);
+  assert.deepEqual(readSelectorPreview(response, snapshot, button), [plain]);
+  const action = { type: 'tapOn', snapshotId: 's', nodeId: '0.0', selectorSource: 'text', parentNodeId: '0' };
+  assert.deepEqual(validateAction(action, screen), action);
+  assert.throws(() => validateAction(action, snapshot));
+  for (const patch of [{ nodeId:'other' }, { inApp:false }, { resourceId:'id.1700000000000' }, { resourceId:'2' },
+    { resourceId:'id\n- back' }, { className:'Web' }]) {
+    const changed = { ...screen, nodes: [{ ...container, ...patch }, button] };
+    assert.throws(() => readSelectorPreview(response, changed, button));
+    assert.throws(() => validateAction(action, changed));
+  }
+  for (const scoped of [[{ ...scope, yaml:'back' }], [scope, scope], [{ ...scope, source:'hintText' }], undefined]) {
+    assert.throws(() => readSelectorPreview({ ...response, scoped }, screen, button));
+  }
+  assert.throws(() => readSelectorPreview({ ...response,
+    candidates: [{ ...plain, unique:true, count:1 }] }, screen, button));
+});
+
 test('runtime IDs cannot take precedence over stable text or be silently reused as an ancestor', () => {
   for (const id of [dynamicId, 'RCTView(8)@aabbccff', 'Text(345)@0xAB123456']) {
     assert.equal(runtimeId(id), true);

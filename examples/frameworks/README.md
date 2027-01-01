@@ -113,7 +113,7 @@ node examples/frameworks/uni-app-x/check-vdom.mjs /path/to/app-harmony/assets/pa
 
 页面分别读取[系统设置](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-uiappearance/)和本应用资源管理器的有效配置。点击按钮只调用[应用自己的 setColorMode](https://developer.huawei.com/consumer/en/doc/harmonyos-references/js-apis-inner-application-applicationcontext)，不修改系统设置。恢复按钮重新跟随系统，回读取值与初始值相符才显示成功。初始两项不同或无法读取时不切换。
 
-在 API 22 模拟器上，系统设置一直是浅色，应用资源依次为浅色、深色、浅色。三次截图和两次变化断言均通过，JUnit 48.003 秒。这里只验证测试应用自己报告的配置。没有可靠接口读取其他应用每个页面的有效主题，通用 `assertDarkMode` 和 `assertLightMode` 仍不支持。
+在 API 22 模拟器上，系统设置一直是浅色，应用资源依次为浅色、深色、浅色。三次截图和两次变化断言均通过，JUnit 48.003 秒。这里验证测试应用自己报告的配置。要在其他应用运行期间核对系统设置，可选用[只读主题测试包](../theme-probe/README.md)和 `assertDarkMode` 或 `assertLightMode`。它们不能证明应用自己的资源颜色已切换。
 
 ## 应用内测试路线
 

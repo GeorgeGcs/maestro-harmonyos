@@ -53,9 +53,45 @@ window.createWorkbench = send => {
     }
     click('#tap');
   }
+  async function scopedOrders() {
+    const recorded = n => wait('order step ' + n, () => !$('#refresh').disabled && text('#stepCount') === n + ' 步');
+    const selectOrder = async letter => {
+      const items = [...document.querySelectorAll('#nodes button')].filter(n => n.title.startsWith('ID: order.open\n'));
+      if (items.length !== 2) throw Error('Expected two order buttons in Command Lab.');
+      $('#tree').open = true;
+      items[1].click();
+      await wait('container '+letter, () => !$('#tap').disabled &&
+        text('#selectorCandidates').includes('orderCard' + letter) && text('#selectorCandidates').includes('childOf:'));
+    };
+    await wait('connected', () => !$('#launch').disabled);
+    click('#launch');
+    await recorded(1);
+    await selectOrder('B');
+    click('#watchSelector');
+    await wait('tracking B', () => !$('#stopWatch').disabled && !$('#tap').disabled);
+    click('#tap');
+    await recorded(2);
+    if (!text('#nodes').includes('当前订单 B')) throw Error('Not B');
+    await tap('demo.order');
+    await recorded(3);
+    if (!text('#healthDetail').includes('位置已变')) throw Error('Order movement not reported');
+    await selectOrder('A');
+    click('#tap');
+    await recorded(4);
+    if (!text('#nodes').includes('当前订单 A')) throw Error('Not A after reordering');
+    $('#assertText').value = '当前订单 A';
+    click('#assertTextAction');
+    await recorded(5);
+    click('#save');
+    await new Promise(resolve => setTimeout(resolve,1100));
+    click('#replay');
+    await wait('order replay', () => mode() === 'report' && text('#runStatus').includes('通过') && text('#runStatus').includes('已释放'));
+    mark('done');
+  }
   async function run() {
     await wait('ready', () => !$('#connect').disabled);
     click('#connect');
+    if (window.testScopedOrders) return scopedOrders();
     await tap('tabBar3');
     await wait('suggestion',() => !$('#acceptHint').disabled && text('#hintYaml').includes('弹窗'));
     if ($('#highlight').hidden || !text('#targetLabel')) throw Error('missing assertion target');
@@ -155,9 +191,11 @@ export async function run(): Promise<void> {
   const root = folder.uri.fsPath;
   const config = vscode.workspace.getConfiguration('harmonyosRecorder', folder.uri);
   await config.update('cliDirectory', cli, vscode.ConfigurationTarget.Workspace);
-  await config.update('abilityName', 'MainAbility', vscode.ConfigurationTarget.Workspace);
+  const scoped = process.env.MAESTRO_TEST_SCOPED_SELECTORS === '1';
+  const abilityName = scoped ? 'EntryAbility' : 'MainAbility';
+  await config.update('abilityName', abilityName, vscode.ConfigurationTarget.Workspace);
   await config.update('debugVariables', ['CITY', 'PASSWORD', 'output.count'], vscode.ConfigurationTarget.Global);
-  const appId = 'ohos.samples.componentcollection';
+  const appId = scoped ? 'org.harmonypanda.maestro.commandlab' : 'ohos.samples.componentcollection';
   const header = 'appId: ' + appId + '\n';
   await fs.writeFile(path.join(root, 'expected-miss.yaml'), header +
     'name: expected-miss\n---\n- launchApp\n- assertVisible:\n    id: tabBar3\n- takeScreenshot: before-check\n' +
@@ -208,7 +246,7 @@ export async function run(): Promise<void> {
       assert.ok(selected, 'The named device must be available.');
       return selected;
     };
-    ui.app = async () => ({ appId, abilityName:'MainAbility', moduleName:undefined });
+    ui.app = async () => ({ appId, abilityName, moduleName:undefined });
     ui.save = async dest => vscode.Uri.file(dest);
     ui.debugFile = async () => vscode.Uri.file(path.join(root, debugFiles++ ? 'debug.yaml' : 'expected-miss.yaml'));
     page.workbenchPage = (host, nonce, asset, style) => {
@@ -216,7 +254,7 @@ export async function run(): Promise<void> {
       const html = originalPage(host, nonce, asset, style);
       const i = html.lastIndexOf('<script ');
       assert.ok(i > 0);
-      return html.slice(0,i) + '<script nonce="' + nonce + '">' + driver + '</script>' + html.slice(i);
+      return html.slice(0,i) + '<script nonce="' + nonce + '">' + (scoped ? 'window.testScopedOrders=true;' : '') + driver + '</script>' + html.slice(i);
     };
     ui.create = (context, beside, receive) => {
       console.log('Workbench panel opened.');
@@ -239,6 +277,14 @@ export async function run(): Promise<void> {
     console.log('Host status', ext.exports.getStatus());
     await done;
     const yaml = await fs.readFile(path.join(root, 'recorded-flow.yaml'), 'utf8');
+    if (scoped) {
+      assert.match(yaml,/orderCardB[\s\S]*orderCardA[\s\S]*当前订单 A/);
+      assert.equal(yaml.match(/childOf:/g)?.length, 2);
+      assert.equal(yaml.match(/^- /gm)?.length, 5);
+      assert.doesNotMatch(yaml,/point:/);
+      console.log('PASS: packaged recorder chose unique containers after a reorder, saved and replayed five steps and released the device.');
+      return;
+    }
     assert.match(yaml,/tabBar3[\s\S]*assertVisible[\s\S]*弹窗[\s\S]*tabBar0/);
     assert.equal(yaml.match(/^- /gm)?.length, 3);
     const runs = path.join(root, 'artifacts','recorder');

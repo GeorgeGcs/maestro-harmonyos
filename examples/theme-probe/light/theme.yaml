@@ -1,0 +1,10 @@
+appId: org.harmonypanda.maestro.commandlab
+name: system-theme-light
+---
+- launchApp
+- assertVisible:
+    id: demo[.]order
+- assertLightMode
+- assertVisible:
+    id: demo[.]order
+- takeScreenshot: theme-check

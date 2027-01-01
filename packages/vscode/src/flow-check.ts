@@ -14,7 +14,7 @@ export interface FlowDiagnostic {
 export interface FlowCheck {
   status: 'passed' | 'blocked' | 'deferred';
   diagnostics: FlowDiagnostic[];
-  assets: { kind: 'screenshot' | 'media'; path: string }[];
+  assets: { kind: 'screenshot' | 'media' | 'regions'; path: string }[];
   syntaxOnly?: boolean;
 }
 export interface CheckProcess { code: number; stdout: string; output: string }
@@ -77,7 +77,7 @@ export function parseFlowCheck(result: CheckProcess): FlowCheck {
       result.code !== (status === 'error' ? 2 : status === 'blocked' ? 1 : 0) ||
       (status === 'passed') !== (findings.length === 0) || !!error !== (status === 'blocked' || status === 'error') ||
       !assets.every(asset => object(asset) && onlyKeys(asset, ['kind', 'path']) &&
-        (asset.kind === 'screenshot' || asset.kind === 'media') && fileName(asset.path)) ||
+        (asset.kind === 'screenshot' || asset.kind === 'media' || asset.kind === 'regions') && fileName(asset.path)) ||
       new Set(assets.map(asset => asset.kind + '\0' + asset.path)).size !== assets.length) {
     throw invalid(result);
   }

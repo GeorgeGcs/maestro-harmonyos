@@ -107,7 +107,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'secondary';
-      const source = candidate.source ? fields[candidate.source] + ' · ' : '';
+      const source = candidate.source ? fields[candidate.source] + (candidate.parentNodeId ? ' · 容器内 · ' : ' · ') : '';
       button.textContent = `${source}${candidate.yaml} · 控件树匹配 ${candidate.count} 项`;
       button.setAttribute('aria-pressed', String(candidate === selectorPreview.selected));
       button.addEventListener('click', () => {
@@ -151,7 +151,8 @@
   }
   element('watchSelector').addEventListener('click', () => {
     if (!selectedNode?.inApp || !selectorPreview?.selected?.unique || state.busy || !state.snapshot) return;
-    send('watchSelector', { snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId, source: selectorPreview.selected.source });
+    send('watchSelector', { snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId, source: selectorPreview.selected.source,
+      ...(selectorPreview.selected.parentNodeId ? { parentNodeId: selectorPreview.selected.parentNodeId } : {}) });
   });
   element('stopWatch').addEventListener('click', () => {
     if (state.snapshot?.selectorHealth && !state.busy) send('watchSelector', { snapshotId: state.snapshot.snapshotId, clear: true });
@@ -173,7 +174,8 @@
     const current = selectorPreview?.selected;
     if (state.snapshot.selectorPreviewVersion === 1 && !current?.unique) return;
     action({ type, snapshotId: state.snapshot.snapshotId, nodeId: selectedNode.nodeId,
-      ...(current?.source ? { selectorSource: current.source } : {}) });
+      ...(current?.source ? { selectorSource: current.source } : {}),
+      ...(current?.parentNodeId ? { parentNodeId: current.parentNodeId } : {}) });
   }
   for (const id of ['acceptHint', 'dismissHint']) {
     element(id).addEventListener('click', () => {

@@ -70,6 +70,7 @@ export function showCalibration(extensionUri: vscode.Uri, report: CalibrationRep
     <link rel="stylesheet" href="${css}"><title>视觉断言校准</title></head><body>
     <main><h1>视觉断言校准</h1>
     <p>基准 <code>${escape(report.baseline)}</code> · ${report.width} × ${report.height} · ${report.samples.length} 张样本</p>
+    ${report.comparedPixels ? `<p>实际比较 ${report.comparedPixels} / ${report.width * report.height} 像素 · 区域文件 ${escape(report.regionsSha256!.slice(0, 12))}</p>` : ''}
     <section><h2>${range ? '能区分这两组样本的阈值' : '没有能区分两组样本的阈值'}</h2>
     ${range ? `<p class="range">${range.lowerExclusive}% &lt; 阈值 ≤ ${range.upperInclusive}%</p>
     <p>匹配率等于阈值时断言通过。此区间只对当前样本成立。</p>` :

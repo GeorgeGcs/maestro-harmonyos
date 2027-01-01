@@ -21,7 +21,7 @@
         "additionalProperties": false,
         "required": ["kind", "path"],
         "properties": {
-          "kind": { "enum": ["screenshot", "media"] },
+          "kind": { "enum": ["screenshot", "media", "regions"] },
           "path": { "$ref": "#/$defs/file" }
         }
       }

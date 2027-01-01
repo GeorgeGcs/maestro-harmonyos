@@ -10,6 +10,7 @@ struct Index {
   @State english: boolean = false
   @State duplicated: boolean = false
   @State chosen: string = '无'
+  @State opened: string = '无'
 
   build() {
     Column({ space: 6 }) {
@@ -42,6 +43,15 @@ struct Index {
             }, (key: string) => (this.flipped ? 'changed-' : 'initial-') + key)
           }
           Text('选择结果 ' + this.chosen).id('demo.result')
+          Row({ space: 18 }) {
+            ForEach(this.flipped ? ['B', 'A'] : ['A', 'B'], (key: string) => {
+              Column({ space: 4 }) {
+                Text('订单 ' + key)
+                Button('查看').id('order.open').onClick(() => { this.opened = key })
+              }.id('orderCard' + key)
+            }, (key: string) => (this.flipped ? 'reversed-' : 'ordered-') + key)
+          }
+          Text('当前订单 ' + this.opened).id('order.result')
           ForEach(Array.from({ length: 28 }, (_: number, i: number) => i + 1), (item: number) => {
             Text('滚动示例 ' + item).height(48)
           })

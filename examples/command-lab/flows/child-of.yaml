@@ -1,0 +1,27 @@
+appId: org.harmonypanda.maestro.commandlab
+name: same-button-in-different-orders
+---
+- launchApp
+- assertVisible: 当前订单 无
+- tapOn:
+    id: order[.]open
+    childOf:
+      id: orderCardB
+    retryTapIfNoChange: false
+- assertVisible: 当前订单 B
+- tapOn:
+    id: demo[.]order
+    retryTapIfNoChange: false
+- tapOn:
+    id: order[.]open
+    childOf:
+      id: orderCardA
+    retryTapIfNoChange: false
+- assertVisible: 当前订单 A
+- tapOn:
+    id: order[.]open
+    childOf:
+      id: orderCardB
+    retryTapIfNoChange: false
+- assertVisible: 当前订单 B
+- takeScreenshot: order-after-swap

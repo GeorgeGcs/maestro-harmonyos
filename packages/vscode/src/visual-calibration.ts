@@ -4,9 +4,10 @@ import type { CheckProcess } from './flow-check';
 import { workspacePath } from './flow-impact';
 import { object } from './protocol';
 
-export type CalibrationQuery = { baseline: string; normal: string[]; changed: string[]; threshold: number };
+export type CalibrationQuery = { baseline: string; normal: string[]; changed: string[]; threshold: number; regions?: boolean };
 export type CalibrationReport = {
   baseline: string; threshold: number; width: number; height: number; currentSeparates: boolean;
+  comparedPixels?: number; regionsSha256?: string;
   range: { lowerExclusive: number; upperInclusive: number } | null;
   samples: Array<{
     file: string; group: 'normal' | 'changed'; matchPercent: number;
@@ -71,6 +72,7 @@ export function parseCalibration(result: CheckProcess, query: CalibrationQuery):
     const reasons: Record<string, string> = {
       DUPLICATE: '基准图或样本重复', OUTSIDE_ROOT: '图片超出工作区', INVALID_PNG: '需要完整的静态 PNG',
       UNREADABLE: '图片不存在或无法读取', LIMIT: '图片或总像素数超限，请减少样本或缩小裁剪区域',
+      REGIONS: '请核对基准 PNG 旁的 .regions.json、区域范围与图片摘要',
       SAMPLE_COUNT: '请检查样本数量', THRESHOLD: '阈值应在 0 到 100 之间',
     };
     if (error.code === 'SIZE_MISMATCH' && typeof error.message === 'string') {
@@ -86,8 +88,14 @@ export function parseCalibration(result: CheckProcess, query: CalibrationQuery):
       data.baseline !== query.baseline || data.threshold !== query.threshold ||
       !dimension(data.width) || !dimension(data.height) || !Array.isArray(data.samples) || data.samples.length !== files.length) invalid();
   const { width, height } = data;
-  const pixels = width * height;
-  if (pixels > 16_777_216 || pixels * (1 + files.length) > 67_108_864) invalid();
+  const area = width * height;
+  if (area > 16_777_216 || area * (1 + files.length) > 67_108_864) invalid();
+  const { comparedPixels, regionsSha256 } = data;
+  if (query.regions) {
+    if (typeof comparedPixels !== 'number' || !Number.isSafeInteger(comparedPixels) || comparedPixels < 1 ||
+        comparedPixels > area || typeof regionsSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(regionsSha256)) invalid();
+  } else if (comparedPixels !== undefined || regionsSha256 !== undefined) invalid();
+  const pixels = typeof comparedPixels === 'number' ? comparedPixels : area;
   let lower = 0, upper = 100;
   const samples: CalibrationReport['samples'] = data.samples.map((sample, i) => {
     const group = i < query.normal.length ? 'normal' : 'changed';
@@ -106,5 +114,6 @@ export function parseCalibration(result: CheckProcess, query: CalibrationQuery):
     ? !object(data.range) || lower !== data.range.lowerExclusive || upper !== data.range.upperInclusive
     : data.range !== null)) invalid();
   return { baseline: query.baseline, threshold: query.threshold, width, height, currentSeparates, samples,
+    ...(query.regions ? { comparedPixels: pixels, regionsSha256: String(regionsSha256) } : {}),
     range: lower < upper ? { lowerExclusive: lower, upperInclusive: upper } : null };
 }

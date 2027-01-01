@@ -59,6 +59,12 @@ test('the recorder webview binds current controls, sends only the proposal id, a
   assert.equal(sent.pop().action.selectorSource,'resource-id');
   get('watchSelector').emit();
   assert.deepEqual(sent.pop(), {type:'watchSelector',snapshotId:'frame-1',nodeId:'0',source:'resource-id'});
+  dispatch({data:{type:'selectorPreview', candidates:[{...candidates[0],parentNodeId:'order'}],
+    preferred:'resource-id',snapshotId:'frame-1',nodeId:'0'}});
+  get('tap').emit();
+  assert.equal(sent.pop().action.parentNodeId, 'order');
+  get('watchSelector').emit();
+  assert.equal(sent.pop().parentNodeId, 'order');
   dispatch({data:{...state, snapshot:{...state.snapshot, selectorHealth: {
     count:2, status:'AMBIGUOUS', source:'resource-id', snapshotId:'frame-1', moved:false, labelChanged:false,
   }}}});

@@ -27,7 +27,7 @@ export function checkFlowResult(result, context = 'HarmonyOS Flow check failed b
       typeof item.message === 'string' && item.message && typeof item.file === 'string' && path.isAbsolute(item.file) &&
       [item.line, item.column].every(n => n === undefined || Number.isSafeInteger(n) && n > 0)) &&
     Array.isArray(result.assets) && result.assets.every(item =>
-      ['screenshot', 'media'].includes(item?.kind) && only(item, ['kind', 'path']) && typeof item.path === 'string' && path.isAbsolute(item.path)) &&
+      ['screenshot', 'media', 'regions'].includes(item?.kind) && only(item, ['kind', 'path']) && typeof item.path === 'string' && path.isAbsolute(item.path)) &&
     new Set(result.assets.map(canonical)).size === result.assets.length,
   'Invalid HarmonyOS Flow check response.');
   const failure = result.diagnostics.find(item => item.severity === 'error');

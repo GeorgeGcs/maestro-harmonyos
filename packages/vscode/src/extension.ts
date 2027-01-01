@@ -1078,7 +1078,7 @@ class Recorder implements vscode.Disposable {
       case 'undo': if (!this.busy) this.session.undo(); return;
       case 'connect': await this.connect(); return;
       case 'disconnect': await this.session.disconnect(); return;
-      case 'watchSelector': await this.session.watchSelector(message.snapshotId, message.nodeId, message.source, message.clear === true); return;
+      case 'watchSelector': await this.session.watchSelector(message.snapshotId, message.nodeId, message.source, message.clear === true, message.parentNodeId); return;
       case 'refresh': await this.session.refresh(); return;
       case 'inspectWeb': {
         const snapshot = this.session.state.snapshot;

@@ -476,7 +476,8 @@ if ($LASTEXITCODE -ne 0) { throw "请核对安装回执、执行结果及清理�
 | HAP 安装 | 可单独准备应用，也可从 v0.2.4 起[安装后直接运行](#安装后直接运行) | 不在 YAML 中添加 `installApp`。设备需接受 HAP 的签名和分发类型 |
 | `setPermissions`、`launchApp.permissions` | 支持单项 `allow`、`deny`，操作后核对权限状态 | API 26 及以上。应用需调试签名并声明对应的 `user_grant` 权限 |
 | `setLocation`、`travel` | 暂不支持系统定位注入。[固定路线样例](../examples/frameworks/README.md#应用内测试路线)只替换测试应用的数据源 | 不会改变本机定位或其他应用的位置 |
-| `assertDarkMode`、`assertLightMode`、`setDarkMode`、`toggleDarkMode` | 暂不支持。可用[主题对照页](../examples/frameworks/README.md#系统主题和应用主题)验证应用自己的读数 | 应用资源可独立于系统设置，截图亮度也无法区分两者 |
+| `assertDarkMode`、`assertLightMode` | API 20+，需[只读主题测试包](../examples/theme-probe/README.md)和 `MAESTRO_HARMONYOS_THEME_PROBE=true` | 只检查系统主题，应用资源可能独立于系统设置 |
+| `setDarkMode`、`toggleDarkMode` | 暂不支持。可用[主题对照页](../examples/frameworks/README.md#系统主题和应用主题)验证应用自己的读数 | 需要改变系统设置时，请在运行用例前准备环境 |
 | `setAirplaneMode`、`toggleAirplaneMode`、`clearKeychain` | 暂不支持 | 不会改写设备网络或用清空应用数据代替清除钥匙串 |
 | 位置及代理设置 | 当前不支持 | 可按测试环境能力在独立准备步骤处理。 |
 | Studio、MCP、云端运行 | Agent 接入见鸿测；本仓提供 CLI 与 VS Code | 模拟器自动启停由通用 CI 作业管理 |

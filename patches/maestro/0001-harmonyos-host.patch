@@ -238,10 +238,10 @@ index 0000000..a7b39b1
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsCalibrateCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsCalibrateCommand.kt
 new file mode 100644
-index 0000000..6ab5219
+index 0000000..2202e50
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsCalibrateCommand.kt
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +package maestro.cli.command
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -277,10 +277,13 @@ index 0000000..6ab5219
 +    @CommandLine.Option(names = ["--diffs"], description = ["Include base64-encoded PNG masks. White pixels count as changes."])
 +    private var diffs = false
 +
++    @CommandLine.Option(names = ["--regions"], description = ["Require the <baseline>.regions.json pixel selection."])
++    private var regions = false
++
 +    override fun call(): Int {
 +        val mapper = jacksonObjectMapper()
 +        val report = try {
-+            HarmonyOsCalibration(root).analyze(baseline, normal, changed, threshold, diffs)
++            HarmonyOsCalibration(root).analyze(baseline, normal, changed, threshold, diffs, regions)
 +        } catch (e: CalibrationProblem) {
 +            System.err.println(mapper.writeValueAsString(mapOf("code" to e.code, "file" to e.file, "message" to e.message)))
 +            return 2
@@ -1892,10 +1895,10 @@ index f2f7bae..a13e0e6 100644
  
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
 new file mode 100644
-index 0000000..8a9184f
+index 0000000..c540604
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/FlowInspector.kt
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,347 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.MaestroException
@@ -1905,6 +1908,7 @@ index 0000000..8a9184f
 +import maestro.orchestra.ApplyConfigurationCommand
 +import maestro.orchestra.AssertConditionCommand
 +import maestro.orchestra.AssertScreenshotCommand
++import maestro.orchestra.ScreenshotRegions
 +import maestro.orchestra.Command
 +import maestro.orchestra.CompositeCommand
 +import maestro.orchestra.Condition
@@ -2115,8 +2119,23 @@ index 0000000..8a9184f
 +                        val path = reference(normalizeScreenshotPath(command.path), "screenshot", command.flowPath ?: origin.parent)
 +                        if (path != null) {
 +                            report.asset("screenshot", path)
++                            val required = try {
++                                ScreenshotRegions.required()
++                            } catch (error: IllegalArgumentException) {
++                                issue("INVALID_REGIONS", error.message ?: "Invalid region mode.")
++                                false
++                            }
++                            val profile = if (required) reference(
++                                path.fileName.toString() + ScreenshotRegions.SUFFIX, "regions", path.parent,
++                            )?.also { report.asset("regions", it) } else null
 +                            if (canRun) when (report.screenshots.inspect(path)) {
-+                                ScreenshotChecks.Result.VALID -> Unit
++                                ScreenshotChecks.Result.VALID -> if (profile != null) {
++                                    try {
++                                        report.screenshots.verifyRegions(path)
++                                    } catch (_: Exception) {
++                                        issue("INVALID_REGIONS", "Check the bounds, digest and pixel selection in $profile.")
++                                    }
++                                }
 +                                ScreenshotChecks.Result.INVALID -> issue("INVALID_SCREENSHOT", "Cannot decode a supported reference image from $path.")
 +                                ScreenshotChecks.Result.HEADER_ONLY -> issue("SCREENSHOT_DEFERRED",
 +                                    "Read only the header of $path because the offline image budget was exceeded. Check it at runtime.", true)
@@ -2727,10 +2746,10 @@ index 0000000..90446c7
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt
 new file mode 100644
-index 0000000..93c58e7
+index 0000000..baf525f
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentCapabilities.kt
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,350 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -2738,6 +2757,7 @@ index 0000000..93c58e7
 +import maestro.harmonyos.driver.HarmonyOSCommandInputs
 +import maestro.cli.session.HarmonyOsSessionSupport
 +import maestro.harmonyos.driver.HarmonyOSBundleMetadata
++import maestro.harmonyos.driver.HarmonyOSThemeProbe
 +import maestro.harmonyos.driver.HdcHarmonyOSDevice
 +import maestro.harmonyos.hdc.HdcClient
 +import java.time.Duration
@@ -2764,6 +2784,7 @@ index 0000000..93c58e7
 +    private val probe: AgentEnvironmentProbe = HdcAgentEnvironmentProbe(),
 +    private val recordingEnabled: Boolean = System.getenv("MAESTRO_HARMONYOS_RECORDING") == "huawei-system",
 +    private val hostRecordingSelected: Boolean = System.getenv("MAESTRO_HARMONYOS_RECORDING") == "host-frames",
++    private val themeProbeEnabled: Boolean = System.getenv(HarmonyOSThemeProbe.SETTING)?.trim() == "true",
 +) {
 +    private data class Command(val name: String, val implementation: String, val recorder: Boolean = false,
 +        val screen: Boolean = true, val application: Boolean = false, val recording: Boolean = false)
@@ -2779,6 +2800,7 @@ index 0000000..93c58e7
 +                    if (command.application) add("app_installed")
 +                    if (command.name == "launchApp") add("ability_configured")
 +                    if (command.name == "setOrientation") add("uitest_rpc_available")
++                    if (command.name in THEME_COMMANDS) add("api_20_debug_theme_probe")
 +                    if (command.name == "addMedia") add("gallery_import_available")
 +                    if (command.name == "setPermissions") add("api_26_debug_app_permission")
 +                    if (command.recording) {
@@ -2868,6 +2890,25 @@ index 0000000..93c58e7
 +            }
 +        }
 +
++        if (requested.any { it in THEME_COMMANDS }) {
++            if (!themeProbeEnabled) {
++                check("themeProbe", "failed", "THEME_PROBE_DISABLED",
++                    "Verify the optional debug helper and set ${HarmonyOSThemeProbe.SETTING}=true.")
++            } else {
++                val api = read(listOf("param", "get", "const.ohos.apiversion"))?.toIntOrNull()
++                when {
++                    api == null -> check("themeProbe", "unknown", "PRECONDITION_UNKNOWN",
++                        "Could not verify the system theme API level.")
++                    api < 20 -> check("themeProbe", "failed", "THEME_API_UNSUPPORTED",
++                        "Reading the system theme requires API 20 or later.")
++                    read(HarmonyOSThemeProbe.metadataCommand)?.let(HarmonyOSThemeProbe::installed) == true ->
++                        check("themeProbe", "passed", "THEME_PROBE_DISCOVERED",
++                            "The debug helper is installed. Only the Flow will run it and verify the response.")
++                    else -> check("themeProbe", "unknown", "PRECONDITION_UNKNOWN",
++                        "The expected debug theme helper was not confirmed.")
++                }
++            }
++        }
 +        if ("setOrientation" in requested) check("rotationBackend", "unknown", "PRECONDITION_UNKNOWN",
 +            "Rotation requires an active UITest RPC endpoint and a rotatable foreground application.")
 +        if ("addMedia" in requested) {
@@ -2994,6 +3035,7 @@ index 0000000..93c58e7
 +    }
 +
 +    companion object {
++        private val THEME_COMMANDS = setOf("assertDarkMode", "assertLightMode")
 +        private val LAYOUT_COMMANDS = setOf("tapOn", "longPressOn", "assertVisible", "assertNotVisible",
 +            "scrollUntilVisible", "extendedWaitUntil", "setOrientation")
 +        val METHODS = listOf("agent.describe", "agent.preflight", "agent.connect", "agent.session", "agent.snapshot",
@@ -3019,7 +3061,7 @@ index 0000000..93c58e7
 +            Command("clearKeychain", "unsupported"), Command("travel", "unsupported"),
 +            Command("setAirplaneMode", "unsupported"), Command("toggleAirplaneMode", "unsupported"),
 +            Command("setDarkMode", "unsupported"), Command("toggleDarkMode", "unsupported"),
-+            Command("assertDarkMode", "unsupported"), Command("assertLightMode", "unsupported"),
++            Command("assertDarkMode", "experimental", screen = false), Command("assertLightMode", "experimental", screen = false),
 +        )
 +
 +        // Maestro also has host-only commands and aliases. Absence from this list does not
@@ -4134,14 +4176,15 @@ index 0000000..2352c04
 +internal fun JsonNode.optionalText(name: String): String? = if (has(name)) requiredText(name) else null
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCalibration.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCalibration.kt
 new file mode 100644
-index 0000000..6a6a7c2
+index 0000000..0cda661
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCalibration.kt
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,137 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.annotation.JsonInclude
 +import maestro.orchestra.measureScreenshot
++import maestro.orchestra.ScreenshotRegions
 +import maestro.orchestra.screenshotThreshold
 +import maestro.utils.FileAccessScope
 +import java.awt.image.BufferedImage
@@ -4175,6 +4218,8 @@ index 0000000..6a6a7c2
 +    val currentSeparates: Boolean,
 +    val protocol: String = "maestro.harmonyos.calibration",
 +    val schemaVersion: Int = 1,
++    @get:JsonInclude(JsonInclude.Include.NON_NULL) val comparedPixels: Int? = null,
++    @get:JsonInclude(JsonInclude.Include.NON_NULL) val regionsSha256: String? = null,
 +)
 +
 +/** Explicitly labelled samples from one environment. No comparison is made across sizes or crops. */
@@ -4188,6 +4233,7 @@ index 0000000..6a6a7c2
 +        changed: List<Path>,
 +        rawThreshold: String,
 +        masks: Boolean = false,
++        useRegions: Boolean = false,
 +    ): CalibrationReport {
 +        val threshold = screenshotThreshold(rawThreshold)
 +            ?: throw CalibrationProblem("THRESHOLD", message = "Threshold must be a finite percentage between 0 and 100.")
@@ -4196,7 +4242,16 @@ index 0000000..6a6a7c2
 +        }
 +        val checks = ScreenshotChecks()
 +        val seen = mutableListOf<Path>()
-+        val (reference, expected) = load(baseline, checks, seen)
++        val profile = try {
++            if (useRegions || ScreenshotRegions.required()) {
++                val path = scope.resolve(base, baseline.toString())
++                ScreenshotRegions.load(path)
++            } else null
++        } catch (_: Exception) {
++            throw CalibrationProblem("REGIONS", message = "Check the region definition next to the reference PNG.")
++        }
++        val regions = profile?.first
++        val (reference, expected) = load(baseline, checks, seen, profile?.second)
 +        var maskBytes = 0
 +        fun sample(group: String, path: Path): CalibrationSample {
 +            val (file, actual) = load(path, checks, seen)
@@ -4205,7 +4260,7 @@ index 0000000..6a6a7c2
 +                    throw CalibrationProblem("SIZE_MISMATCH", file,
 +                        "Expected ${expected.width}x${expected.height}, found ${actual.width}x${actual.height}.")
 +                }
-+                val result = measureScreenshot(expected, actual, threshold, masks)
++                val result = measureScreenshot(expected, actual, threshold, masks, regions)
 +                val png = result.mask?.let { mask ->
 +                    try {
 +                        val bytes = ByteArrayOutputStream()
@@ -4230,13 +4285,14 @@ index 0000000..6a6a7c2
 +            val ceiling = bad.maxOf { it.matchPercent }
 +            val range = if (ceiling < floor) CalibrationRange(ceiling, floor) else null
 +            return CalibrationReport(reference, expected.width, expected.height, threshold, good + bad, range,
-+                good.all { it.matched } && bad.none { it.matched })
++                good.all { it.matched } && bad.none { it.matched }, comparedPixels = regions?.comparedPixels,
++                regionsSha256 = regions?.profileSha256)
 +        } finally {
 +            expected.flush()
 +        }
 +    }
 +
-+    private fun load(path: Path, checks: ScreenshotChecks, seen: MutableList<Path>): Pair<String, BufferedImage> {
++    private fun load(path: Path, checks: ScreenshotChecks, seen: MutableList<Path>, bound: ByteArray? = null): Pair<String, BufferedImage> {
 +        val file = base.resolve(path).normalize()
 +        val real = scope.resolveOrNull(base, file.toString())
 +        val name = if (file.startsWith(base)) base.relativize(file).joinToString("/") else ""
@@ -4250,7 +4306,7 @@ index 0000000..6a6a7c2
 +        seen.add(real)
 +        var image: BufferedImage? = null
 +        val verdict = try {
-+            checks.png(real) { image = it }
++            checks.png(real, bound) { image = it }
 +        } catch (_: Exception) {
 +            ScreenshotChecks.Result.INVALID
 +        }
@@ -5687,10 +5743,10 @@ index 0000000..2685620
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
 new file mode 100644
-index 0000000..57556de
+index 0000000..7366400
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRecorder.kt
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,743 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -5805,7 +5861,8 @@ index 0000000..57556de
 +    }
 +    private val mapper = jacksonObjectMapper()
 +    private data class Snapshot(val id: String, val root: TreeNode, val comparison: TreeNode,
-+        val width: Int, val height: Int, val nodes: Map<String, TreeNode>, val excludedBounds: List<Bounds>, val editor: Boolean)
++        val width: Int, val height: Int, val nodes: Map<String, TreeNode>, val excludedBounds: List<Bounds>, val editor: Boolean,
++        val scopeNodes: Set<String>)
 +    private data class ScopedHierarchy(val comparison: TreeNode, val excludedIds: Set<String>, val excludedBounds: List<Bounds>)
 +    private var current: Snapshot? = null
 +    private var watched: HarmonyOsSelectorWatch? = null
@@ -5901,9 +5958,11 @@ index 0000000..57556de
 +        }
 +        budget.stage = "encode"
 +        val nodes = linkedMapOf<String, TreeNode>()
++        val scopeNodes = mutableSetOf<String>()
 +        val output = mutableListOf<Map<String, Any?>>()
-+        fun visit(node: TreeNode, id: String, parentId: String?, parentBundle: String?) {
++        fun visit(node: TreeNode, id: String, parentId: String?, parentBundle: String?, inWeb: Boolean) {
 +            if (id in scoped.excludedIds) return
++            val web = inWeb || node.attributes["class"] == "Web"
 +            val bundle = node.attributes["bundleName"]?.takeIf(String::isNotBlank) ?: parentBundle
 +            val element = node.toUiElementOrNull()
 +            var parent = parentId
@@ -5920,19 +5979,20 @@ index 0000000..57556de
 +                    if (preview) {
 +                        // Suggestions may only use the selected app. Do not expose other bundle names.
 +                        put("inApp", bundle == config.appId)
++                        if (!web && bundle == config.appId && node.attributes["visible"] != "false") scopeNodes += id
 +                        node.attributes["accessibilityText"]?.let { put("accessibilityText", it) }
 +                        node.attributes["error"]?.let { put("error", it) }
 +                    }
 +                }
 +                parent = id
 +            }
-+            node.children.forEachIndexed { index, child -> visit(child, "$id.$index", parent, bundle) }
++            node.children.forEachIndexed { index, child -> visit(child, "$id.$index", parent, bundle, web) }
 +        }
-+        visit(before, "0", null, null)
++        visit(before, "0", null, null, false)
 +        val id = UUID.randomUUID().toString()
 +        val screenshot = Base64.getEncoder().encodeToString(screen.png)
 +        budget.remaining()
-+        val captured = Snapshot(id, before, scoped.comparison, screen.width, screen.height, nodes, scoped.excludedBounds, preview)
++        val captured = Snapshot(id, before, scoped.comparison, screen.width, screen.height, nodes, scoped.excludedBounds, preview, scopeNodes)
 +        current = captured
 +        return mutableMapOf<String, Any>(
 +            "snapshotId" to id, "width" to screen.width, "height" to screen.height,
@@ -5942,6 +6002,7 @@ index 0000000..57556de
 +            if (preview) {
 +                put("selectorPreviewVersion", 1)
 +                put("selectorWatchVersion", 1)
++                put("scopedSelectorVersion", 1)
 +                watched?.let { put("selectorHealth", compare(captured, it)) }
 +                driver.lastLayout?.let { put("layout", it) }
 +                webPreview.describe(before)?.let { put("webContext", it) }
@@ -5966,7 +6027,7 @@ index 0000000..57556de
 +    // might also match. Never ask the device for a second layout to populate the panel.
 +    private fun compare(snapshot: Snapshot, watch: HarmonyOsSelectorWatch): Map<String, Any> =
 +        watch.compare(snapshot.id, snapshot.root, config.appId, snapshot.nodes,
-+            matching(watch.field, watch.pattern, snapshot.root.aggregate()))
++            matches(watch.field, watch.pattern, snapshot.root, watch.parentPattern))
 +
 +    override fun watchSelector(parameters: JsonNode): Any {
 +        val snapshot = requireSnapshot(parameters.requiredText("snapshotId"))
@@ -5979,13 +6040,14 @@ index 0000000..57556de
 +            watched = null
 +            return mapOf("snapshotId" to snapshot.id, "cleared" to true)
 +        }
-+        parameters.onlyFields("snapshotId", "nodeId", "selectorSource")
++        parameters.onlyFields("snapshotId", "nodeId", "selectorSource", "parentNodeId")
 +        val path = parameters.requiredText("nodeId")
 +        val node = snapshot.nodes[path] ?: throw RecorderError("INVALID_PARAMS", "Unknown node in this snapshot.")
 +        val source = parameters.requiredText("selectorSource")
 +        // Rebuild the exact literal in the CLI. Never accept a caller-supplied regex or YAML.
-+        val (field, pattern) = selector(node, snapshot.root.aggregate(), source)
-+        val watch = HarmonyOsSelectorWatch.start(field, source, pattern, snapshot.root, config.appId, node)
++        val choice = selected(snapshot, path, node, source, parameters)
++        val watch = HarmonyOsSelectorWatch.start(choice.field, source, choice.pattern, snapshot.root,
++            config.appId, node, choice.parentPattern)
 +        val result = compare(snapshot, watch)
 +        watched = watch
 +        return result
@@ -6009,6 +6071,9 @@ index 0000000..57556de
 +        }
 +        return mapOf(
 +            "snapshotId" to snapshotId, "nodeId" to nodeId, "candidates" to choices,
++            "scoped" to scoped(snapshot, nodeId, target).map {
++                mapOf("source" to it.source, "parentNodeId" to it.parentNodeId)
++            },
 +            "accessibility" to driver.accessibilityLayout,
 +        )
 +    }
@@ -6256,22 +6321,23 @@ index 0000000..57556de
 +        }
 +        val nodeId = p.requiredText("nodeId")
 +        val snapshot = requireSnapshot(snapshotId)
-+        if (snapshot.editor) p.onlyFields("type", "snapshotId", "nodeId", "selectorSource")
++        if (snapshot.editor) p.onlyFields("type", "snapshotId", "nodeId", "selectorSource", "parentNodeId")
 +        else p.onlyFields("type", "snapshotId", "nodeId")
 +        val node = snapshot.nodes[nodeId] ?: throw RecorderError("INVALID_PARAMS", "Unknown node in this snapshot.")
 +        if (type == "tapOn" && node.enabled == false) throw RecorderError("INVALID_PARAMS", "The selected node is disabled.")
-+        val selector = selector(node, snapshot.root.aggregate(), p.optionalText("selectorSource"))
++        val selector = selected(snapshot, nodeId, node, p.optionalText("selectorSource"), p)
 +        return {
 +            val refreshed = checkFresh(snapshot)
 +            // Use the same Maestro filter as the generated YAML, including hint matching.
-+            val matches = matching(selector.first, selector.second, refreshed.aggregate())
++            val matches = matches(selector.field, selector.pattern, refreshed, selector.parentPattern)
 +            // checkFresh already compared the tree's structure and all selector and hit-test fields.
 +            // Bind the single match to the same node path, including when a Web document reissued its handles.
 +            val atPath = nodeId.split('.').drop(1).fold(refreshed) { parent, index -> parent.children[index.toInt()] }
 +            if (matches.singleOrNull() !== atPath) {
 +                throw RecorderError("STALE_SNAPSHOT", "The selected control changed. Refresh and select it again.")
 +            }
-+            "$type:\n  ${selector.first}: ${literal(selector.second)}" +
++            "$type:\n  ${selector.field}: ${literal(selector.pattern)}" +
++                (selector.parentPattern?.let { "\n  childOf:\n    id: ${literal(it)}" } ?: "") +
 +                if (type == "tapOn") "\n  retryTapIfNoChange: false" else ""
 +        }
 +    }
@@ -6319,7 +6385,59 @@ index 0000000..57556de
 +        return ScopedHierarchy(comparison, excludedIds, excludedBounds)
 +    }
 +
-+    private data class Candidate(val field: String, val source: String, val pattern: String)
++    private data class Candidate(
++        val field: String, val source: String, val pattern: String,
++        val parentNodeId: String? = null, val parentPattern: String? = null,
++    )
++
++    // Resolve only real ancestors in this editor snapshot. Do not synthesize indexes, accept
++    // caller-supplied selector text, or fall back to a global match when the scope disappears.
++    private fun scoped(snapshot: Snapshot, nodeId: String, target: TreeNode): List<Candidate> {
++        if (!snapshot.editor || nodeId !in snapshot.scopeNodes) return emptyList()
++        val all = snapshot.root.aggregate()
++        val pending = candidates(target).filter { candidate ->
++            val hits = matching(candidate.field, candidate.pattern, all)
++            hits.size > 1 && hits.any { it === target }
++        }.toMutableList()
++        if (pending.isEmpty()) return emptyList()
++        val result = mutableListOf<Candidate>()
++        var path = nodeId
++        repeat(12) {
++            path = path.substringBeforeLast('.', "")
++            if (path.isEmpty() || pending.isEmpty()) return result
++            val parent = snapshot.nodes[path] ?: return@repeat
++            if (path !in snapshot.scopeNodes) return result
++            val id = parent.attributes["resource-id"] ?: return@repeat
++            if (!containerId.matches(id) || transient.containsMatchIn(id)) return@repeat
++            val pattern = Pattern.quote(id)
++            if (matching("id", pattern, all).singleOrNull() !== parent) return@repeat
++            val local = parent.aggregate()
++            for (candidate in pending.toList()) {
++                if (matching(candidate.field, candidate.pattern, local).singleOrNull() === target) {
++                    result.add(candidate.copy(parentNodeId = path, parentPattern = pattern))
++                    pending.remove(candidate)
++                }
++            }
++        }
++        return result
++    }
++
++    private val containerId = Regex("""[\p{L}_][\p{L}\p{N}_.:-]{0,127}""")
++    private val transient = Regex("""(?i)(?:^|[.:_-])(?:[0-9a-f]{24,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|1\d{12})(?:$|[.:_-])""")
++
++    private fun matches(field: String, pattern: String, root: TreeNode, parent: String?): List<TreeNode> {
++        if (parent == null) return matching(field, pattern, root.aggregate())
++        val parents = matching("id", parent, root.aggregate())
++        // A missing/ambiguous container is never a unique selection, even if one child still matches.
++        return if (parents.size == 1) matching(field, pattern, parents.single().aggregate()) else parents
++    }
++
++    private fun selected(snapshot: Snapshot, nodeId: String, node: TreeNode, source: String?, p: JsonNode): Candidate {
++        if (!p.has("parentNodeId")) return selector(node, snapshot.root.aggregate(), source)
++        val container = p.requiredText("parentNodeId")
++        return scoped(snapshot, nodeId, node).singleOrNull { it.source == source && it.parentNodeId == container }
++            ?: throw RecorderError("AMBIGUOUS_SELECTOR", "The parent and control must uniquely match in the selected application.")
++    }
 +
 +    private fun candidates(node: TreeNode): List<Candidate> = buildList {
 +        fun offer(field: String, source: String) {
@@ -6335,11 +6453,11 @@ index 0000000..57556de
 +        if (driver.accessibilityLayout) offer("text", "accessibilityText")
 +    }
 +
-+    private fun selector(node: TreeNode, nodes: List<TreeNode>, source: String?): Pair<String, String> {
++    private fun selector(node: TreeNode, nodes: List<TreeNode>, source: String?): Candidate {
 +        for (candidate in candidates(node)) {
 +            if (source != null && source != candidate.source) continue
 +            val matches = matching(candidate.field, candidate.pattern, nodes)
-+            if (matches.singleOrNull() === node) return candidate.field to candidate.pattern
++            if (matches.singleOrNull() === node) return candidate
 +        }
 +        throw RecorderError("AMBIGUOUS_SELECTOR", "No unique ID or text identifies this control. Select another node or explicitly choose a coordinate tap.")
 +    }
@@ -6828,10 +6946,10 @@ index 0000000..1ebd714
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsSelectorWatch.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsSelectorWatch.kt
 new file mode 100644
-index 0000000..57207ba
+index 0000000..a04f03a
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsSelectorWatch.kt
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,91 @@
 +package maestro.cli.harmonyos
 +
 +import maestro.Point
@@ -6848,6 +6966,7 @@ index 0000000..57207ba
 +    val source: String,
 +    val pattern: String,
 +    private val original: Position,
++    val parentPattern: String?,
 +) {
 +    private data class Host(val window: String?, val id: String?, val instance: String?)
 +    private data class Position(
@@ -6892,12 +7011,13 @@ index 0000000..57207ba
 +    companion object {
 +        fun start(
 +            field: String, source: String, pattern: String, frameRoot: TreeNode, appId: String, node: TreeNode,
++            parentPattern: String? = null,
 +        ): HarmonyOsSelectorWatch {
 +            val baseline = position(frameRoot, node, appId)
 +            if (baseline == null || !baseline.inApp) {
 +                throw RecorderError("INVALID_PARAMS", "Only a control belonging to the selected application can be compared.")
 +            }
-+            return HarmonyOsSelectorWatch(field, source, pattern, baseline)
++            return HarmonyOsSelectorWatch(field, source, pattern, baseline, parentPattern)
 +        }
 +
 +        private fun position(root: TreeNode, target: TreeNode, appId: String): Position? {
@@ -7880,12 +8000,13 @@ index 0000000..a561f2f
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/ScreenshotChecks.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/ScreenshotChecks.kt
 new file mode 100644
-index 0000000..9cb479a
+index 0000000..07e547e
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/ScreenshotChecks.kt
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,120 @@
 +package maestro.cli.harmonyos
 +
++import maestro.orchestra.ScreenshotRegions
 +import java.awt.image.BufferedImage
 +import java.awt.image.RasterFormatException
 +import java.io.IOException
@@ -7893,6 +8014,8 @@ index 0000000..9cb479a
 +import java.util.zip.CRC32
 +import javax.imageio.ImageIO
 +import javax.imageio.stream.FileImageInputStream
++import javax.imageio.stream.ImageInputStream
++import javax.imageio.stream.MemoryCacheImageInputStream
 +
 +/** Per-report budget. Cache verdicts, never file handles or pixel buffers. */
 +internal class ScreenshotChecks(
@@ -7902,6 +8025,15 @@ index 0000000..9cb479a
 +    enum class Result { VALID, INVALID, HEADER_ONLY }
 +
 +    private val results = mutableMapOf<Path, Result>()
++
++    private val verified = mutableSetOf<Path>()
++
++    fun verifyRegions(path: Path) {
++        if (path !in verified) {
++            ScreenshotRegions.load(path)
++            verified.add(path)
++        }
++    }
 +
 +    fun inspect(path: Path): Result = results.getOrPut(path) {
 +        // Keep opening errors (for example access denied) distinct from a corrupt image.
@@ -7922,15 +8054,20 @@ index 0000000..9cb479a
 +
 +    // The decoder alone can accept truncated PNGs and does not check all CRCs. A calibration
 +    // sample must be a complete static image. Use the same file descriptor for both passes.
-+    fun png(path: Path, accept: (BufferedImage) -> Unit): Result =
-+        FileImageInputStream(path.toFile()).use { input ->
++    fun png(path: Path, bound: ByteArray? = null, accept: (BufferedImage) -> Unit): Result {
++        val source = if (bound == null) FileImageInputStream(path.toFile())
++        else object : MemoryCacheImageInputStream(bound.inputStream()) {
++            override fun length() = bound.size.toLong()
++        }
++        return source.use { input ->
 +            if (input.length() > MAX_FILE_BYTES || input.length() > remainingBytes) return Result.HEADER_ONLY
 +            if (!validPng(input)) return Result.INVALID
 +            input.seek(0)
 +            decode(input, accept)
 +        }
++    }
 +
-+    private fun validPng(input: FileImageInputStream): Boolean {
++    private fun validPng(input: ImageInputStream): Boolean {
 +        if (input.length() < 57 || input.readLong() != 0x89504e470d0a1a0aUL.toLong()) return false
 +        val buffer = ByteArray(8192)
 +        val crc = CRC32()
@@ -7963,7 +8100,7 @@ index 0000000..9cb479a
 +        return false
 +    }
 +
-+    private fun decode(input: FileImageInputStream, accept: ((BufferedImage) -> Unit)? = null): Result {
++    private fun decode(input: ImageInputStream, accept: ((BufferedImage) -> Unit)? = null): Result {
 +        val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return Result.INVALID
 +        try {
 +            reader.setInput(input, true, true)
@@ -10444,10 +10581,10 @@ index 0000000..0d0dcc6
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
 new file mode 100644
-index 0000000..386aaf0
+index 0000000..2e1e105
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,317 @@
 +package maestro.cli.session
 +
 +import maestro.Maestro
@@ -10551,6 +10688,11 @@ index 0000000..386aaf0
 +
 +    fun driverConfig(environment: Map<String, String> = System.getenv()): HarmonyOSDriverConfig =
 +        HarmonyOSDriverConfig(
++            themeProbe = when (environment["MAESTRO_HARMONYOS_THEME_PROBE"]?.trim()) {
++                null, "", "false" -> false
++                "true" -> true
++                else -> throw CliError("MAESTRO_HARMONYOS_THEME_PROBE must be true or false.")
++            },
 +            idQuery = when (environment["MAESTRO_HARMONYOS_ID_QUERY"]?.trim()) {
 +                null, "", "off" -> HarmonyOSIdQuery.OFF
 +                "auto" -> HarmonyOSIdQuery.AUTO
@@ -11898,10 +12040,10 @@ index 0000000..86b6f7d
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentCapabilitiesTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentCapabilitiesTest.kt
 new file mode 100644
-index 0000000..2b50742
+index 0000000..97f7099
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentCapabilitiesTest.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,194 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -11922,6 +12064,8 @@ index 0000000..2b50742
 +        var calls = 0
 +        val shell = mutableListOf<List<String>>()
 +        var bundle = ""
++        var themeApi = "22"
++        var themeInfo = ""
 +        var rpcListener: Boolean? = null
 +        override fun layoutRpcListener(deviceId: String) = rpcListener
 +        override fun devices(): List<String> { calls++; discoveryFailure?.let { throw it }; return targets }
@@ -11930,6 +12074,8 @@ index 0000000..2b50742
 +            assertEquals("test-target", deviceId)
 +            shell += arguments
 +            return when (arguments) {
++                listOf("param", "get", "const.ohos.apiversion") -> themeApi
++                listOf("bm", "dump", "-n", "org.harmonypanda.maestro.themeprobe") -> themeInfo
 +                listOf("which", "uitest") -> "/system/bin/uitest"
 +                listOf("which", "mediatool") -> "/system/bin/mediatool"
 +                listOf("bm", "dump", "-n", "com.example.demo") -> bundle
@@ -11940,6 +12086,33 @@ index 0000000..2b50742
 +
 +    private fun preflight(probe: Probe, json: String = """{"deviceId":"test-target","commands":["takeScreenshot"]}""") =
 +        mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(HarmonyOsAgentCapabilities(probe).preflight(mapper.readTree(json)))
++
++    @Test fun `system theme checks never launch the helper during preflight`() {
++        val probe = Probe()
++        val request = mapper.readTree("""{"deviceId":"test-target","commands":["assertDarkMode","assertLightMode"]}""")
++        fun code(enabled: Boolean): String {
++            val capabilities = HarmonyOsAgentCapabilities(probe, themeProbeEnabled = enabled)
++            return mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(capabilities.preflight(request))["checks"]
++                .single { it["name"].asText() == "themeProbe" }["code"].asText()
++        }
++        assertEquals("THEME_PROBE_DISABLED", code(false))
++        assertFalse(probe.shell.any { it.first() == "bm" })
++        probe.themeApi = "19"
++        assertEquals("THEME_API_UNSUPPORTED", code(true))
++        probe.themeApi = "20"
++        assertEquals("PRECONDITION_UNKNOWN", code(true))
++        probe.themeInfo = """{"name":"org.harmonypanda.maestro.themeprobe","versionCode":1000000,
++            "applicationInfo":{"debug":true,"appProvisionType":"debug"},"hapModuleInfos":[{"moduleName":"entry"}]}"""
++        assertEquals("THEME_PROBE_DISCOVERED", code(true))
++        probe.lock = HarmonyOsSessionSupport.DeviceLockStatus.BUSY
++        probe.shell.clear()
++        assertEquals("PRECONDITION_UNKNOWN", code(true))
++        assertTrue(probe.shell.isEmpty())
++        val key = "MAESTRO_HARMONYOS_THEME_PROBE"
++        assertFalse(HarmonyOsSessionSupport.driverConfig(emptyMap()).themeProbe)
++        assertTrue(HarmonyOsSessionSupport.driverConfig(mapOf(key to "true")).themeProbe)
++        assertThrows(Exception::class.java) { HarmonyOsSessionSupport.driverConfig(mapOf(key to "test")).themeProbe }
++    }
 +
 +    @Test fun `describe does not contact devices and does not claim verification`() {
 +        val probe = Probe()
@@ -13167,10 +13340,10 @@ index 0000000..d67988d
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCalibrationTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCalibrationTest.kt
 new file mode 100644
-index 0000000..cf9d9e6
+index 0000000..70cf078
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsCalibrationTest.kt
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,196 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -13213,6 +13386,58 @@ index 0000000..cf9d9e6
 +        changed: List<Path> = listOf(bad),
 +        masks: Boolean = false,
 +    ) = calibration.analyze(baseline, normal, changed, threshold, masks)
++
++    private val profile get() = root.resolve("expected.png.regions.json")
++
++    private fun writeProfile(include: String = "[0,0,10,1]", ignored: String = "[[0,0,3,1],[2,0,3,1]]") {
++        val hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
++            .digest(Files.readAllBytes(root.resolve(baseline))))
++        Files.writeString(profile, """{"version":1,"imageSha256":"$hash","width":10,"height":10,
++            "include":$include,"ignore":$ignored}""")
++    }
++
++    private fun selected() = calibration.analyze(baseline, listOf(good), listOf(bad), "90", masks = true, useRegions = true)
++
++    @Test fun overlappingMasksAffectTheDenominatorTheThresholdAndTheDiffOnlyOnce() {
++        writeProfile()
++        val result = selected()
++        assertThat(result.comparedPixels).isEqualTo(5)
++        assertThat(result.regionsSha256).hasLength(64)
++        assertThat(result.samples.map { it.matchPercent }).containsExactly(100.0, 60.0).inOrder()
++        assertThat(result.samples.map { it.differentPixels }).containsExactly(0L, 2L).inOrder()
++        val diff = ImageIO.read(checkNotNull(result.samples[1].maskPng).inputStream())
++        for (y in 0..9) for (x in 0..9) {
++            assertThat(diff.raster.getSample(x, y, 0)).isEqualTo(if (y == 0 && x in 5..6) 1 else 0)
++        }
++        assertThat(run().samples.map { it.matchPercent }).containsExactly(95.0, 93.0).inOrder()
++        assertThat(run().comparedPixels).isNull()
++    }
++
++    @Test fun invalidOrStaleSelectionsCannotSilentlyPassAnAssertion() {
++        fun rejected() {
++            assertThat(assertThrows<CalibrationProblem> { selected() }.code).isEqualTo("REGIONS")
++        }
++        rejected()
++        for (invalid in listOf("[0,0,11,1]", "[0,0,0,1]", "[-1,0,3,1]", "[0,0,1.2,1]", "[0,0,999999999999,1]")) {
++            writeProfile(include = invalid, ignored = "[]")
++            rejected()
++        }
++        for (invalid in listOf("[[0,0,10,1]]", "[[9,0,2,1]]", "[[0,1,5,1]]", "null",
++            List(33) { "[0,0,1,1]" }.joinToString(",", "[", "]"))) {
++            writeProfile(ignored = invalid)
++            rejected()
++        }
++        writeProfile()
++        val text = Files.readString(profile)
++        for (invalid in listOf(text + "{}", text.replaceFirst("{", """{"version":1,"""), text + " ".repeat(8192),
++            text.replaceFirst("{", """{"unk":0,"""), text.replace("10,", "9,"))) {
++            Files.writeString(profile, invalid)
++            rejected()
++        }
++        Files.writeString(profile, text)
++        image("expected.png", 1)
++        rejected()
++    }
 +
 +    @Test fun dispatchStaysOfflineEvenWithAnInvalidOption() {
 +        assertThat(isOfflineFlowCheck(arrayOf("harmonyos-calibrate", "--unknown"))).isTrue()
@@ -14209,10 +14434,10 @@ index 0000000..6f5cc51
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
 new file mode 100644
-index 0000000..b7a9615
+index 0000000..abf08b5
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsFlowCheckTest.kt
-@@ -0,0 +1,699 @@
+@@ -0,0 +1,704 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -14414,9 +14639,14 @@ index 0000000..b7a9615
 +        assertThat(screenshot["verification"]["state"].asText()).isEqualTo("unverified")
 +        for (command in listOf("setLocation: { latitude: 21, longitude: 11 }", "action: clearKeychain",
 +            "launchApp: { clearKeychain: true }", "travel: { points: ['1,2'] }", "setAirplaneMode: enabled",
-+            "toggleAirplaneMode", "setDarkMode: disabled", "toggleDarkMode", "assertDarkMode", "assertLightMode")) {
++            "toggleAirplaneMode", "setDarkMode: disabled", "toggleDarkMode")) {
 +            val file = flow("- $command")
 +            assertThat(codes(check(file, "blocked"))).containsExactly("UNSUPPORTED_COMMAND")
++        }
++        for (command in listOf("assertDarkMode", "assertLightMode")) {
++            assertThat(capabilities.single { it["name"].asText() == command }["implementation"].asText())
++                .isEqualTo("experimental")
++            check(flow("- $command"), "passed")
 +        }
 +        check(flow("- setLocation: { latitude: 42, longitude: 13, optional: true }"), "deferred")
 +    }
@@ -15651,10 +15881,10 @@ index 0000000..4dd886f
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
 new file mode 100644
-index 0000000..0c853bb
+index 0000000..70df961
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRecorderTest.kt
-@@ -0,0 +1,759 @@
+@@ -0,0 +1,835 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -15947,6 +16177,82 @@ index 0000000..0c853bb
 +            }
 +        }
 +    }
++
++    @Test
++    fun `a repeated control uses its uniquely identified container and survives reordering`() =
++        fixture { recorder, device, _ ->
++            fun show(vararg ids: String): JsonNode {
++                device.queryTree = {
++                    TreeNode(mutableMapOf("bundleName" to "org.example.recorder", "bounds" to "[0,0][80,120]"),
++                        ids.mapIndexed { index, id ->
++                            val y = index * 36
++                            TreeNode(mutableMapOf("resource-id" to id, "bounds" to "[0,$y][80,${y+34}]"),
++                                listOf(TreeNode(mutableMapOf("bounds" to "[5,${y+4}][65,${y+29}]",
++                                    "resource-id" to "order.open", "text" to "查看", "class" to "Button"))))
++                        })
++                }
++                return json(recorder.previewSnapshot())
++            }
++            val initial = show("orderA", "orderB")
++            assertThat(initial["scopedSelectorVersion"].asInt()).isEqualTo(1)
++            fun request(frame: JsonNode, parent: String = "0.1") = mapOf("snapshotId" to frame["snapshotId"],
++                "nodeId" to "0.1.0", "selectorSource" to "resource-id", "parentNodeId" to parent)
++            val reads = device.reads
++            val scoped = json(recorder.previewSelector(initial["snapshotId"].asText(), "0.1.0"))["scoped"]
++            assertThat(scoped.map { it["source"].asText() }).containsExactly("resource-id", "text")
++            assertThat(scoped.first()["parentNodeId"].asText()).isEqualTo("0.1")
++            assertThat(json(recorder.watchSelector(json(request(initial))))["status"].asText()).isEqualTo("UNIQUE")
++            assertThat(device.reads).isEqualTo(reads)
++            val moved = show("orderB", "orderA")["selectorHealth"]
++            assertThat(moved["status"].asText()).isEqualTo("UNIQUE")
++            assertThat(moved["moved"].asBoolean()).isTrue()
++            assertThat(show("orderA", "orderC")["selectorHealth"]["status"].asText()).isEqualTo("MISSING")
++            assertThat(show("orderB", "orderB")["selectorHealth"]["status"].asText()).isEqualTo("AMBIGUOUS")
++            for (type in listOf("assertVisible", "tapOn")) {
++                val frame = show("orderA", "orderB")
++                val action = json(request(frame) + ("type" to type))
++                val result = json(recorder.action(action))
++                val yaml = result["yaml"].asText()
++                for (field in listOf("childOf:", "orderB", "order.open")) assertThat(yaml).contains(field)
++                assertThat(yaml).doesNotContain("orderA")
++            }
++            assertThat(device.commands.count { it.take(3) == listOf("uitest", "uiInput", "click") }).isEqualTo(1)
++            for (id in listOf("ORDERa", "tmp.1700000000000", "Button(2)@0xabcdef", "42")) {
++                val frame = show("orderA", id)
++                assertThat(json(recorder.previewSelector(frame["snapshotId"].asText(), "0.1.0"))["scoped"].size()).isEqualTo(0)
++                assertThat(assertThrows<RecorderError> { recorder.action(json(request(frame) + ("type" to "tapOn"))) }.code)
++                    .isEqualTo("AMBIGUOUS_SELECTOR")
++            }
++            val forged = request(show("orderA", "orderB"), "0.0")
++            assertThrows<RecorderError> { recorder.action(json(forged + ("type" to "tapOn"))) }
++            val agent = json(recorder.snapshot())
++            assertThat(agent.has("scopedSelectorVersion")).isFalse()
++            assertThrows<RecorderError> { recorder.action(json(request(agent) + ("type" to "tapOn"))) }
++            assertThat(device.commands.count { it.take(3) == listOf("uitest", "uiInput", "click") }).isEqualTo(1)
++        }
++
++    @Test
++    fun `hidden duplicates and unbounded web hosts do not permit a scoped selector`() =
++        fixture { recorder, device, _ ->
++            for (mode in listOf("child", "parent", "web", "wrongApp")) {
++                val label = TreeNode(mutableMapOf("text" to "Open", "bounds" to "[4,4][45,20]"))
++                val group = TreeNode(mutableMapOf("resource-id" to "orderB", "bounds" to "[2,2][60,38]"),
++                    // Unbounded leaves are clipped by ViewHierarchy. An unbounded parent with a
++                    // visible child remains searchable even though the editor cannot highlight it.
++                    listOf(label) + if (mode == "child") listOf(TreeNode(mutableMapOf("text" to "OPEN"),
++                        listOf(TreeNode(mutableMapOf("bounds" to "[46,5][55,18]"))))) else emptyList())
++                device.queryTree = { TreeNode(mutableMapOf("bundleName" to "org.example.recorder",
++                    "bounds" to "[0,0][80,120]"), listOf(
++                    TreeNode(mutableMapOf("class" to if (mode == "web") "Web" else "Column",
++                        "bundleName" to if (mode == "wrongApp") "other.example" else "org.example.recorder"), listOf(group)),
++                    TreeNode(mutableMapOf("text" to "Open", "bounds" to "[4,50][45,70]",
++                        "resource-id" to if (mode == "parent") "pkg/orderB" else "other"))
++                )) }
++                val frame = json(recorder.previewSnapshot())
++                val preview = json(recorder.previewSelector(frame["snapshotId"].asText(), "0.0.0.0"))
++                assertThat(preview["scoped"].size()).isEqualTo(0)
++            }
++        }
 +
 +    @Test
 +    fun `node tap uses a literal unique selector and executes only once`() = fixture { recorder, device, _ ->
@@ -20359,10 +20665,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..f31de64
+index 0000000..8958803
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,881 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -20393,6 +20699,7 @@ index 0000000..f31de64
 +import maestro.harmonyos.driver.HarmonyOSIdQuery
 +import maestro.harmonyos.driver.simpleHarmonyId
 +import maestro.harmonyos.driver.HarmonyOSPolling
++import maestro.harmonyos.driver.HarmonyOSThemeProbe
 +import maestro.harmonyos.driver.HarmonyOSWebCheck
 +import maestro.harmonyos.driver.HdcHarmonyOSDevice
 +import maestro.harmonyos.driver.requireIdentifier
@@ -21107,7 +21414,13 @@ index 0000000..f31de64
 +    }
 +    override fun isAirplaneModeEnabled(): Boolean = unsupported("airplane mode detection")
 +    override fun setAirplaneMode(enabled: Boolean): Unit = unsupported("setAirplaneMode")
-+    override fun isDarkModeEnabled(): Boolean = unsupported("dark mode detection")
++    override fun isDarkModeEnabled(): Boolean {
++        requireOpen()
++        if (!config.themeProbe) throw UnsupportedOperationException(
++            "System theme assertions require the optional debug helper and ${HarmonyOSThemeProbe.SETTING}=true."
++        )
++        return query { HarmonyOSThemeProbe.read(config.commandTimeout, device::execute) }
++    }
 +    override fun setDarkMode(enabled: Boolean): Unit = unsupported("setDarkMode")
 +
 +    private fun input(vararg arguments: String) {
@@ -21454,10 +21767,10 @@ index 0000000..3632095
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
 new file mode 100644
-index 0000000..7f7bad2
+index 0000000..7a0af46
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,78 @@
 +package maestro.harmonyos.driver
 +
 +import java.time.Duration
@@ -21492,6 +21805,7 @@ index 0000000..7f7bad2
 +    val concurrentShard: Boolean = false,
 +    val idQuery: HarmonyOSIdQuery = HarmonyOSIdQuery.OFF,
 +    val adaptiveWait: Boolean = false,
++    val themeProbe: Boolean = false,
 +) {
 +    init {
 +        require((layoutRpcPort == null) == (layoutRpcDevice == null)) { "Set both layout RPC port and target device" }
@@ -22824,6 +23138,58 @@ index 0000000..91b14bb
 +        val leases = ConcurrentHashMap.newKeySet<String>()
 +    }
 +}
+diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSThemeProbe.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSThemeProbe.kt
+new file mode 100644
+index 0000000..859836e
+--- /dev/null
++++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSThemeProbe.kt
+@@ -0,0 +1,46 @@
++package maestro.harmonyos.driver
++
++import java.time.Duration
++import java.util.UUID
++
++/** Optional API 20+ test runner with no UI. It reads the system setting, not app resource colors. */
++object HarmonyOSThemeProbe {
++    const val BUNDLE = "org.harmonypanda.maestro.themeprobe"
++    const val SETTING = "MAESTRO_HARMONYOS_THEME_PROBE"
++    val metadataCommand: List<String> get() = listOf("bm", "dump", "-n", BUNDLE)
++
++    fun installed(output: String): Boolean {
++        val bundle = HarmonyOSBundleMetadata.parse(output, BUNDLE) ?: return false
++        val info = bundle.get("applicationInfo") ?: bundle.get("appInfo") ?: return false
++        return info.path("debug").takeIf { it.isBoolean }?.booleanValue() == true &&
++            info.path("appProvisionType").textValue() == "debug" &&
++            bundle.path("versionCode").let { it.isIntegralNumber && it.canConvertToInt() && it.intValue() == 1000000 } &&
++            bundle.path("hapModuleInfos").let { modules ->
++                modules.isArray && modules.any { it.path("moduleName").textValue() == "entry" }
++            }
++    }
++
++    internal fun read(budget: Duration, execute: (List<String>, Duration) -> String): Boolean {
++        val start = System.nanoTime()
++        check(installed(execute(metadataCommand, budget))) {
++            "Install the debug build of $BUNDLE on this device and verify its version."
++        }
++        val token = UUID.randomUUID().toString().replace("-", "")
++        val left = budget.minusNanos(System.nanoTime() - start)
++        check(left.toMillis() > 1000) { "Insufficient time for the system theme probe." }
++        val waitMs = minOf(5000L, left.toMillis() - 500)
++        val command = listOf("aa", "test", "-b", BUNDLE, "-m", "entry", "-s", "unittest", "ThemeRunner",
++            "-s", "nonce", token, "-w", waitMs.toString())
++        val lines = execute(command, left).lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
++        val prefix = "TestFinished-ResultMsg: MAESTRO_THEME_V1:$token:"
++        // Do not turn an unavailable service, a stale observation or a failed test into light mode.
++        check(lines.size == 3 && lines[0] == "TestFinished-ResultCode: 0" && lines[2] == "user test finished.") {
++            "Could not confirm the theme test result. Check API 20+, the debug runner and aa test output."
++        }
++        return when (lines[1]) {
++            prefix + "dark" -> true
++            prefix + "light" -> false
++            else -> error("The system theme reply was missing, stale or unsupported.")
++        }
++    }
++}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSWebHosts.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSWebHosts.kt
 new file mode 100644
 index 0000000..8a1c5ca
@@ -24035,10 +24401,10 @@ index 0000000..25a231f
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt
 new file mode 100644
-index 0000000..21ef95b
+index 0000000..c4873f9
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,96 @@
 +package maestro.harmonyos.driver
 +
 +import kotlinx.coroutines.asContextElement
@@ -24102,6 +24468,11 @@ index 0000000..21ef95b
 +    @Synchronized fun compared(result: TargetCheck) { targetCheck = result }
 +
 +    suspend fun <T> observe(block: suspend () -> T): T = withContext(current.asContextElement(this)) { block() }
++
++    fun visualRegion(pixels: Int, total: Int, profile: String) {
++        require(pixels in 1..total && profile.matches(Regex("[a-f0-9]{64}")))
++        record("visual=regions pixels=$pixels total=$total profile=$profile")
++    }
 +
 +    @Synchronized internal fun query() = ++queries
 +    @Synchronized internal fun input() = ++inputs
@@ -28356,10 +28727,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..8e96d3b
+index 0000000..b0fcafe
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1182 @@
+@@ -0,0 +1,1183 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -28919,6 +29290,7 @@ index 0000000..8e96d3b
 +        val device = Device()
 +        val driver = driver(device)
 +        driver.open()
++        assertThrows(UnsupportedOperationException::class.java) { driver.isDarkModeEnabled() }
 +        driver.setPermissions("org.example.demo", emptyMap())
 +        assertThrows(UnsupportedOperationException::class.java) { driver.setPermissions("org.example.demo", mapOf("all" to "allow")) }
 +        driver.hideKeyboard()
@@ -31477,6 +31849,64 @@ index 0000000..15d036b
 +        }
 +
 +        fun finishExternally() { finished = true; capturePids = emptySet() }
++    }
++}
+diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSThemeProbeTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSThemeProbeTest.kt
+new file mode 100644
+index 0000000..c28c22d
+--- /dev/null
++++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSThemeProbeTest.kt
+@@ -0,0 +1,52 @@
++package maestro.harmonyos.driver
++
++import java.time.Duration
++import org.junit.jupiter.api.Assertions.*
++import org.junit.jupiter.api.Test
++
++class HarmonyOSThemeProbeTest {
++    private val bundle = """{"name":"${HarmonyOSThemeProbe.BUNDLE}","versionCode":1000000,
++        "applicationInfo":{"debug":true,"appProvisionType":"debug"},
++        "hapModuleInfos":[{"moduleName":"entry"}]}"""
++
++    private fun read(transform: (String) -> String): Boolean {
++        var calls = 0
++        val budget = Duration.ofSeconds(9)
++        return HarmonyOSThemeProbe.read(budget) { args, left ->
++            if (++calls == 1) {
++                assertEquals(HarmonyOSThemeProbe.metadataCommand, args)
++                assertEquals(budget, left)
++                bundle
++            } else {
++                assertEquals(2, calls)
++                assertTrue(left <= budget)
++                val nonce = args[11]
++                assertTrue(nonce.matches(Regex("[a-f0-9]{32}")))
++                assertEquals(listOf("aa", "test", "-b", HarmonyOSThemeProbe.BUNDLE, "-m", "entry",
++                    "-s", "unittest", "ThemeRunner", "-s", "nonce", nonce, "-w", "5000"), args)
++                transform("TestFinished-ResultCode: 0\r\nTestFinished-ResultMsg: MAESTRO_THEME_V1:$nonce:light\r\nuser test finished.\r\n")
++            }
++        }
++    }
++
++    @Test fun `never infer light mode from missing ambiguous stale or failed replies`() {
++        assertFalse(read { it })
++        assertTrue(read { it.replace("light", "dark") })
++        for (mutation in listOf<(String) -> String>(
++            { "" }, { it + it }, { it.substringBefore("user test") }, { it.replace("Code: 0", "Code: 1") },
++            { it.replace("V1:", "V1:deadbeef") }, { it.replace("light", "unknown") }, { it + "failed" },
++        )) assertThrows(IllegalStateException::class.java) { read(mutation) }
++    }
++
++    @Test fun `wrong helper or exhausted shared budget never starts a test`() {
++        for (meta in listOf("{}", bundle.replace("themeprobe", "wrong"), bundle.replace("true", "false"),
++            bundle.replace("1000000", "0"), bundle.replace("entry", "noentry"), bundle + bundle, bundle)) {
++            assertThrows(IllegalStateException::class.java) {
++                HarmonyOSThemeProbe.read(Duration.ofMillis(if (meta == bundle) 50L else 10_000L)) { args, _ ->
++                    assertEquals("bm", args.first())
++                    meta
++                }
++            }
++        }
 +    }
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSWindowStateTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSWindowStateTest.kt
@@ -37591,7 +38021,7 @@ index 0000000..001faeb
 +    return count
 +}
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
-index 8cf7afb..77f0f2c 100644
+index 8cf7afb..60723d4 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 @@ -20,7 +20,10 @@
@@ -38149,7 +38579,7 @@ index 8cf7afb..77f0f2c 100644
                      "If you are using a variable, make sure it evaluates to a numeric value."
              )
  
-@@ -715,15 +941,8 @@ class Orchestra(
+@@ -715,15 +941,19 @@ class Orchestra(
                      "Create it at one of the searched locations above."
              )
  
@@ -38160,13 +38590,24 @@ index 8cf7afb..77f0f2c 100644
 -            .createTempFile("screenshot-${System.currentTimeMillis()}", ".png")
 -            .also { it.deleteOnExit() }
 -
++        val regionInput = try {
++            if (harmony && ScreenshotRegions.required()) ScreenshotRegions.load(expectedFile.toPath()) else null
++        } catch (e: Exception) {
++            throw MaestroException.AssertionFailure(
++                message = "Invalid screenshot comparison area: ${e.message}",
++                hierarchyRoot = maestro.viewHierarchy().root,
++                debugMessage = "Check the .regions.json file next to the reference PNG before rerunning.",
++            )
++        }
++        val regions = regionInput?.first
++        regions?.let { executingCommands.lastOrNull()?.transport?.visualRegion(it.comparedPixels, it.width * it.height, it.profileSha256) }
          val cropOn = command.cropOn
 -        if (cropOn != null) {
 +        val cropBounds = if (cropOn != null) {
              val elementResult = findElement(cropOn, optional = command.optional)
              val bounds = elementResult.element.bounds
              if (bounds.width <= 0 || bounds.height <= 0) {
-@@ -733,12 +952,14 @@ class Orchestra(
+@@ -733,31 +963,37 @@ class Orchestra(
                      debugMessage = "The assertScreenshot command with cropOn requires an element with positive dimensions. The found element has bounds: x=${bounds.x}, y=${bounds.y}, width=${bounds.width}, height=${bounds.height}."
                  )
              }
@@ -38184,9 +38625,11 @@ index 8cf7afb..77f0f2c 100644
 +            ImageIO.read(file)
 +        }
  
-         val expectedImage: BufferedImage = ImageIO.read(expectedFile) ?: throw MaestroException.AssertionFailure(
+-        val expectedImage: BufferedImage = ImageIO.read(expectedFile) ?: throw MaestroException.AssertionFailure(
++        val expectedImage: BufferedImage = (if (regionInput == null) ImageIO.read(expectedFile)
++            else ImageIO.read(regionInput.second.inputStream())) ?: throw MaestroException.AssertionFailure(
              message = "Failed to read image file: ${expectedFile.absolutePath}. Unsupported image format or file could not be read.",
-@@ -746,18 +967,21 @@ class Orchestra(
+             hierarchyRoot = maestro.viewHierarchy().root,
              debugMessage = "The assertScreenshot command requires a valid image file. Supported formats include PNG, JPEG, GIF, BMP, TIFF, and WBMP. The file at ${expectedFile.absolutePath} could not be read."
          )
  
@@ -38199,8 +38642,8 @@ index 8cf7afb..77f0f2c 100644
 -            "${BundleLayout.SCREENSHOT_DIFF_DIR}/${diffFile.name} in this run's artifacts (${diffFile.absolutePath})"
 +        val diffLocation: String?
 +        val result = if (harmony) {
-+            val comparison = ScreenshotMatch.evaluate(expectedImage, actualImage, thresholdPercentage)
-+            diffLocation = artifactsGenerator.captureFailedComparison(expectedImage, actualImage, comparison)?.absolutePath
++            val comparison = ScreenshotMatch.evaluate(expectedImage, actualImage, thresholdPercentage, regions = regions)
++            diffLocation = artifactsGenerator.captureFailedComparison(expectedImage, actualImage, comparison, regions)?.absolutePath
 +            comparison
          } else {
 -            diffFile.absolutePath
@@ -38217,7 +38660,7 @@ index 8cf7afb..77f0f2c 100644
              is ScreenshotMatch.Result.Match -> return false // Screenshots are non-interactive
              is ScreenshotMatch.Result.SizeMismatch -> throw MaestroException.AssertionFailure(
                  message = "Screenshot size mismatch: ${command.description()} - expected ${result.expectedWidth}x${result.expectedHeight}, actual ${result.actualWidth}x${result.actualHeight}. Screenshots must have the same dimensions to compare.",
-@@ -767,7 +991,11 @@ class Orchestra(
+@@ -767,7 +1003,11 @@ class Orchestra(
              is ScreenshotMatch.Result.Mismatch -> throw MaestroException.AssertionFailure(
                  message = "Comparison error: ${command.description()} - threshold not met, current: ${result.matchPercent}%",
                  hierarchyRoot = maestro.viewHierarchy().root,
@@ -38230,7 +38673,7 @@ index 8cf7afb..77f0f2c 100644
              )
          }
      }
-@@ -829,9 +1057,10 @@ class Orchestra(
+@@ -829,9 +1069,10 @@ class Orchestra(
  
      private suspend fun clearAppStateCommand(command: ClearStateCommand): Boolean {
          maestro.clearAppState(command.appId)
@@ -38244,7 +38687,7 @@ index 8cf7afb..77f0f2c 100644
  
          return true
      }
-@@ -864,7 +1093,7 @@ class Orchestra(
+@@ -864,7 +1105,7 @@ class Orchestra(
          do {
              yield()
              try {
@@ -38253,7 +38696,7 @@ index 8cf7afb..77f0f2c 100644
                  val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
  
                  logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
-@@ -953,7 +1182,7 @@ class Orchestra(
+@@ -953,7 +1194,7 @@ class Orchestra(
      }
  
      private suspend fun repeatCommand(command: RepeatCommand, maestroCommand: MaestroCommand, config: MaestroConfig?): Boolean {
@@ -38262,7 +38705,7 @@ index 8cf7afb..77f0f2c 100644
  
          var counter = 0
          var metadata = getMetadata(maestroCommand)
-@@ -993,30 +1222,62 @@ class Orchestra(
+@@ -993,30 +1234,62 @@ class Orchestra(
      }
  
      private suspend fun retryCommand(command: RetryCommand, config: MaestroConfig?): Boolean {
@@ -38342,7 +38785,7 @@ index 8cf7afb..77f0f2c 100644
      }
  
      private fun updateMetadata(rawCommand: MaestroCommand, metadata: CommandMetadata) {
-@@ -1047,8 +1308,52 @@ class Orchestra(
+@@ -1047,8 +1320,52 @@ class Orchestra(
      ) {
          val finishedAt = System.currentTimeMillis()
          val startedAt = commandStartTimes.remove(sequenceNumber) ?: finishedAt
@@ -38397,7 +38840,7 @@ index 8cf7afb..77f0f2c 100644
          }
      }
  
-@@ -1078,6 +1383,8 @@ class Orchestra(
+@@ -1078,6 +1395,8 @@ class Orchestra(
          condition: Condition?,
          commandOptional: Boolean,
          timeoutMs: Long? = null,
@@ -38406,7 +38849,7 @@ index 8cf7afb..77f0f2c 100644
      ): Boolean {
          if (condition == null) {
              return true
-@@ -1090,48 +1397,36 @@ class Orchestra(
+@@ -1090,48 +1409,36 @@ class Orchestra(
          }
  
          condition.scriptCondition?.let { value ->
@@ -38472,7 +38915,7 @@ index 8cf7afb..77f0f2c 100644
                      )
                      // Element is still visible
                      null
-@@ -1140,6 +1435,8 @@ class Orchestra(
+@@ -1140,6 +1447,8 @@ class Orchestra(
                      true
                  }
              }
@@ -38481,7 +38924,7 @@ index 8cf7afb..77f0f2c 100644
  
              if (disappeared != true) {
                  return false
-@@ -1149,7 +1446,10 @@ class Orchestra(
+@@ -1149,7 +1458,10 @@ class Orchestra(
          return true
      }
  
@@ -38493,7 +38936,7 @@ index 8cf7afb..77f0f2c 100644
          jsEngine.enterScope()
          subflowDepth++
  
-@@ -1157,20 +1457,15 @@ class Orchestra(
+@@ -1157,20 +1469,15 @@ class Orchestra(
              commands
                  .mapIndexed { index, command ->
                      yield()
@@ -38517,7 +38960,7 @@ index 8cf7afb..77f0f2c 100644
                                  .also {
                                      dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                                      onCommandComplete(index, command)
-@@ -1201,6 +1496,7 @@ class Orchestra(
+@@ -1201,6 +1508,7 @@ class Orchestra(
                      } catch (e: DeviceConnectionException) {
                          throw e
                      } catch (e: Throwable) {
@@ -38525,7 +38968,7 @@ index 8cf7afb..77f0f2c 100644
                          dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                          when (onCommandFailed(index, command, e)) {
                              ErrorResolution.FAIL -> throw e
-@@ -1210,6 +1506,7 @@ class Orchestra(
+@@ -1210,6 +1518,7 @@ class Orchestra(
                              }
                          }
                      }
@@ -38533,7 +38976,7 @@ index 8cf7afb..77f0f2c 100644
                  }
                  .any { it }
          } finally {
-@@ -1234,7 +1531,7 @@ class Orchestra(
+@@ -1234,7 +1543,7 @@ class Orchestra(
              val onCompleteSuccess: Boolean
              try {
                  val onStartSuccess = subflowConfig?.onFlowStart?.commands?.let {
@@ -38542,7 +38985,7 @@ index 8cf7afb..77f0f2c 100644
                  } ?: true
  
                  if (onStartSuccess) {
-@@ -1247,7 +1544,7 @@ class Orchestra(
+@@ -1247,7 +1556,7 @@ class Orchestra(
              } finally {
                  onCompleteSuccess = if (currentCoroutineContext().isActive) {
                      subflowConfig?.onFlowComplete?.commands?.let {
@@ -38551,7 +38994,7 @@ index 8cf7afb..77f0f2c 100644
                      } ?: true
                  } else {
                      true
-@@ -1342,9 +1639,12 @@ class Orchestra(
+@@ -1342,9 +1651,12 @@ class Orchestra(
              maestro.clearAppState(command.appId)
          }
  
@@ -38567,7 +39010,7 @@ index 8cf7afb..77f0f2c 100644
  
          maestro.launchApp(
              appId = command.appId,
-@@ -1392,39 +1692,44 @@ class Orchestra(
+@@ -1392,39 +1704,44 @@ class Orchestra(
          command: TapOnElementCommand,
          retryIfNoChange: Boolean,
          waitUntilVisible: Boolean,
@@ -38575,6 +39018,7 @@ index 8cf7afb..77f0f2c 100644
          config: MaestroConfig?,
 -    ): Boolean {
 -        val result = findElement(command.selector, optional = command.optional)
+-
 +    ): Boolean = maestro.withCssTapScope(command.selector.css) {
 +        val selector = command.selector
 +        val ordinary = maestro.driver is HarmonyOSDriver && beforeCommand == null &&
@@ -38591,24 +39035,6 @@ index 8cf7afb..77f0f2c 100644
 +        } else null
 +        val result = findElement(selector, optional = command.optional)
 +        val prior = earlier?.takeIf { filter?.invoke(result.hierarchy.aggregate())?.singleOrNull() === result.element.treeNode }
- 
-+        maestro.tap(
-+            element = result.element,
-+            initialHierarchy = result.hierarchy,
-+            retryIfNoChange = retryIfNoChange,
-+            waitUntilVisible = waitUntilVisible,
-+            longPress = command.longPress ?: false,
-+            appId = evaluatedAppId(config),
-+            tapRepeat = command.repeat,
-+            waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
-+            cssSelector = command.selector.css,
-+            relativeTapPoint = command.relativePoint?.let { calculateElementRelativePoint(result.element, it) },
-+            previousHierarchy = prior,
-+            onHarmonySettled = if (ordinary) { stable ->
-+                val frame = executingCommands.last()
-+                lookupSample = LookupSample(stable, frame.context, firstAfterTap = frame.transport?.takeFirstLayout())
-+            } else null,
-+        )
  
 -        // Handle element-relative tap if specified
 -        val relativePoint = command.relativePoint
@@ -38636,13 +39062,30 @@ index 8cf7afb..77f0f2c 100644
 -                waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
 -            )
 -        }
--
++        maestro.tap(
++            element = result.element,
++            initialHierarchy = result.hierarchy,
++            retryIfNoChange = retryIfNoChange,
++            waitUntilVisible = waitUntilVisible,
++            longPress = command.longPress ?: false,
++            appId = evaluatedAppId(config),
++            tapRepeat = command.repeat,
++            waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
++            cssSelector = command.selector.css,
++            relativeTapPoint = command.relativePoint?.let { calculateElementRelativePoint(result.element, it) },
++            previousHierarchy = prior,
++            onHarmonySettled = if (ordinary) { stable ->
++                val frame = executingCommands.last()
++                lookupSample = LookupSample(stable, frame.context, firstAfterTap = frame.transport?.takeFirstLayout())
++            } else null,
++        )
+ 
 -        return true
 +        true
      }
  
      private suspend fun tapOnPoint(
-@@ -1487,6 +1792,18 @@ class Orchestra(
+@@ -1487,6 +1804,18 @@ class Orchestra(
          selector: ElementSelector,
          optional: Boolean,
          timeoutMs: Long? = null,
@@ -38661,7 +39104,7 @@ index 8cf7afb..77f0f2c 100644
      ): FindElementResult {
          val timeout =
              timeoutMs ?: adjustedToLatestInteraction(
-@@ -1501,8 +1818,7 @@ class Orchestra(
+@@ -1501,8 +1830,7 @@ class Orchestra(
              var fullHierarchy = ViewHierarchy(TreeNode())
              val found = MaestroTimer.withTimeoutSuspend(timeout) {
                  fullHierarchy = maestro.viewHierarchy()
@@ -38671,7 +39114,7 @@ index 8cf7afb..77f0f2c 100644
              }
              if (found == null) {
                  // Both "parent never matched" and "parent matched but child isn't in it" leave `found`
-@@ -1540,7 +1856,7 @@ class Orchestra(
+@@ -1540,7 +1868,7 @@ class Orchestra(
                      debugMessage = childOfDebugMessage
                  )
              }
@@ -38680,7 +39123,7 @@ index 8cf7afb..77f0f2c 100644
          }
  
  
-@@ -1557,7 +1873,7 @@ class Orchestra(
+@@ -1557,7 +1885,7 @@ class Orchestra(
              filter = filterFunc
          ) ?: throw MaestroException.ElementNotFound(
              "Element not found: $description",
@@ -38689,7 +39132,7 @@ index 8cf7afb..77f0f2c 100644
              debugMessage = exceptionDebugMessage
          )
      }
-@@ -1610,6 +1926,19 @@ class Orchestra(
+@@ -1610,6 +1938,19 @@ class Orchestra(
          return listOfNotNull(whatFailed, elsewhere).joinToString(" ") + "\n\nPossible causes:\n" + causes
      }
  
@@ -38709,7 +39152,7 @@ index 8cf7afb..77f0f2c 100644
      private fun resolveParentHierarchy(
          selector: ElementSelector?,
          hierarchy: ViewHierarchy,
-@@ -1628,7 +1957,7 @@ class Orchestra(
+@@ -1628,7 +1969,7 @@ class Orchestra(
          val onDeviceQueries = Filters.OnDeviceQueries(maestro)
          val built = buildFilter(selector, onDeviceQueries)
          return built.copy(
@@ -38718,7 +39161,7 @@ index 8cf7afb..77f0f2c 100644
          )
      }
  
-@@ -1839,10 +2168,17 @@ class Orchestra(
+@@ -1839,10 +2180,17 @@ class Orchestra(
          return true
      }
  
@@ -38740,7 +39183,7 @@ index 8cf7afb..77f0f2c 100644
  
      private suspend fun copyTextFromCommand(command: CopyTextFromCommand): Boolean {
          val result = findElement(command.selector, optional = command.optional)
-@@ -1888,7 +2224,8 @@ class Orchestra(
+@@ -1888,7 +2236,8 @@ class Orchestra(
              executeCommands(
                  commands = it,
                  config = config,
@@ -38751,10 +39194,10 @@ index 8cf7afb..77f0f2c 100644
          }
      }
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotMatch.kt b/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotMatch.kt
-index c056384..5f045ae 100644
+index c056384..79bce25 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotMatch.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotMatch.kt
-@@ -6,6 +6,36 @@ import java.io.File
+@@ -6,6 +6,37 @@ import java.io.File
  import kotlin.math.pow
  import kotlin.math.sqrt
  
@@ -38771,12 +39214,13 @@ index c056384..5f045ae 100644
 +    actual: BufferedImage,
 +    threshold: Double,
 +    includeMask: Boolean = false,
++    regions: ScreenshotRegions? = null,
 +): ScreenshotMeasurement {
 +    require(threshold in 0.0..100.0)
 +    require(expected.width == actual.width && expected.height == actual.height)
 +    val mask = if (includeMask) BufferedImage(expected.width, expected.height, BufferedImage.TYPE_BYTE_BINARY) else null
 +    var count = 0L
-+    val result = ScreenshotMatch.evaluate(expected, actual, threshold) { x, y ->
++    val result = ScreenshotMatch.evaluate(expected, actual, threshold, regions = regions) { x, y ->
 +        count++
 +        mask?.raster?.setSample(x, y, 0, 1)
 +    }
@@ -38791,7 +39235,7 @@ index c056384..5f045ae 100644
  /**
   * Single source of truth for screenshot comparison: owns both the
   * pass/fail decision *and* the "current %" that gets reported back to the
-@@ -42,6 +72,27 @@ internal object ScreenshotMatch {
+@@ -42,6 +73,28 @@ internal object ScreenshotMatch {
          thresholdPercentage: Double,
          diffFile: File,
          pixelToleranceLevel: Double = DEFAULT_PIXEL_TOLERANCE,
@@ -38815,11 +39259,12 @@ index c056384..5f045ae 100644
 +        actual: BufferedImage,
 +        thresholdPercentage: Double,
 +        pixelToleranceLevel: Double = DEFAULT_PIXEL_TOLERANCE,
++        regions: ScreenshotRegions? = null,
 +        onDifference: ((Int, Int) -> Unit)? = null,
      ): Result {
          if (expected.width != actual.width || expected.height != actual.height) {
              return Result.SizeMismatch(
-@@ -52,22 +103,8 @@ internal object ScreenshotMatch {
+@@ -52,22 +105,8 @@ internal object ScreenshotMatch {
              )
          }
  
@@ -38839,28 +39284,33 @@ index c056384..5f045ae 100644
 -        }.compareImages()
 -
 -        return Result.Mismatch(matchPct)
-+        val matchPct = matchPercentage(expected, actual, pixelToleranceLevel, onDifference)
++        val matchPct = matchPercentage(expected, actual, pixelToleranceLevel, regions, onDifference)
 +        return if (matchPct >= thresholdPercentage) Result.Match(matchPct) else Result.Mismatch(matchPct)
      }
  
      /**
-@@ -79,6 +116,7 @@ internal object ScreenshotMatch {
+@@ -79,6 +118,8 @@ internal object ScreenshotMatch {
          expected: BufferedImage,
          actual: BufferedImage,
          pixelToleranceLevel: Double = DEFAULT_PIXEL_TOLERANCE,
++        regions: ScreenshotRegions? = null,
 +        onDifference: ((Int, Int) -> Unit)? = null,
      ): Double {
          require(expected.width == actual.width && expected.height == actual.height) {
              "matchPercentage requires images of the same size: " +
-@@ -90,24 +128,44 @@ internal object ScreenshotMatch {
-         val totalPixels = width.toLong() * height.toLong()
+@@ -87,27 +128,50 @@ internal object ScreenshotMatch {
+         }
+         val width = expected.width
+         val height = expected.height
+-        val totalPixels = width.toLong() * height.toLong()
++        val totalPixels = regions?.comparedPixels?.toLong() ?: (width.toLong() * height.toLong())
          if (totalPixels == 0L) return 100.0
  
 -        val differenceConstant = (pixelToleranceLevel * sqrt(255.0 * 255.0 * 3)).pow(2)
          var differing = 0L
 -        for (y in 0 until height) {
 -            for (x in 0 until width) {
-+        forEachDifference(expected, actual, pixelToleranceLevel) { x, y ->
++        forEachDifference(expected, actual, pixelToleranceLevel, regions) { x, y ->
 +            differing++
 +            onDifference?.invoke(x, y)
 +        }
@@ -38868,10 +39318,10 @@ index c056384..5f045ae 100644
 +    }
 +
 +    /** White marks exactly the pixels counted against the threshold, even a single isolated change. */
-+    fun differenceMask(expected: BufferedImage, actual: BufferedImage): BufferedImage {
++    fun differenceMask(expected: BufferedImage, actual: BufferedImage, regions: ScreenshotRegions? = null): BufferedImage {
 +        require(expected.width == actual.width && expected.height == actual.height)
 +        val mask = BufferedImage(expected.width, expected.height, BufferedImage.TYPE_BYTE_BINARY)
-+        forEachDifference(expected, actual, DEFAULT_PIXEL_TOLERANCE) { x, y -> mask.raster.setSample(x, y, 0, 1) }
++        forEachDifference(expected, actual, DEFAULT_PIXEL_TOLERANCE, regions) { x, y -> mask.raster.setSample(x, y, 0, 1) }
 +        return mask
 +    }
 +
@@ -38879,11 +39329,14 @@ index c056384..5f045ae 100644
 +        expected: BufferedImage,
 +        actual: BufferedImage,
 +        pixelToleranceLevel: Double,
++        regions: ScreenshotRegions?,
 +        differing: (Int, Int) -> Unit,
 +    ) {
++        require(regions == null || regions.width == expected.width && regions.height == expected.height)
 +        val differenceConstant = (pixelToleranceLevel * sqrt(255.0 * 255.0 * 3)).pow(2)
 +        for (y in 0 until expected.height) {
 +            for (x in 0 until expected.width) {
++                if (regions != null && !regions.includes(x, y)) continue
                  val e = expected.getRGB(x, y)
                  val a = actual.getRGB(x, y)
                  if (e == a) continue
@@ -38924,6 +39377,114 @@ index 0000000..8b4eb4d
 +@JvmSynthetic
 +fun validateCommandOutputPath(path: String, commandName: String) =
 +    ArtifactCollector.validateCommandPath(path, commandName)
+diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotRegions.kt b/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotRegions.kt
+new file mode 100644
+index 0000000..880d08a
+--- /dev/null
++++ b/maestro-orchestra/src/main/java/maestro/orchestra/ScreenshotRegions.kt
+@@ -0,0 +1,102 @@
++package maestro.orchestra
++
++import com.fasterxml.jackson.core.JsonParser
++import com.fasterxml.jackson.databind.DeserializationFeature
++import com.fasterxml.jackson.databind.JsonNode
++import com.fasterxml.jackson.databind.ObjectMapper
++import java.nio.ByteBuffer
++import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
++import java.nio.file.Path
++import java.security.MessageDigest
++import java.util.BitSet
++import java.util.HexFormat
++
++/** Coordinates are local to the reference PNG, after any cropOn. A bit can only count once. */
++class ScreenshotRegions private constructor(
++    val width: Int,
++    val height: Int,
++    val profileSha256: String,
++    private val included: BitSet,
++) {
++    val comparedPixels = included.cardinality()
++    internal fun includes(x: Int, y: Int): Boolean = included[y * width + x]
++
++    companion object {
++        const val SUFFIX = ".regions.json"
++        private val mapper = ObjectMapper()
++            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
++            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
++        private val fields = setOf("version", "imageSha256", "width", "height", "include", "ignore")
++
++        fun required(value: String? = System.getenv("MAESTRO_HARMONYOS_VISUAL_REGIONS")): Boolean =
++            when (value?.trim()?.lowercase()) {
++                null, "", "off" -> false
++                "required" -> true
++                else -> throw IllegalArgumentException("MAESTRO_HARMONYOS_VISUAL_REGIONS must be off or required.")
++            }
++
++        private fun read(path: Path, limit: Int): ByteArray {
++            require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Missing regular file: ${path.fileName}" }
++            val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
++            require(bytes.size in 1..limit) { "File outside size limit: ${path.fileName}" }
++            return bytes
++        }
++
++        private fun digest(bytes: ByteArray) =
++            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
++
++        // Keep the winning baseline bytes and the region definition bound to each other. Never
++        // open a different version of the PNG for the actual comparison after validating it.
++        fun load(reference: Path): Pair<ScreenshotRegions, ByteArray> {
++            val profile = read(reference.resolveSibling(reference.fileName.toString() + SUFFIX), 8192)
++            val data = try {
++                mapper.readTree(profile)
++            } catch (_: java.io.IOException) {
++                throw IllegalArgumentException("Invalid screenshot region JSON.")
++            }
++            require(data.isObject && data.fieldNames().asSequence().toSet() == fields &&
++                data["version"].isInt && data["version"].intValue() == 1) { "Invalid screenshot region fields or version." }
++            val w = integer(data["width"])
++            val h = integer(data["height"])
++            require(w in 1..16384 && h in 1..16384 && w.toLong() * h <= 16_777_216L) { "Image outside pixel limit." }
++            val mask = BitSet(w * h)
++            val box = rect(data["include"])
++            require(box.right <= w && box.bottom <= h) { "Comparison area extends outside the reference." }
++            fun paint(r: Rect, value: Boolean) {
++                for (y in r.y until r.bottom) mask.set(y * w + r.x, y * w + r.right, value)
++            }
++            paint(box, true)
++            val ignore = data["ignore"]
++            require(ignore.isArray && ignore.size() <= 32) { "Expected up to 32 ignored rectangles." }
++            for (element in ignore) {
++                val r = rect(element)
++                require(r.x >= box.x && r.y >= box.y && r.right <= box.right && r.bottom <= box.bottom) {
++                    "Ignored rectangle extends outside the comparison area."
++                }
++                paint(r, false)
++            }
++            require(!mask.isEmpty) { "No pixels left to compare." }
++            val png = read(reference, 32 * 1024 * 1024)
++            val header = ByteBuffer.wrap(png)
++            require(png.size >= 33 && header.long == 0x89504e470d0a1a0aUL.toLong() && header.int == 13 &&
++                header.int == 0x49484452 && header.int == w && header.int == h &&
++                (header.get().toInt() != 16 || w * h <= 8_388_608) && digest(png) == data["imageSha256"].textValue()) {
++                "Region definition does not match the reference PNG size or SHA-256."
++            }
++            return ScreenshotRegions(w, h, digest(profile), mask) to png
++        }
++
++        private data class Rect(val x: Int, val y: Int, val right: Int, val bottom: Int)
++        private fun integer(n: JsonNode): Int {
++            require(n.isInt && n.intValue() in 0..16384) { "Expected integer pixel coordinates." }
++            return n.intValue()
++        }
++        private fun rect(n: JsonNode): Rect {
++            require(n.isArray && n.size() == 4) { "Expected [x,y,width,height]." }
++            val (x, y, w, h) = n.map(::integer)
++            require(w > 0 && h > 0) { "Rectangle has no area." }
++            return Rect(x, y, x + w, y + h)
++        }
++    }
++}
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/validation/AppValidator.kt b/maestro-orchestra/src/main/java/maestro/orchestra/validation/AppValidator.kt
 index d02ae86..7cca459 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/validation/AppValidator.kt
@@ -39686,14 +40247,15 @@ index 8001308..7e83c51 100644
      /** Collection kinds folded to one folder entry with a member count; everything else 1:1. */
      fun manifest(): ArtifactManifest {
 diff --git a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
-index 821f3b4..a793c47 100644
+index 821f3b4..99e98b5 100644
 --- a/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
 +++ b/maestro-orchestra/src/main/kotlin/maestro/orchestra/debug/ArtifactsGenerator.kt
-@@ -14,13 +14,17 @@ import maestro.orchestra.ArtifactKind
+@@ -14,13 +14,18 @@ import maestro.orchestra.ArtifactKind
  import maestro.orchestra.ArtifactManifest
  import maestro.orchestra.MaestroCommand
  import maestro.orchestra.Orchestra
 +import maestro.orchestra.ScreenshotMatch
++import maestro.orchestra.ScreenshotRegions
 +import maestro.utils.TempFileHandler
  import okio.Buffer
  import okio.sink
@@ -39707,7 +40269,7 @@ index 821f3b4..a793c47 100644
  
  /**
   * Internal listener Orchestra always installs. Populates [FlowDebugOutput]
-@@ -49,6 +53,7 @@ internal class ArtifactsGenerator(
+@@ -49,6 +54,7 @@ internal class ArtifactsGenerator(
      private val maestro: Maestro,
      private val captureFullArtifacts: Boolean = false,
      private val onStepScreenshotCaptured: (sequenceNumber: Int, relativePath: String) -> Unit = { _, _ -> },
@@ -39715,7 +40277,7 @@ index 821f3b4..a793c47 100644
  ) : OrchestraListener {
  
      val debugOutput = FlowDebugOutput()
-@@ -62,6 +67,8 @@ internal class ArtifactsGenerator(
+@@ -62,6 +68,8 @@ internal class ArtifactsGenerator(
      private var fullRunRecordingFile: File? = null
      private var capturer: DeviceArtifactCapturer? = null
      private var flowStartMs: Long = 0L
@@ -39724,7 +40286,7 @@ index 821f3b4..a793c47 100644
  
      /**
       * The app crash/ANR reports are collected for. [Orchestra] sets it from the flow's `appId` once
-@@ -71,6 +78,8 @@ internal class ArtifactsGenerator(
+@@ -71,6 +79,8 @@ internal class ArtifactsGenerator(
  
      /** The app's crash report, when [Orchestra] found one for this flow. Saved into the bundle at [onFlowEnd]. */
      internal var appCrashReport: AppCrashReport? = null
@@ -39733,7 +40295,7 @@ index 821f3b4..a793c47 100644
  
      /**
       * Artifacts are emitted synchronously by the currently-executing leaf
-@@ -107,7 +116,11 @@ internal class ArtifactsGenerator(
+@@ -107,7 +117,11 @@ internal class ArtifactsGenerator(
          currentCommandMetadata = metadata
  
          // Pre-command shot: the screen the step is about to act on.
@@ -39746,7 +40308,7 @@ index 821f3b4..a793c47 100644
      }
  
      /**
-@@ -122,6 +135,18 @@ internal class ArtifactsGenerator(
+@@ -122,6 +136,18 @@ internal class ArtifactsGenerator(
          )
      }
  
@@ -39765,12 +40327,14 @@ index 821f3b4..a793c47 100644
      /**
       * The running assertScreenshot's diff, named from the step like its screenshot and hierarchy, so
       * two failing assertions never share a file. Null when no bundle is produced.
-@@ -137,6 +162,32 @@ internal class ArtifactsGenerator(
+@@ -137,6 +163,34 @@ internal class ArtifactsGenerator(
          )
      }
  
 +    /** Archive the decoded comparison inputs, never a second device capture or a reread of the baseline. */
-+    fun captureFailedComparison(expected: BufferedImage, actual: BufferedImage, result: ScreenshotMatch.Result): File? {
++    fun captureFailedComparison(
++        expected: BufferedImage, actual: BufferedImage, result: ScreenshotMatch.Result, regions: ScreenshotRegions? = null,
++    ): File? {
 +        if (result is ScreenshotMatch.Result.Match) return null
 +        val collector = collector ?: return null
 +        val meta = currentCommandMetadata ?: return null
@@ -39791,14 +40355,14 @@ index 821f3b4..a793c47 100644
 +        save("expected") { expected }
 +        save("actual") { actual }
 +        return if (result is ScreenshotMatch.Result.Mismatch) {
-+            save("diff") { ScreenshotMatch.differenceMask(expected, actual) }
++            save("diff") { ScreenshotMatch.differenceMask(expected, actual, regions) }
 +        } else null
 +    }
 +
      override fun onCommandFinished(
          cmd: MaestroCommand,
          outcome: CommandOutcome,
-@@ -156,6 +207,15 @@ internal class ArtifactsGenerator(
+@@ -156,6 +210,15 @@ internal class ArtifactsGenerator(
              }
          }
          if (artifactsDir == null || outcome is CommandOutcome.Skipped) return
@@ -39814,7 +40378,7 @@ index 821f3b4..a793c47 100644
          // Passing steps keep their pre-command shot from onCommandStart; nothing to do at finish.
          if (outcome !is CommandOutcome.Failed && outcome !is CommandOutcome.Warned) return
          // Non-visible leaves (defineVariables/applyConfiguration) and empty commands have no screen.
-@@ -235,10 +295,11 @@ internal class ArtifactsGenerator(
+@@ -235,10 +298,11 @@ internal class ArtifactsGenerator(
          if (artifactsDir != null && collector != null) {
              // Device logs + crash/ANR land under logs/ and are adopted flow-level
              // (no owning command) so they appear in the manifest like any artifact.
@@ -39827,7 +40391,7 @@ index 821f3b4..a793c47 100644
              artifactManifest = collector.manifest()
              try {
                  TestOutputWriter.saveManifest(artifactsDir, artifactManifest)
-@@ -262,11 +323,15 @@ internal class ArtifactsGenerator(
+@@ -262,11 +326,15 @@ internal class ArtifactsGenerator(
          adopt(kind, "${BundleLayout.LOGS_DIR}/${captured.file.name}", ArtifactFormat.TXT, metadata)
      }
  
@@ -39846,7 +40410,7 @@ index 821f3b4..a793c47 100644
          } catch (e: Exception) {
              logger.warn("Failed to save the crash report under $artifactsDir", e)
          }
-@@ -293,10 +358,20 @@ internal class ArtifactsGenerator(
+@@ -293,10 +361,20 @@ internal class ArtifactsGenerator(
          onStepScreenshotCaptured(metadata.sequenceNumber, relativePath)
      }
  
@@ -39869,7 +40433,7 @@ index 821f3b4..a793c47 100644
          )
  
      /** Flow-end shot of the resting screen — flow-level (owns no step). */
-@@ -308,12 +383,13 @@ internal class ArtifactsGenerator(
+@@ -308,12 +386,13 @@ internal class ArtifactsGenerator(
       * Captures [relativePath] (via a sibling temp moved into place on success, so a failed recapture
       * never destroys a frame already there), returning the bundle-relative path or null on failure.
       */

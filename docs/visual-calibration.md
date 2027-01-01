@@ -54,6 +54,35 @@
 
 **退出码 0 表示分析完成。** 自动化程序还应检查 `protocol = maestro.harmonyos.calibration`、`schemaVersion = 1` 和 `currentSeparates`。参数、路径、图片或尺寸错误返回 2，不产生部分成功的报告。遇到其他退出码或旧版 CLI 无法识别命令时，请停止使用这份结果。
 
+## 只比较图标
+
+新版源码构建的 CLI 可以在 `cropOn` 裁剪后再指定像素范围。这里用同一台 API 22 模拟器上采集的 3 张 314 × 181 PNG 复算。可从仓库根目录直接执行下面的命令。
+
+```powershell
+$dir = 'examples/visual-regression/regions'
+& $cli --platform harmonyos harmonyos-calibrate --root $dir `
+  --baseline approved.png --normal unchanged.png --changed changed.png `
+  --regions --diffs --threshold 99
+```
+
+| [基准图](../examples/visual-regression/regions/approved.png) | [正常样本](../examples/visual-regression/regions/unchanged.png) | [切换页签](../examples/visual-regression/regions/changed.png) |
+|---|---|---|
+| ![选中的组件页签](../examples/visual-regression/regions/approved.png) | ![再次读取同一个页签](../examples/visual-regression/regions/unchanged.png) | ![失去选中状态的页签](../examples/visual-regression/regions/changed.png) |
+| 比较 7,600 像素 | 0 个差异，匹配 100% | 3,482 个差异，匹配 54.18% |
+
+[区域文件](../examples/visual-regression/regions/approved.png.regions.json)的坐标以裁剪图左上角为原点，单位为像素。`include` 选择宽 95、高 144 的矩形，`ignore` 去掉下方高 64 的文字区域。剩下 95 × 80 像素作为分母。被排除的像素不参与分子或分母，也不点亮差异图。换设备或改变裁剪范围后需要重新选区。
+
+给自己的基准图生成同样的区域文件时，使用仓库内的 Node 脚本。以下命令假设当前目录有一张尚未配置区域的 `approved.png`。
+
+```powershell
+node scripts/visual-regions.mjs --image approved.png --include 110,20,95,144 --ignore 110,100,95,64
+```
+
+- 每个矩形按 `x,y,宽,高` 填写。省略 `--include` 时选取整张图，`--ignore` 最多 32 个，排除区域必须在选区内。选区不可为空。
+- 脚本创建 `approved.png.regions.json`，保留基准图片的 SHA-256。它不会覆盖已有文件。变更基准后请重新审阅选区。提交用例时把 PNG 和区域文件一并提交。
+- `--regions` 仅用于本次离线校准。执行 `harmonyos-check` 或 `test` 前，设置 `$env:MAESTRO_HARMONYOS_VISUAL_REGIONS = 'required'`。这会要求这次运行里每个 `assertScreenshot` 的基准图都有对应文件。VS Code 的校准入口会读取编辑器进程启动时继承的同名变量。CLI 校准同样会读取此变量，也可单独传 `--regions`。
+- 保留原有的 `assertScreenshot` 和 `thresholdPercentage`。匹配时验证图像尺寸、摘要和范围。配置缺失、图片已替换、坐标越界或没有剩余像素都会报错。只在需要的进程启用，结束后设为 `off` 恢复整图比较。离线查看 `comparedPixels` 和 `regionsSha256` 可核对计算口径。
+
 ## 输入限制
 
 - 图片必须是工作区 `--root` 内不同的静态 PNG 文件。两组各至少 1 张，共不超过 16 张，不含基准。尺寸不符会列出两组宽高，不缩放。
