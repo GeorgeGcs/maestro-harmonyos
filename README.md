@@ -68,8 +68,9 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 ## 主干新增功能
 
-当前发行包仍为 **v0.2.5**。体验以下改动，请从同一份 [`main` 源码构建](docs/build-reproducibility.md) CLI 和 VSIX。
+当前发行包仍为 **v0.2.5**。体验以下改动，请从包含所需功能的[同一份源码构建](docs/build-reproducibility.md) CLI 和 VSIX。
 
+- **反复调试同一组用例时**，用 [`harmonyos-replay`](docs/local-replay.md) 在一个 JVM 里连跑多批。每批单独出报告、释放设备，发现子 Flow 或依赖有改动就重新检查。普通 `test` 保留原来的用法。
 - **还没连设备时**，可以检查入口和子 Flow。比如把 `text` 写成 `txet`，会提示子文件的具体行列。`pressKey: Lock` 符合上游语法，但当前鸿蒙驱动没有这个键的映射。参见 [56 个命令名及参数限制](docs/flow-check.md#命令和参数速查)。
 - **录制列表操作时**，选中一行，点「跟踪定位」。换序后再刷新，检查同一 ID 还能否唯一命中、点击位置有没有移动。出现第二个同名目标时，先修正选择器再回放。
 - **核对单击和双击时**，用[独立的 ArkUI 示例](examples/command-lab/README.md)观察两个计数。省略 `delay` 的 `doubleTapOn` 会发出一次原生双击。显式指定间隔时按两次点击执行。
@@ -159,6 +160,7 @@ Get-ChildItem $out -Recurse -File -Include *.xml,*.png
 
 | 场景 | 结果 | 复现条件 |
 | --- | --- | --- |
+| 1 月 1 日，API 22 模拟器，ComponentCollection 六条 Flow，新旧各 3 批 | 普通进程与常驻执行的单批中位耗时为 104.637 秒和 74.394 秒，缩短 **28.90%**。三批合计含退出缩短 **16.46%**。首批较慢，36 次 Flow 均通过 | [对照范围与原始计时](docs/progress/2027-01-01-local-replay/README.md) |
 | 1 月 1 日，VS Code 检查 YAML，v0.2.5 与源码版各 20 次 | 把 `text` 写成 `txet` 时，源码版一次调用就能返回行列。中位耗时从 3.94 秒降至 1.87 秒，缩短 **52.62%**。正确文件耗时接近 | [正确与错误文件对照](docs/progress/2027-01-01-flow-runtime/README.md#检查一个-yaml-文件要启动几次-java) |
 | 1 月 1 日，单台 API 22 模拟器，HDC 直连 | v0.2.5 与性能改动提交 `695a26ba` 各 20 次，40 次首跑通过。启动应用至截图的中位耗时从 14.961 秒降至 13.767 秒，缩短 **7.98%**。两次点击合计的 P95 增加约 201 毫秒 | [分步计时和逐次结果](docs/progress/2027-01-01-flow-runtime/README.md) |
 | 1 月 1 日，两台 API 22 模拟器，RPC 并行跑 5 条 Flow | 同一对构建各跑 20 批，200 次用例首跑通过，80 个分片均已释放。整批中位耗时从 61.213 秒降至 59.248 秒，缩短 **3.21%** | [分片耗时和复算方法](docs/progress/2027-01-01-flow-runtime/README.md#两台模拟器并行执行五条-flow) |

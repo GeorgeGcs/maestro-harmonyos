@@ -5,7 +5,8 @@ import { isMain } from './is-main.mjs';
 import { analyzeSeries } from './shards/series.mjs';
 import { noLinks, requireValue } from './validation/io.mjs';
 
-const usage = 'node scripts/shard-series.mjs --input batch/summary.json [--input ...] [--baseline previous/summary.json ...] ' +
+const usage = 'node scripts/shard-series.mjs (--input batch/summary.json [--input ...] | --replay directory --expected-rounds N) ' +
+  '[--baseline previous/summary.json ... | --baseline-replay directory --expected-rounds N] ' +
   '[--context environment.json [--vary field]] [--expected-rounds N] [--require-success] [--require-comparable] --output <new.md|new.json>';
 const notes = {
   PARTIAL_TRACE: '步骤记录不全', DYNAMIC_INPUT: '存在动态依赖', FAILED_BATCH: '包含失败批次',
@@ -111,21 +112,45 @@ export function markdown(report) {
   return lines.join('\n');
 }
 
+// A replay directory is only a locator. Verify every original summary and all evidence
+// below it as for explicit --input. Never silently reduce the sample after a failed launch.
+async function replayFiles(root, files, count) {
+  if (root === undefined) return files;
+  requireValue(!files && root.trim() && count !== undefined,
+    'Use one source per group. Replay directories require --expected-rounds.');
+  await noLinks(root);
+  const seen = new Set();
+  const directory = await fs.opendir(root);
+  for await (const entry of directory) {
+    if (!/^batch-/i.test(entry.name)) continue;
+    requireValue(entry.isDirectory() && /^batch-[1-9]\d*$/.test(entry.name) && seen.size < count,
+      'Unexpected replay batch directory.');
+    seen.add(entry.name);
+  }
+  const expected = Array.from({ length: count }, (_, i) => 'batch-' + (i + 1));
+  requireValue(expected.every(name => seen.has(name)), 'Replay directory is missing expected batches.');
+  return expected.map(name => path.join(root, name, 'summary.json'));
+}
+
 export async function run(args) {
   const repeat = { type: 'string', multiple: true };
   const { values: options } = parseArgs({ args, options: {
+    replay: { type: 'string' }, 'baseline-replay': { type: 'string' },
     input: repeat, baseline: repeat, 'expected-rounds': { type: 'string' }, output: { type: 'string' },
     context: { type: 'string' }, vary: { type: 'string' },
     'require-success': { type: 'boolean' }, 'require-comparable': { type: 'boolean' }, help: { type: 'boolean' },
   } });
   if (options.help) { console.log(usage); return 0; }
-  const { input, baseline, output } = options;
+  const { output } = options;
   const count = options['expected-rounds'];
+  requireValue(count === undefined || /^(?:[1-9]\d?|100)$/.test(count), usage);
+  const input = await replayFiles(options.replay, options.input, count);
+  const baseline = await replayFiles(options['baseline-replay'], options.baseline, count);
   const strict = options['require-comparable'];
   requireValue(!strict || (baseline?.length && options.context), '--require-comparable needs --baseline and --context.');
   const ext = path.extname(output ?? '').toLowerCase();
   requireValue(input?.length && [...input, ...(baseline ?? [])].every(f => f.trim().length) &&
-    (count === undefined || /^(?:[1-9]\d?|100)$/.test(count)) && ['.json', '.md'].includes(ext), usage);
+    ['.json', '.md'].includes(ext), usage);
   await noLinks(output);
   const report = await analyzeSeries({ input, baseline, context: options.context, vary: options.vary,
     expected: count === undefined ? undefined : Number(count) });

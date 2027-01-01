@@ -9,6 +9,11 @@ export const transportLimit = 32 * 1024;
 const focusLine = /^launch=focus dispatchMs=(\d{1,9}) firstFocusMs=(missing|\d{1,9}) waitMs=(\d{1,9}) samples=(\d{1,9}) timeouts=(\d{1,9}) readErrors=(\d{1,9}) reactivated=(true|false) stable=(true|false)$/;
 
 const phaseNames = { lookup: '定位', confirm: '点击前确认', input: '输入派发至回执', settle: '点击后稳定等待', fallback: '回退取树', screenshot: '截图采集' };
+const lookupNotes = {
+  hit: '设备返回唯一匹配，已核对控件 ID 和显示范围',
+  ambiguous: '有多个匹配项', miss: '没有匹配项', mismatch: '控件 ID 已改变',
+  outside: '无法确认控件的显示范围', unavailable: '设备未完成查询',
+};
 const firstTargetNotes = {
   SAME: '点击后首份布局和稳定布局命中相同目标。',
   FIRST_MISSING: '点击后首份布局还找不到目标。',
@@ -70,6 +75,24 @@ export function summarizeTransport(text, sequence) {
       const metrics = readMetrics(event);
       if (!metrics || counts.phasesUs) return invalid();
       Object.assign(counts, metrics);
+      continue;
+    }
+    if (event === 'idQuery=skipped reason=full_layout_cheaper') {
+      if (counts.idQuery) return invalid();
+      counts.idQuery = { outcome: 'skipped' };
+      continue;
+    }
+    const lookup = /^idQuery=([a-z]+) elapsedMs=(0|[1-9]\d{0,8})$/.exec(event);
+    if (lookup && Object.hasOwn(lookupNotes, lookup[1])) {
+      if (counts.idQuery) return invalid();
+      counts.idQuery = { outcome: lookup[1], elapsedMs: Number(lookup[2]) };
+      continue;
+    }
+    const delay = /^adaptive=(confirm|settle) delayMs=([1-9]\d{0,5})$/.exec(event);
+    if (delay) {
+      counts.adaptiveWaitMs ??= {};
+      if (Object.hasOwn(counts.adaptiveWaitMs, delay[1])) return invalid();
+      counts.adaptiveWaitMs[delay[1]] = Number(delay[2]);
       continue;
     }
     if (event === 'tap=retry reason=no_change') { counts.retryTaps++; continue; }
@@ -138,7 +161,7 @@ export function summarizeTransport(text, sequence) {
   }
   for (const input of inputs.values()) if (!input.receipt) counts.missing++;
   if ([...layouts.values()].includes('fallback') || counts.missing) counts.incomplete = true;
-  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch && !counts.phasesUs) return invalid();
+  if (!inputs.size && !layouts.size && !counts.retryTaps && !counts.launch && !counts.phasesUs && !counts.idQuery) return invalid();
   return { available: true, ...counts };
 }
 
@@ -158,6 +181,16 @@ export function transportNotes(t) {
   if (t.retryTaps) notes.push(`未检测到变化，触发点击重试 ${t.retryTaps} 次。`);
   if (t.rpcOk || t.rpcFailed || t.hdcOk || t.hdcFailed) {
     notes.push(`读取控件树 · RPC 成功 ${t.rpcOk} 次，失败 ${t.rpcFailed} 次 · HDC 成功 ${t.hdcOk} 次，失败 ${t.hdcFailed} 次。`);
+  }
+  if (t.idQuery?.outcome === 'skipped') notes.push('按本次连接的读取耗时，优先查询完整控件树。');
+  else if (Object.hasOwn(lookupNotes, t.idQuery?.outcome) && nonnegative(t.idQuery.elapsedMs)) {
+    const { outcome, elapsedMs } = t.idQuery;
+    notes.push('设备侧 ID 查询 ' + elapsedMs + ' ms，' + lookupNotes[outcome] +
+      (outcome === 'hit' ? '。' : '，按原选择器继续查找。'));
+  }
+  for (const [name, title] of [['confirm', '点击前'], ['settle', '点击后']]) {
+    const ms = t.adaptiveWaitMs?.[name];
+    if (nonnegative(ms)) notes.push(title + '两次采样之间计划等待 ' + ms + ' ms，采样本身另计。');
   }
   if (t.phasesUs) {
     const phases = Object.entries(phaseNames).flatMap(([name, label]) => {

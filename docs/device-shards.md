@@ -8,6 +8,7 @@
 | 两台分担用例 | `test --shard-split 2` | 5 |
 | 每台跑完整套件 | `test --shard-all 2` | 10 |
 | 只想看要跑哪些文件 | `harmonyos-plan` | 0，不接触设备 |
+| 本机反复运行，保留 JVM（源码版） | [`harmonyos-replay --count 3`](local-replay.md) | 15 |
 
 ## 先看计划
 

@@ -24,10 +24,10 @@ index 9819f03..22ea29b 100644
  
  tasks.register<Exec>("buildMcpViewer") {
 diff --git a/maestro-cli/src/main/java/maestro/cli/App.kt b/maestro-cli/src/main/java/maestro/cli/App.kt
-index e489a51..2019108 100644
+index e489a51..82bae1d 100644
 --- a/maestro-cli/src/main/java/maestro/cli/App.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/App.kt
-@@ -29,6 +29,16 @@ import maestro.cli.command.CheckSyntaxCommand
+@@ -29,6 +29,17 @@ import maestro.cli.command.CheckSyntaxCommand
  import maestro.cli.command.CloudCommand
  import maestro.cli.command.DownloadSamplesCommand
  import maestro.cli.command.DriverCommand
@@ -38,13 +38,14 @@ index e489a51..2019108 100644
 +import maestro.cli.command.HarmonyOsCalibrateCommand
 +import maestro.cli.command.HarmonyOsImpactCommand
 +import maestro.cli.command.HarmonyOsPlanCommand
++import maestro.cli.command.HarmonyOsReplayCommand
 +import maestro.cli.command.HarmonyOsPrepareAppCommand
 +import maestro.cli.command.HarmonyOsRecoveryCommand
 +import maestro.cli.command.HarmonyOsCleanupRecoveryCommand
  import maestro.cli.command.ListCloudDevicesCommand
  import maestro.cli.command.ListDevicesCommand
  import maestro.cli.command.LoginCommand
-@@ -41,6 +51,8 @@ import maestro.cli.command.StartDeviceCommand
+@@ -41,6 +52,8 @@ import maestro.cli.command.StartDeviceCommand
  import maestro.cli.command.StudioCommand
  import maestro.cli.command.TestCommand
  import maestro.cli.insights.TestAnalysisManager
@@ -53,7 +54,7 @@ index e489a51..2019108 100644
  import maestro.cli.mcp.claimMcpStdout
  import maestro.cli.update.Updates
  import maestro.cli.util.ChangeLogUtils
-@@ -51,6 +63,7 @@ import picocli.AutoComplete.GenerateCompletion
+@@ -51,6 +64,7 @@ import picocli.AutoComplete.GenerateCompletion
  import picocli.CommandLine
  import picocli.CommandLine.Command
  import picocli.CommandLine.Option
@@ -61,7 +62,7 @@ index e489a51..2019108 100644
  import java.util.*
  import kotlin.system.exitProcess
  
-@@ -75,6 +88,16 @@ import kotlin.system.exitProcess
+@@ -75,6 +89,17 @@ import kotlin.system.exitProcess
          CheckSyntaxCommand::class,
          DriverCommand::class,
          McpCommand::class,
@@ -71,6 +72,7 @@ index e489a51..2019108 100644
 +        HarmonyOsFlowInputsCommand::class,
 +        HarmonyOsImpactCommand::class,
 +        HarmonyOsPlanCommand::class,
++        HarmonyOsReplayCommand::class,
 +        HarmonyOsCalibrateCommand::class,
 +        HarmonyOsPrepareAppCommand::class,
 +        HarmonyOsRecoveryCommand::class,
@@ -78,7 +80,7 @@ index e489a51..2019108 100644
      ]
  )
  class App {
-@@ -87,7 +110,7 @@ class App {
+@@ -87,7 +112,7 @@ class App {
      @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
      var requestedVersion: Boolean? = false
  
@@ -87,7 +89,7 @@ index e489a51..2019108 100644
      var platform: String? = null
  
      @Option(names = ["--host"], hidden = true)
-@@ -135,11 +158,39 @@ private fun printVersion() {
+@@ -135,11 +160,44 @@ private fun printVersion() {
      println(props["version"])
  }
  
@@ -96,6 +98,10 @@ index e489a51..2019108 100644
 +// which subcommand owns the invocation, including malformed options on the offline command.
 +internal fun isOfflineFlowCheck(args: Array<String>): Boolean {
 +    val offline = setOf("harmonyos-check", "harmonyos-impact", "harmonyos-plan", "harmonyos-calibrate", "harmonyos-flow-inputs")
++    return ownsCommand(args, offline)
++}
++
++private fun ownsCommand(args: Array<String>, offline: Set<String>): Boolean {
 +    if (args.none { it in offline }) return false
 +    val cli = CommandLine(App()).setExpandAtFiles(false).setCaseInsensitiveEnumValuesAllowed(true)
 +    return try {
@@ -122,12 +128,21 @@ index e489a51..2019108 100644
 +        exitProcess(CommandLine(App()).setCaseInsensitiveEnumValuesAllowed(true).setExpandAtFiles(false)
 +            .setOut(PrintWriter(HarmonyOsBridgeStdout.output, true, Charsets.UTF_8)).execute(*args))
 +    }
-+    if (args.any { it in setOf("harmonyos-bridge", "harmonyos-device-pool", "harmonyos-prepare-app", "harmonyos-flow-inputs") }) {
++    val replay = ownsCommand(args, setOf("harmonyos-replay"))
++    if (replay || args.any { it in setOf("harmonyos-bridge", "harmonyos-device-pool", "harmonyos-prepare-app", "harmonyos-flow-inputs") }) {
 +        HarmonyOsBridgeStdout.claim()
 +    }
  
      // Establish a consistent logging baseline for every command before any init
      // logging fires. Without this, commands that don't call TestDebugReporter.install()
+@@ -162,6 +220,7 @@ fun main(args: Array<String>) {
+         Updates.fetchUpdatesAsync()
+ 
+         val commandLine = CommandLine(App())
++            .setExpandAtFiles(!replay)
+             .setUsageHelpWidth(160)
+             .setCaseInsensitiveEnumValuesAllowed(true)
+             .setExecutionStrategy { parseResult ->
 diff --git a/maestro-cli/src/main/java/maestro/cli/analytics/CommandArgsSanitizer.kt b/maestro-cli/src/main/java/maestro/cli/analytics/CommandArgsSanitizer.kt
 index 7a8cd5c..ba990f7 100644
 --- a/maestro-cli/src/main/java/maestro/cli/analytics/CommandArgsSanitizer.kt
@@ -1078,6 +1093,72 @@ index 0000000..0134fd3
 +                "error" to mapOf("code" to "MAINTENANCE_NOT_CONFIRMED", "message" to (error.message ?: error.javaClass.simpleName)))))
 +            2
 +        }
++    }
++}
+diff --git a/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsReplayCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsReplayCommand.kt
+new file mode 100644
+index 0000000..91a75c1
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/command/HarmonyOsReplayCommand.kt
+@@ -0,0 +1,60 @@
++package maestro.cli.command
++
++import maestro.cli.App
++import maestro.cli.CliError
++import maestro.cli.harmonyos.HarmonyOsBridgeStdout
++import maestro.cli.harmonyos.HarmonyOsReplay
++import maestro.cli.harmonyos.HarmonyOsShardRunner
++import maestro.cli.harmonyos.ReplaySelection
++import maestro.cli.harmonyos.ShardDevices
++import maestro.cli.report.ReportFormat
++import maestro.cli.report.TestDebugReporter
++import maestro.cli.session.HarmonyOsDevicePool
++import picocli.CommandLine.Command
++import picocli.CommandLine.Option
++import picocli.CommandLine.Parameters
++import picocli.CommandLine.ParentCommand
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.concurrent.Callable
++
++@Command(
++    name = "harmonyos-replay", mixinStandardHelpOptions = true,
++    description = ["Replay a fixed suite in one JVM on one --device. Send run or quit lines on stdin, or use --count."],
++)
++class HarmonyOsReplayCommand : Callable<Int> {
++    @ParentCommand private lateinit var parent: App
++    @Parameters(arity = "1..*") private lateinit var files: List<Path>
++    @Option(names = ["--output"], required = true, description = ["New directory for isolated batch results."])
++    private lateinit var output: Path
++    @Option(names = ["--count"], description = ["Run 1..100 batches, stopping on the first failure."])
++    private var count: Int? = null
++    @Option(names = ["--config"]) private var config: Path? = null
++    @Option(names = ["-e", "--env"]) private var env: Map<String, String> = emptyMap()
++
++    override fun call(): Int {
++        val device = parent.deviceId.orEmpty()
++        if (!HarmonyOsDevicePool.validDeviceId(device) ||
++            parent.platform?.equals("harmonyos", ignoreCase = true) == false) {
++            throw CliError("Specify one HarmonyOS --device before harmonyos-replay.")
++        }
++        if (count?.let { it !in 1..100 } == true) throw CliError("--count must be in 1..100.")
++        if (System.getenv("MAESTRO_HARMONYOS_INTERACTIVE") == "1") throw CliError("Stop interactive debugging before replay.")
++        val root = output.toAbsolutePath().normalize()
++        if (root.parent == null || Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
++            throw CliError("Choose a new --output directory.")
++        }
++        Files.createDirectories(root.parent)
++        Files.createDirectory(root)
++        TestDebugReporter.install(root.resolve("logs").toString(), false, parent.verbose)
++        val selection = ReplaySelection(files.map { it.toAbsolutePath().normalize() }.toSet(),
++            config?.toAbsolutePath()?.normalize())
++        return HarmonyOsReplay(selection) { schedule, number ->
++            val targets = ShardDevices.selected(device, 1)
++            val runner = HarmonyOsShardRunner(schedule, targets, root.resolve("batch-$number"),
++                env.toMap(), ReportFormat.NOOP, null, null, localReplay = true)
++            runner.run()
++            checkNotNull(runner.completed)
++        }.serve(System.`in`, HarmonyOsBridgeStdout.output, count)
 +    }
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt b/maestro-cli/src/main/java/maestro/cli/command/ListDevicesCommand.kt
@@ -2148,10 +2229,10 @@ index 0000000..8a9184f
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt
 new file mode 100644
-index 0000000..ce48eae
+index 0000000..90446c7
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsAgentAttemptStore.kt
-@@ -0,0 +1,483 @@
+@@ -0,0 +1,492 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -2307,6 +2388,14 @@ index 0000000..ce48eae
 +        private set
 +    private var cancellationHandler: (() -> Unit)? = null
 +    private var sessionCleanupConfirmed = false
++    private var replayCheckpoints = false
++
++    // Only a local replay may defer derived files between steps. The authoritative checkpoint
++    // remains atomic, synchronous and complete before issuing an action and after every outcome.
++    @Synchronized internal fun useReplayCheckpoints() {
++        check(!hasStarted && !isTerminal && entries.isEmpty())
++        replayCheckpoints = true
++    }
 +
 +    @Synchronized fun result(): Map<String, Any?> = snapshot(HarmonyOsAgentProtocol.document("runResult", revision, data))
 +    @Synchronized fun evidence(): Map<String, Any?> = snapshot(HarmonyOsAgentProtocol.document("evidenceIndex", revision,
@@ -2384,7 +2473,7 @@ index 0000000..ce48eae
 +        val source = flow?.let { mapOf("flow" to it, "commandIndex" to index, "commandName" to name) }
 +        entries += linkedMapOf("stepId" to stepId, "source" to source,
 +            "status" to "unknown", "error" to null, "evidence" to mutableListOf<Map<String, Any?>>())
-+        persist()
++        persist(stepCheckpoint = true)
 +        return stepId
 +    }
 +
@@ -2426,7 +2515,7 @@ index 0000000..ce48eae
 +        entry["status"] = status
 +        entry["error"] = error?.toMap()
 +        if (error != null) data["failedStepId"] = stepId
-+        persist()
++        persist(stepCheckpoint = error == null && status == "passed")
 +    }
 +
 +    @Synchronized fun recordFile(stepId: String?, kind: String, path: Path, phase: String, capturedAt: Instant = Instant.now()) {
@@ -2560,13 +2649,14 @@ index 0000000..ce48eae
 +        activeAttempts.remove(directory, this)
 +    }
 +
-+    @Synchronized internal fun persist() {
++    @Synchronized internal fun persist(stepCheckpoint: Boolean = false) {
 +        val interrupted = Thread.interrupted()
 +        try {
 +            revision++
 +            val result = result()
 +            val evidence = evidence()
 +            writeJson(directory.resolve("state.json"), mapOf("result" to result, "evidence" to evidence))
++            if (replayCheckpoints && stepCheckpoint && !isTerminal && !isCancellationRequested) return
 +            writeJson(directory.resolve("evidence-index.json"), evidence)
 +            writeJson(directory.resolve("result.json"), result)
 +            val files = (listOf("input.json", "result.json", "evidence-index.json", "state.json", "registration.json") +
@@ -2597,7 +2687,7 @@ index 0000000..ce48eae
 +        ).also { entries += it }
 +        @Suppress("UNCHECKED_CAST") val collection = entry["evidence"] as MutableList<Map<String, Any?>>
 +        collection += evidence
-+        persist()
++        persist(stepCheckpoint = entry["status"] == "passed" && evidence["state"] == "available")
 +    }
 +
 +    private fun relative(path: Path): String {
@@ -4173,10 +4263,10 @@ index 0000000..6a6a7c2
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
 new file mode 100644
-index 0000000..b98e981
+index 0000000..fabd60a
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsCliAgentReport.kt
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,515 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -4237,6 +4327,8 @@ index 0000000..b98e981
 +    }, "maestro-harmonyos-agent-result")
 +
 +    init { Runtime.getRuntime().addShutdownHook(shutdownHook) }
++
++    internal fun useReplayCheckpoints() = attempt.useReplayCheckpoints()
 +
 +    fun selectedDevice(deviceId: String) = attempt.setDeviceId(deviceId)
 +
@@ -6280,6 +6372,152 @@ index 0000000..57556de
 +    }
 +    return value.intValue()
 +}
+diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsReplay.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsReplay.kt
+new file mode 100644
+index 0000000..fedf827
+--- /dev/null
++++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsReplay.kt
+@@ -0,0 +1,140 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import maestro.cli.CliError
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
++import java.io.InputStream
++import java.io.OutputStream
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.concurrent.TimeUnit
++
++/** Only the selection and content digests are reusable. Commands, bindings, drivers, loggers and
++ * ownership must be obtained by the ordinary shard runner for each request. */
++internal class ReplaySelection(private val files: Set<Path>, private val config: Path? = null) {
++    private var cached: ShardSchedule? = null
++
++    fun select(): Pair<ShardSchedule, Boolean> {
++        cached?.let { previous ->
++            try {
++                previous.verifySources()
++                return previous to true
++            } catch (_: CliError) {
++                // A local edit is expected during development. Recheck the complete input graph.
++            } catch (_: java.io.IOException) {
++                // Renamed, deleted or temporarily unreadable. Never execute the stale plan.
++            }
++            cached = null
++        }
++        val sources = ShardSources()
++        val check = HarmonyOsFlowCheck.checkInputs(files, config = config, track = sources)
++        var execution: WorkspaceExecutionPlanner.ExecutionPlan? = null
++        if (check.exitCode == 0) check.guard(files.first()) {
++            execution = WorkspaceExecutionPlanner.plan(files, emptyList(), emptyList(), config)
++        }
++        if (check.exitCode != 0) throw CliError(check.text())
++        val schedule = HarmonyOsShardPlanner.plan(
++            checkNotNull(execution), files, null, null, null, null, config = config, sources = sources,
++        )
++        // A directory glob can acquire new members without changing an existing file.
++        val entries = schedule.report.shards.single().entries
++        if (!check.deferred && files.all { Files.isRegularFile(it) } && entries.none { it.unresolved } &&
++            entries.map { schedule.root.resolve(it.file) }.toSet() == files) {
++            cached = schedule
++        }
++        return schedule to false
++    }
++}
++
++/** One local caller, one explicit device, serial requests. No background queue or open device
++ * session while idle. A broken reply pipe or uncertain cleanup must stop subsequent input. */
++internal class HarmonyOsReplay(
++    private val selection: ReplaySelection,
++    private val execute: (ShardSchedule, Int) -> ShardBatch,
++) {
++    fun serve(input: InputStream, output: OutputStream, count: Int? = null): Int {
++        val mapper = jacksonObjectMapper()
++        fun reply(type: String, vararg fields: Pair<String, Any?>) {
++            val event = linkedMapOf<String, Any?>(
++                "protocol" to "maestro.harmonyos.replay", "schemaVersion" to 1, "event" to type,
++            )
++            event.putAll(fields)
++            output.write(mapper.writeValueAsBytes(event))
++            output.write(10)
++            output.flush()
++            if (output is java.io.PrintStream && output.checkError()) throw java.io.IOException("Lost replay client.")
++        }
++
++        require(count == null || count in 1..100)
++        reply("ready")
++        var number = 0
++        var exit = 0
++        var firstPlan: ShardPlan? = null
++        while (count == null || number < count) {
++            if (count == null) when (readRequest(input)) {
++                "quit", null -> break
++                "run" -> Unit
++                else -> {
++                    reply("rejected", "reason" to "EXPECTED_RUN_OR_QUIT")
++                    return 2
++                }
++            }
++            if (++number > 100) {
++                reply("rejected", "reason" to "REQUEST_LIMIT")
++                return 2
++            }
++            val start = System.nanoTime()
++            fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
++            val (schedule, reused) = try {
++                selection.select()
++            } catch (e: Exception) {
++                if (e is InterruptedException) Thread.currentThread().interrupt()
++                System.err.println(if (e is CliError) e.message else "Cannot check replay inputs.")
++                reply("rejected", "batch" to number, "reason" to "INVALID_INPUT")
++                if (count != null || Thread.currentThread().isInterrupted) return 2
++                exit = 2
++                continue
++            }
++            if (count != null) {
++                // Fixed-count runs are a single experiment. Interactive runs may intentionally edit a Flow.
++                if (firstPlan != null && firstPlan != schedule.report) {
++                    reply("rejected", "batch" to number, "reason" to "INPUTS_CHANGED")
++                    return 2
++                }
++                firstPlan = schedule.report
++            }
++            val planningMs = elapsed()
++            val result = try {
++                execute(schedule, number)
++            } catch (e: Exception) {
++                if (e is InterruptedException) Thread.currentThread().interrupt()
++                System.err.println(if (e is CliError) e.message else "Replay could not confirm the batch result.")
++                reply("aborted", "batch" to number, "reason" to "RESULT_UNCONFIRMED")
++                return 2
++            }
++            val released = result.shards.singleOrNull()?.released == true
++            reply("result", "batch" to number, "planReused" to reused, "planningMs" to planningMs,
++                "elapsedMs" to elapsed(), "status" to result.status, "released" to released,
++                "summary" to "batch-$number/summary.json")
++            if (!released || result.status !in setOf("passed", "failed")) return 2
++            if (result.status == "failed") {
++                if (count != null) return 1
++                exit = maxOf(1, exit)
++            }
++        }
++        return exit
++    }
++
++    private fun readRequest(input: InputStream): String? {
++        val line = StringBuilder()
++        // Require a complete line so that a writer dying halfway through a request cannot start a run.
++        while (line.length <= 5) {
++            when (val b = input.read()) {
++                -1 -> return if (line.isEmpty()) null else ""
++                10 -> return line.toString().removeSuffix("\r")
++                else -> line.append(b.toChar())
++            }
++        }
++        return ""
++    }
++}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRetryTrace.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsRetryTrace.kt
 new file mode 100644
 index 0000000..1ebd714
@@ -7161,10 +7399,10 @@ index 0000000..49539fc
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
 new file mode 100644
-index 0000000..d437f74
+index 0000000..791f6c0
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/harmonyos/HarmonyOsShardRunner.kt
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,311 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -7271,7 +7509,10 @@ index 0000000..d437f74
 +    private val suiteName: String?,
 +    private val output: Path?,
 +    private val hapPreparation: HarmonyOsHapOptions? = null,
++    private val localReplay: Boolean = false,
 +) {
++    var completed: ShardBatch? = null
++        private set
 +    private var preparedApp: PreparedHarmonyOsApp? = null
 +    private val json = jacksonObjectMapper()
 +    private val clock = System.nanoTime()
@@ -7327,7 +7568,9 @@ index 0000000..d437f74
 +        val (result, combined) = HarmonyOsShardResults.combine(plan, workers, elapsedMs, inputsMatch)
 +        val junit = root.resolve("junit.xml")
 +        HarmonyOsShardResults.report(combined, ReportFormat.JUNIT, suiteName, junit)
-+        HarmonyOsShardResults.write(root.resolve("summary.json"), result.copy(junitSha256 = HarmonyOsShardResults.fileHash(junit)))
++        val receipt = result.copy(junitSha256 = HarmonyOsShardResults.fileHash(junit))
++        HarmonyOsShardResults.write(root.resolve("summary.json"), receipt)
++        completed = receipt
 +        // A failed secondary export must not lose the canonical record of the completed sessions.
 +        if (format != ReportFormat.NOOP) {
 +            val destination = output ?: if (format == ReportFormat.JUNIT) junit else root.resolve("report.html")
@@ -7384,6 +7627,7 @@ index 0000000..d437f74
 +                    "assignment" to assignment),
 +            )
 +            agent = report
++            if (localReplay) report.useReplayCheckpoints()
 +            attempt = root.relativize(report.directory).joinToString("/")
 +            val session = report.sessionStarted(device)
 +            val driverConfig = HarmonyOsSessionSupport.driverConfig().copy(concurrentShard = devices.size > 1)
@@ -7920,7 +8164,7 @@ index ceab882..48cf6f9 100644
              }
          }
 diff --git a/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt b/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
-index b79b107..3d97286 100644
+index b79b107..0852930 100644
 --- a/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
 +++ b/maestro-cli/src/main/java/maestro/cli/runner/TestSuiteInteractor.kt
 @@ -1,6 +1,7 @@
@@ -7939,7 +8183,32 @@ index b79b107..3d97286 100644
  ) {
  
      private val logger = LoggerFactory.getLogger(TestSuiteInteractor::class.java)
-@@ -160,6 +162,7 @@ class TestSuiteInteractor(
+@@ -68,9 +70,14 @@ class TestSuiteInteractor(
+         var passed = true
+         val aiOutputs = mutableListOf<FlowAIOutput>()
+ 
++        // Preserve the first transport failure. An unconfirmed HarmonyOS command forbids a
++        // second dispatch; report untouched entries as not-run instead of failing each with
++        // the previous Flow's error. Ordinary assertion failures still use the suite policy.
++        fun commandBlocked() = (maestro.driver as? maestro.drivers.HarmonyOSDriver)?.commandCompletionUnconfirmed == true
+         // first run sequence of flows if present
+         val flowSequence = executionPlan.sequence
+         for (flow in flowSequence.flows) {
++            if (commandBlocked()) { passed = false; break }
+             val flowFile = flow.toFile()
+             val updatedEnv = env
+                 .withInjectedShellEnvVars()
+@@ -90,7 +97,8 @@ class TestSuiteInteractor(
+         }
+ 
+         // proceed to run all other Flows
+-        executionPlan.flowsToRun.forEach { flow ->
++        for (flow in executionPlan.flowsToRun) {
++            if (commandBlocked()) { passed = false; break }
+             val flowFile = flow.toFile()
+             val updatedEnv = env
+                 .withInjectedShellEnvVars()
+@@ -160,6 +168,7 @@ class TestSuiteInteractor(
          maestro: Maestro,
          debugOutputPath: Path,
      ): Pair<TestExecutionSummary.FlowResult, FlowAIOutput> {
@@ -7947,7 +8216,7 @@ index b79b107..3d97286 100644
          // TODO(bartekpacia): merge TestExecutionSummary with AI suggestions
          //  (i.e. consider them also part of the test output)
          //  See #1973
-@@ -182,6 +185,7 @@ class TestSuiteInteractor(
+@@ -182,6 +191,7 @@ class TestSuiteInteractor(
  
          // Per-flow folder ArtifactsGenerator writes the bundle into (see BundleLayout).
          val flowDir = TestDebugReporter.createFlowDir(debugOutputPath, flowName, shardIndex)
@@ -7955,7 +8224,7 @@ index b79b107..3d97286 100644
  
          var debugOutput = FlowDebugOutput()
          val flowStartTime = System.currentTimeMillis()
-@@ -191,7 +195,10 @@ class TestSuiteInteractor(
+@@ -191,7 +201,10 @@ class TestSuiteInteractor(
                      maestro = maestro,
                      artifactsDir = flowDir,
                      captureFullArtifacts = captureFullArtifacts,
@@ -7967,7 +8236,7 @@ index b79b107..3d97286 100644
                      onCommandFailed = { _, _, _ -> Orchestra.ErrorResolution.FAIL },
                      onCommandGeneratedOutput = { command, defects, screenshot ->
                          logger.info("${shardPrefix}${command.description()} generated output")
-@@ -205,10 +212,17 @@ class TestSuiteInteractor(
+@@ -205,10 +218,17 @@ class TestSuiteInteractor(
                      },
                  )
  
@@ -7986,7 +8255,7 @@ index b79b107..3d97286 100644
                  logger.error("${shardPrefix}Failed to complete flow", e)
                  flowStatus = FlowStatus.ERROR
                  errorMessage = ErrorViewUtils.exceptionToMessage(e)
-@@ -223,7 +237,7 @@ class TestSuiteInteractor(
+@@ -223,7 +243,7 @@ class TestSuiteInteractor(
                  status = flowStatus,
                  duration = flowDuration,
                  shardIndex = shardIndex,
@@ -7995,7 +8264,7 @@ index b79b107..3d97286 100644
              )
          )
  
-@@ -261,7 +275,7 @@ class TestSuiteInteractor(
+@@ -261,7 +281,7 @@ class TestSuiteInteractor(
                  status = flowStatus,
                  failure = if (flowStatus == FlowStatus.ERROR) {
                      TestExecutionSummary.Failure(
@@ -10175,10 +10444,10 @@ index 0000000..0d0dcc6
 +}
 diff --git a/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
 new file mode 100644
-index 0000000..e676974
+index 0000000..386aaf0
 --- /dev/null
 +++ b/maestro-cli/src/main/java/maestro/cli/session/HarmonyOsSessionSupport.kt
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,312 @@
 +package maestro.cli.session
 +
 +import maestro.Maestro
@@ -10187,6 +10456,7 @@ index 0000000..e676974
 +import maestro.cli.harmonyos.AgentProtocolException
 +import maestro.drivers.HarmonyOSDriver
 +import maestro.harmonyos.driver.HarmonyOSDriverConfig
++import maestro.harmonyos.driver.HarmonyOSIdQuery
 +import maestro.harmonyos.driver.HarmonyOSArkWebTarget
 +import maestro.harmonyos.hdc.HdcClient
 +import maestro.harmonyos.hdc.HdcException
@@ -10281,6 +10551,17 @@ index 0000000..e676974
 +
 +    fun driverConfig(environment: Map<String, String> = System.getenv()): HarmonyOSDriverConfig =
 +        HarmonyOSDriverConfig(
++            idQuery = when (environment["MAESTRO_HARMONYOS_ID_QUERY"]?.trim()) {
++                null, "", "off" -> HarmonyOSIdQuery.OFF
++                "auto" -> HarmonyOSIdQuery.AUTO
++                "always" -> HarmonyOSIdQuery.ALWAYS
++                else -> throw CliError("MAESTRO_HARMONYOS_ID_QUERY must be off, auto or always.")
++            },
++            adaptiveWait = when (environment["MAESTRO_HARMONYOS_ADAPTIVE_WAIT"]?.trim()) {
++                null, "", "false" -> false
++                "true" -> true
++                else -> throw CliError("MAESTRO_HARMONYOS_ADAPTIVE_WAIT must be true or false.")
++            },
 +            abilityName = environment["MAESTRO_HARMONYOS_ABILITY"]?.trim()?.takeIf { it.isNotEmpty() },
 +            moduleName = environment["MAESTRO_HARMONYOS_MODULE"]?.trim()?.takeIf { it.isNotEmpty() },
 +            arkWebPort = environment["MAESTRO_HARMONYOS_ARKWEB_PORT"]?.let {
@@ -10898,10 +11179,10 @@ index 0000000..a66ed4d
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
 new file mode 100644
-index 0000000..aeb07fe
+index 0000000..38e7f80
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsAgentAttemptStoreTest.kt
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,505 @@
 +package maestro.cli.harmonyos
 +
 +import com.fasterxml.jackson.databind.JsonNode
@@ -10930,6 +11211,54 @@ index 0000000..aeb07fe
 +class HarmonyOsAgentAttemptStoreTest {
 +    @TempDir lateinit var root: Path
 +    private val mapper = jacksonObjectMapper()
++
++    @Test fun `a replay keeps the atomic step pair current and publishes matching final copies`() {
++        val attempt = register()
++        attempt.useReplayCheckpoints()
++        fun read(name: String) = mapper.readTree(attempt.directory.resolve(name).toFile())
++        val step = attempt.startStep("screen.yaml", 2, "TapOnElementCommand", true)
++        val start = read("state.json")
++        assertThat(start["result"]["data"]["effects"].asText()).isEqualTo("possible")
++        assertThat(start["evidence"]["data"]["entries"][0]["status"].asText()).isEqualTo("unknown")
++        val derived = read("result.json")["revision"].asLong()
++        attempt.finishPassedStep(step, listOf("step=1 input=1 kind=INPUT_TAP receipt=confirmed"))
++        val checked = read("state.json")
++        assertThat(checked["evidence"]["data"]["entries"][0]["status"].asText()).isEqualTo("passed")
++        assertThat(checked["result"]["revision"].asLong()).isGreaterThan(derived)
++        assertThat(read("result.json")["revision"].asLong()).isEqualTo(derived)
++        attempt.finishSuccess()
++        val final = read("state.json")
++        assertThat(final["result"]).isEqualTo(read("result.json"))
++        assertThat(final["evidence"]).isEqualTo(read("evidence-index.json"))
++        val manifest = read("agent-manifest.json")
++        for (item in manifest["files"]) {
++            val hash = java.security.MessageDigest.getInstance("SHA-256")
++                .digest(Files.readAllBytes(attempt.directory.resolve(item["path"].asText())))
++            assertThat(item["sha256"].asText()).isEqualTo(java.util.HexFormat.of().formatHex(hash))
++        }
++    }
++
++    @Test fun `a replay dying before the next publication cannot lose a dispatched step`() {
++        val run = uuid()
++        val id = uuid()
++        val attempt = register(run, id)
++        attempt.useReplayCheckpoints()
++        val step = attempt.startStep("screen.yaml", 1, "InputTextCommand", true)
++        attempt.closeOwner()
++        val data = json(HarmonyOsAgentAttemptStore(root).result(run, id))["data"]
++        assertThat(data["status"].asText()).isEqualTo("unknown")
++        assertThat(data["effects"].asText()).isEqualTo("possible")
++        assertThat(data["error"]["code"].asText()).isEqualTo("EXECUTOR_LOST")
++        val evidence = mapper.readTree(attempt.directory.resolve("evidence-index.json").toFile())
++        val entries = evidence["data"]["entries"]
++        assertThat(entries.size()).isEqualTo(2)
++        val dispatched = entries.single { !it["stepId"].isNull }
++        assertThat(dispatched["stepId"].asText()).isEqualTo(step)
++        assertThat(dispatched["status"].asText()).isEqualTo("unknown")
++        val failure = entries.single { it["stepId"].isNull }
++        assertThat(failure["error"]["code"].asText()).isEqualTo("EXECUTOR_LOST")
++        assertThat(data["cleanup"]["state"].asText()).isEqualTo("unknown")
++    }
 +
 +    @Test fun `successful command and transport share one revision after the durable start checkpoint`() {
 +        val attempt = register()
@@ -16634,6 +16963,146 @@ index 0000000..d1e3f7a
 +    private fun json(path: Path) = HarmonyOsRecoveryProcessFixture.json(path)
 +    private val device = HarmonyOsRecoveryProcessFixture.DEVICE
 +}
+diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsReplayTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsReplayTest.kt
+new file mode 100644
+index 0000000..46d6f15
+--- /dev/null
++++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsReplayTest.kt
+@@ -0,0 +1,134 @@
++package maestro.cli.harmonyos
++
++import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
++import com.google.common.truth.Truth.assertThat
++import maestro.cli.CliError
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.assertThrows
++import org.junit.jupiter.api.io.TempDir
++import java.io.ByteArrayOutputStream
++import java.nio.file.Files
++import java.nio.file.Path
++
++class HarmonyOsReplayTest {
++    @TempDir lateinit var root: Path
++    private val main get() = root.resolve("entry.yaml")
++    private fun write(path: Path, command: String) {
++        Files.writeString(path, "appId: demo.app\n---\n- $command\n")
++    }
++    private fun selection(): ReplaySelection {
++        write(main, "launchApp")
++        return ReplaySelection(setOf(main))
++    }
++    private fun result(schedule: ShardSchedule, released: Boolean = true, status: String = "passed") =
++        ShardBatch(schedule.report, status, 100, listOf(
++            ShardReceipt(1, status, null, released, null, 1, 2, 3, 4, emptyList())
++        ))
++    private val output = ByteArrayOutputStream()
++    private fun events() = output.toString(Charsets.UTF_8).trim().lines().map { jacksonObjectMapper().readTree(it) }
++
++    @Test fun changesInATransitiveInputEvenWithTheSameSizeAndTimeInvalidateTheSelection() {
++        val child = root.resolve("child.yaml")
++        val leaf = root.resolve("leaf.yaml")
++        write(main, "runFlow: child.yaml")
++        write(child, "runFlow: leaf.yaml")
++        write(leaf, "assertVisible: blue")
++        val selection = ReplaySelection(setOf(main))
++        val first = selection.select()
++        assertThat(first.second).isFalse()
++        assertThat(selection.select().second).isTrue()
++        val time = Files.getLastModifiedTime(leaf)
++        write(leaf, "assertVisible: pink")
++        Files.setLastModifiedTime(leaf, time)
++        val edited = selection.select()
++        assertThat(edited.second).isFalse()
++        assertThat(edited.first.report).isNotEqualTo(first.first.report)
++        assertThat(selection.select().second).isTrue()
++        Files.delete(leaf)
++        assertThrows<CliError> { selection.select() }
++    }
++
++    @Test fun directoriesAreRescannedForNewMembers() {
++        write(main, "launchApp")
++        val selection = ReplaySelection(setOf(root))
++        assertThat(selection.select().first.report.selected).isEqualTo(1)
++        write(root.resolve("another.yaml"), "launchApp")
++        assertThat(selection.select().first.report.selected).isEqualTo(2)
++    }
++
++    @Test fun processRequestsSeriallyAndReportOnlyAfterRelease() {
++        val runs = mutableListOf<Int>()
++        val replay = HarmonyOsReplay(selection()) { schedule, n ->
++            runs += n
++            result(schedule, status = if (n == 1) "failed" else "passed")
++        }
++        assertThat(replay.serve("run\r\nrun\nquit\nrun\n".byteInputStream(), output)).isEqualTo(1)
++        assertThat(runs).containsExactly(1, 2).inOrder()
++        assertThat(events().map { it["event"].asText() }).containsExactly("ready", "result", "result").inOrder()
++        assertThat(events()[1]["planReused"].asBoolean()).isFalse()
++        assertThat(events()[2]["planReused"].asBoolean()).isTrue()
++        assertThat(events()[2]["summary"].asText()).isEqualTo("batch-2/summary.json")
++    }
++
++    @Test fun unconfirmedResultsOrLostOwnershipBlockFurtherRequestsEvenWithBufferedInput() {
++        for (failure in 0..2) {
++            var calls = 0
++            val replay = HarmonyOsReplay(selection()) { schedule, _ ->
++                calls++
++                when (failure) {
++                    0 -> result(schedule, released = false)
++                    1 -> result(schedule, status = "incomplete")
++                    else -> throw java.io.IOException("lost receipt")
++                }
++            }
++            assertThat(replay.serve("run\nrun\n".byteInputStream(), output)).isEqualTo(2)
++            assertThat(calls).isEqualTo(1)
++        }
++    }
++
++    @Test fun doNotRunOnEofPartialInvalidOrOversizedInput() {
++        for (request in listOf("", "run", "r\n", "run\r\r\n", "run ".repeat(1_000))) {
++            val replay = HarmonyOsReplay(selection()) { _, _ -> error("unexpected device operation") }
++            assertThat(replay.serve(request.byteInputStream(), output)).isEqualTo(if (request.isEmpty()) 0 else 2)
++        }
++    }
++
++    @Test fun countStopsAtFirstFailureOrLimitAndNeverReadsStdin() {
++        val replay = HarmonyOsReplay(selection()) { schedule, n ->
++            result(schedule, status = if (n == 3) "failed" else "passed")
++        }
++        assertThat(replay.serve("quit\n".byteInputStream(), output, 2)).isEqualTo(0)
++        assertThat(events()).hasSize(3)
++        output.reset()
++        assertThat(replay.serve("quit\n".byteInputStream(), output, 5)).isEqualTo(1)
++        assertThat(events()).hasSize(4)
++        assertThrows<IllegalArgumentException> { replay.serve("".byteInputStream(), output, 0) }
++    }
++
++    @Test fun validEditsReplanOnDemandButStopAFixedExperiment() {
++        for (fixed in listOf(true, false)) {
++            output.reset()
++            val replay = HarmonyOsReplay(selection()) { schedule, n ->
++                if (n == 1) write(main, "assertVisible: new")
++                result(schedule)
++            }
++            val status = replay.serve("run\nrun\n".byteInputStream(), output, if (fixed) 2 else null)
++            assertThat(status).isEqualTo(if (fixed) 2 else 0)
++            if (fixed) assertThat(events().last()["reason"].asText()).isEqualTo("INPUTS_CHANGED")
++            else assertThat(events().last()["planReused"].asBoolean()).isFalse()
++        }
++        assertThrows<IllegalArgumentException> {
++            HarmonyOsReplay(selection()) { _, _ -> error("too many") }.serve("".byteInputStream(), output, 101)
++        }
++    }
++
++    @Test fun invalidEditsNeverReachTheRunner() {
++        val replay = HarmonyOsReplay(selection()) { schedule, n ->
++            check(n == 1)
++            Files.writeString(main, "not valid\n")
++            result(schedule)
++        }
++        assertThat(replay.serve("run\nrun\n".byteInputStream(), output)).isEqualTo(2)
++        assertThat(events().last()["reason"].asText()).isEqualTo("INVALID_INPUT")
++    }
++}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRetryTraceTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsRetryTraceTest.kt
 new file mode 100644
 index 0000000..64f6c5a
@@ -17892,14 +18361,21 @@ index 0000000..116e462
 +}
 diff --git a/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt
 new file mode 100644
-index 0000000..8505443
+index 0000000..33dbc81
 --- /dev/null
 +++ b/maestro-cli/src/test/kotlin/maestro/cli/harmonyos/HarmonyOsShardRunnerTest.kt
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,195 @@
 +package maestro.cli.harmonyos
 +
 +import com.google.common.truth.Truth.assertThat
++import io.mockk.every
++import io.mockk.mockk
++import kotlinx.coroutines.runBlocking
++import maestro.Maestro
 +import maestro.cli.CliError
++import maestro.cli.runner.TestSuiteInteractor
++import maestro.drivers.HarmonyOSDriver
++import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 +import maestro.cli.model.FlowStatus
 +import maestro.cli.model.TestExecutionSummary.FlowResult
 +import maestro.cli.model.TestExecutionSummary.SuiteResult
@@ -17925,6 +18401,24 @@ index 0000000..8505443
 +    @TempDir lateinit var root: Path
 +    private val aggregate = HarmonyOsShardResults
 +    private val entries = listOf("first/login.yaml", "second/login.yaml").map { ShardEntry(it, "b".repeat(64)) }
++
++    @Test fun anUnconfirmedInputBlocksBothExecutionListsBeforeTheNextYamlIsOpened() = runBlocking {
++        val driver = mockk<HarmonyOSDriver>()
++        every { driver.commandCompletionUnconfirmed } returns true
++        val maestro = mockk<Maestro>()
++        every { maestro.driver } returns driver
++        // Neither entry exists. Even opening the next YAML would cause a different error.
++        val plan = WorkspaceExecutionPlanner.ExecutionPlan(
++            listOf(root.resolve("second.yaml")),
++            WorkspaceExecutionPlanner.FlowSequence(listOf(root.resolve("first.yaml")), continueOnFailure = true),
++        )
++        val result = TestSuiteInteractor(maestro = maestro, reporter = mockk()).runTestSuite(
++            plan, null, emptyMap(), root,
++        )
++        assertThat(result.passed).isFalse()
++        assertThat(result.totalTests).isEqualTo(0)
++        assertThat(result.suites.single().flows).isEmpty()
++    }
 +
 +    @Test fun requestedOrderWinsAndInvalidDevicesDoNotStartDiscovery() {
 +        val calls = AtomicInteger()
@@ -19215,7 +19709,7 @@ index 9638f75..a9e245c 100644
              }?.elements ?: emptyList()
              return elements.mapTo(HashSet()) { it.treeNode.copy(children = emptyList()) }
 diff --git a/maestro-client/src/main/java/maestro/Maestro.kt b/maestro-client/src/main/java/maestro/Maestro.kt
-index ddedf17..4e576db 100644
+index ddedf17..f9fe2f6 100644
 --- a/maestro-client/src/main/java/maestro/Maestro.kt
 +++ b/maestro-client/src/main/java/maestro/Maestro.kt
 @@ -25,6 +25,10 @@ import maestro.device.AppCrashReport
@@ -19253,7 +19747,7 @@ index ddedf17..4e576db 100644
      suspend fun tap(
          element: UiElement,
          initialHierarchy: ViewHierarchy,
-@@ -226,39 +238,91 @@ class Maestro(
+@@ -226,39 +238,94 @@ class Maestro(
          longPress: Boolean = false,
          appId: String? = null,
          tapRepeat: TapRepeat? = null,
@@ -19306,7 +19800,10 @@ index ddedf17..4e576db 100644
 +                if (confirmed != null) {
 +                    initialHierarchy to confirmed
 +                } else {
-+                    delay(ELEMENT_STABILITY_POLL_INTERVAL_MS)
++                    val delayMs = if (onHarmonySettled != null && !recentScroll && cssSelector == null)
++                        driver.confirmationDelayMs(ELEMENT_STABILITY_POLL_INTERVAL_MS, initialHierarchy)
++                    else ELEMENT_STABILITY_POLL_INTERVAL_MS
++                    delay(delayMs)
 +                    val freshHierarchy = viewHierarchy()
 +                    settleFrom = freshHierarchy
 +                    unchangedHarmonyTarget(element.treeNode, initialHierarchy, freshHierarchy)
@@ -19361,7 +19858,7 @@ index ddedf17..4e576db 100644
          if (waitUntilVisible) {
              val hierarchyAfterTap = viewHierarchy()
  
-@@ -275,7 +339,8 @@ class Maestro(
+@@ -275,7 +342,8 @@ class Maestro(
                      retryIfNoChange = false,
                      waitUntilVisible = false,
                      longPress = longPress,
@@ -19371,7 +19868,7 @@ index ddedf17..4e576db 100644
                  )
              }
          }
-@@ -387,67 +452,85 @@ class Maestro(
+@@ -387,67 +455,85 @@ class Maestro(
          longPress: Boolean = false,
          initialHierarchy: ViewHierarchy? = null,
          tapRepeat: TapRepeat? = null,
@@ -19487,7 +19984,7 @@ index ddedf17..4e576db 100644
      ) {
          LOGGER.info("Try tapping at ($x, $y) using hierarchy based logic for wait")
  
-@@ -456,23 +539,8 @@ class Maestro(
+@@ -456,23 +542,8 @@ class Maestro(
  
          val retries = getNumberOfRetries(retryIfNoChange)
          repeat(retries) {
@@ -19513,7 +20010,7 @@ index ddedf17..4e576db 100644
  
              if (hierarchyBeforeTap != hierarchyAfterTap) {
                  LOGGER.info("Something have changed in the UI judging by view hierarchy. Proceed.")
-@@ -521,6 +589,21 @@ class Maestro(
+@@ -521,6 +592,21 @@ class Maestro(
          return hierarchy
      }
  
@@ -19535,7 +20032,7 @@ index ddedf17..4e576db 100644
      suspend fun pressKey(code: KeyCode, waitForAppToSettle: Boolean = true) {
          LOGGER.info("Pressing key $code")
  
-@@ -532,7 +615,14 @@ class Maestro(
+@@ -532,7 +618,14 @@ class Maestro(
      }
  
      suspend fun viewHierarchy(excludeKeyboardElements: Boolean = false): ViewHierarchy = runInterruptible(Dispatchers.IO) {
@@ -19551,7 +20048,7 @@ index ddedf17..4e576db 100644
      }
  
      suspend fun findElementWithTimeout(
-@@ -544,7 +634,7 @@ class Maestro(
+@@ -544,7 +637,7 @@ class Maestro(
  
          val found = MaestroTimer.withTimeoutSuspend(timeoutMs) {
              hierarchy = initialHierarchy ?: runInterruptible(Dispatchers.IO) {
@@ -19560,7 +20057,7 @@ index ddedf17..4e576db 100644
              }
              filter(hierarchy.aggregate()).firstOrNull()
          }
-@@ -558,17 +648,25 @@ class Maestro(
+@@ -558,17 +651,25 @@ class Maestro(
  
      suspend fun findElementsByOnDeviceQuery(
          timeoutMs: Long,
@@ -19590,7 +20087,7 @@ index ddedf17..4e576db 100644
      }
  
      suspend fun allElementsMatching(filter: ElementFilter): List<TreeNode> {
-@@ -798,6 +896,44 @@ class Maestro(
+@@ -798,6 +899,44 @@ class Maestro(
          // Mirrors IOSDriver.SCREEN_SETTLE_TIMEOUT_MS (3000ms): the element-stability wait
          // stands in for the settle confirmation the iOS driver could not give, so keep the
          // two budgets aligned when tuning either.
@@ -19862,10 +20359,10 @@ index b2465ec..be6ffe2 100644
  
 diff --git a/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
 new file mode 100644
-index 0000000..a70d8b1
+index 0000000..f31de64
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/drivers/HarmonyOSDriver.kt
-@@ -0,0 +1,833 @@
+@@ -0,0 +1,874 @@
 +package maestro.drivers
 +
 +import maestro.Capability
@@ -19893,6 +20390,9 @@ index 0000000..a70d8b1
 +import maestro.harmonyos.driver.HarmonyOSHostFrameRecording
 +import maestro.harmonyos.driver.HarmonyOSScreenFrame
 +import maestro.harmonyos.driver.StepTransport
++import maestro.harmonyos.driver.HarmonyOSIdQuery
++import maestro.harmonyos.driver.simpleHarmonyId
++import maestro.harmonyos.driver.HarmonyOSPolling
 +import maestro.harmonyos.driver.HarmonyOSWebCheck
 +import maestro.harmonyos.driver.HdcHarmonyOSDevice
 +import maestro.harmonyos.driver.requireIdentifier
@@ -19946,7 +20446,7 @@ index 0000000..a70d8b1
 +    private var connectedPixels: Pair<Int, Int>? = null
 +
 +    val recorderDisplaySize: Pair<Int, Int> get() = checkNotNull(connectedPixels) { "Recorder driver is disconnected" }
-+    private data class HierarchySample(val root: TreeNode, val finishedAt: Long)
++    private data class HierarchySample(val root: TreeNode, val startedAt: Long, val finishedAt: Long = System.nanoTime())
 +    private var lastHierarchy: HierarchySample? = null
 +
 +    override fun name(): String = "HarmonyOS"
@@ -20020,7 +20520,8 @@ index 0000000..a70d8b1
 +        if (!useDisplaySize || device !is HdcHarmonyOSDevice) return null
 +        requireOpen()
 +        val (root, size) = query {
-+            device.layoutWithDisplay(config.commandTimeout)?.also { lastHierarchy = HierarchySample(it.first, System.nanoTime()) }
++            val started = System.nanoTime()
++            device.layoutWithDisplay(config.commandTimeout)?.also { lastHierarchy = HierarchySample(it.first, started) }
 +        } ?: return null
 +        val info = if (size == null) deviceInfo() else rememberSize(size.first, size.second)
 +        return ViewHierarchy(root.filterOutOfBounds(info.widthGrid, info.heightGrid) ?: root)
@@ -20181,7 +20682,29 @@ index 0000000..a70d8b1
 +
 +    fun contentDescriptor(timeout: Duration): TreeNode {
 +        requireOpen()
-+        return query { device.hierarchy(minOf(timeout, config.commandTimeout)).also { lastHierarchy = HierarchySample(it, System.nanoTime()) } }
++        return query {
++            val started = System.nanoTime()
++            device.hierarchy(minOf(timeout, config.commandTimeout)).also { lastHierarchy = HierarchySample(it, started) }
++        }
++    }
++
++    /** Only useful for a positive ID-only assertion without a following consumer of the tree. */
++    fun confirmsVisibleId(id: String, budgetMs: Long): Boolean {
++        if (config.idQuery == HarmonyOSIdQuery.OFF || config.arkWebPort != null || config.accessibilityLayout ||
++            !simpleHarmonyId.matches(id) || budgetMs < 500L || !useDisplaySize) return false
++        requireOpen()
++        val size = lastDeviceInfo ?: return false
++        val timeout = minOf(config.commandTimeout, Duration.ofMillis(minOf(1500L, budgetMs / 3)))
++        return query { device.confirmsVisibleId(id, size.widthGrid, size.heightGrid, timeout, config.idQuery) }
++    }
++
++    internal fun confirmationDelayMs(base: Long, hierarchy: ViewHierarchy): Long {
++        val sample = lastHierarchy ?: return base
++        if (!config.adaptiveWait || config.arkWebPort != null || config.accessibilityLayout ||
++            !HarmonyOSPolling.ordinaryWindow(hierarchy.root, activeAppId ?: config.layoutAppId)) return base
++        return HarmonyOSPolling.delayMs(base, sample.finishedAt - sample.startedAt).also {
++            if (it < base) StepTransport.active()?.record("adaptive=confirm delayMs=$it")
++        }
 +    }
 +
 +    override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> =
@@ -20285,7 +20808,10 @@ index 0000000..a70d8b1
 +        out.flush()
 +    }
 +
-+    override fun isShutdown(): Boolean = !opened || queryFailure != null || !device.isAvailable()
++    /** No I/O. A pending transport error makes this session unusable even if cleanup later succeeds. */
++    val commandCompletionUnconfirmed: Boolean get() = queryFailure != null
++
++    override fun isShutdown(): Boolean = !opened || commandCompletionUnconfirmed || !device.isAvailable()
 +
 +    override fun waitUntilScreenIsStatic(timeoutMs: Long): Boolean {
 +        requireOpen()
@@ -20337,6 +20863,8 @@ index 0000000..a70d8b1
 +        var previous = recentHierarchyMatching(initialHierarchy)
 +        lastHierarchy = null
 +        var previousSampleNanos = 0L
++        val adaptive = config.adaptiveWait && config.arkWebPort == null && !config.accessibilityLayout &&
++            timeoutMs == null && previous == null && StepTransport.active()?.watchingTap() == true
 +        // Reuse a matching pre-action sample from this driver. Input invalidates the sample.
 +        // Post-action settling still needs two fresh samples.
 +        while (true) {
@@ -20353,8 +20881,18 @@ index 0000000..a70d8b1
 +                    return ViewHierarchy(current)
 +                }
 +            }
++            // Count read time toward the first interval only. Once movement is observed, restore
++            // the full delay. The number of independent observations is unchanged.
++            val delay = if (adaptive && previous == null && HarmonyOSPolling.ordinaryWindow(current, owner)) {
++                val normal = config.pollInterval.toMillis()
++                val waitMs = HarmonyOSPolling.delayMs(normal, previousSampleNanos)
++                if (waitMs < normal) {
++                    StepTransport.active()?.record("adaptive=settle delayMs=$waitMs")
++                    Duration.ofMillis(waitMs)
++                } else config.pollInterval
++            } else config.pollInterval
 +            previous = current
-+            if (!pause(deadline)) return null
++            if (!pause(deadline, delay)) return null
 +        }
 +    }
 +
@@ -20677,8 +21215,8 @@ index 0000000..a70d8b1
 +        return deadline - System.nanoTime() >= maxOf(1L, previousNanos)
 +    }
 +
-+    private fun pause(deadline: Long): Boolean {
-+        val nanos = minOf(config.pollInterval.toNanos(), deadline - System.nanoTime())
++    private fun pause(deadline: Long, interval: Duration = config.pollInterval): Boolean {
++        val nanos = minOf(interval.toNanos(), deadline - System.nanoTime())
 +        if (nanos <= 0) return false
 +        try {
 +            Thread.sleep(nanos / 1_000_000, (nanos % 1_000_000).toInt())
@@ -20869,10 +21407,10 @@ index 0000000..1cd7961
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDevice.kt
 new file mode 100644
-index 0000000..821d3c2
+index 0000000..3632095
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDevice.kt
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,41 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.TreeNode
@@ -20898,6 +21436,8 @@ index 0000000..821d3c2
 +        throw UnsupportedOperationException("This HarmonyOS device backend does not support media import.")
 +    fun flowFaults(appId: String, startMs: Long, endMs: Long, timeout: Duration): HarmonyOSFlowFaults? = null
 +    fun hierarchy(timeout: Duration): TreeNode
++    /** False means "check the full tree", never "element absent". */
++    fun confirmsVisibleId(id: String, width: Int, height: Int, timeout: Duration, mode: HarmonyOSIdQuery): Boolean = false
 +    fun inspectWeb(config: HarmonyOSDriverConfig, timeout: Duration): HarmonyOSWebCheck = HarmonyOSWebCheck.UNAVAILABLE
 +    fun queryCss(selector: String, timeout: Duration, hierarchyNodes: List<TreeNode> = emptyList()): List<TreeNode> =
 +        throw UnsupportedOperationException("This HarmonyOS device backend does not support CSS selectors.")
@@ -20914,14 +21454,16 @@ index 0000000..821d3c2
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
 new file mode 100644
-index 0000000..f633faa
+index 0000000..7f7bad2
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSDriverConfig.kt
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +package maestro.harmonyos.driver
 +
 +import java.time.Duration
 +import java.nio.file.Path
++
++enum class HarmonyOSIdQuery { OFF, AUTO, ALWAYS }
 +
 +data class HarmonyOSDriverConfig(
 +    val abilityName: String? = null,
@@ -20948,6 +21490,8 @@ index 0000000..f633faa
 +    // A recorder can attach to an already running app, without calling launchApp.
 +    val layoutAppId: String? = null,
 +    val concurrentShard: Boolean = false,
++    val idQuery: HarmonyOSIdQuery = HarmonyOSIdQuery.OFF,
++    val adaptiveWait: Boolean = false,
 +) {
 +    init {
 +        require((layoutRpcPort == null) == (layoutRpcDevice == null)) { "Set both layout RPC port and target device" }
@@ -21420,6 +21964,83 @@ index 0000000..0064141
 +        if (declared.path("enabled").isBoolean && !declared.path("enabled").booleanValue()) return null
 +        return HarmonyOSLaunchTarget(ability, name)
 +    }
++}
+diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSPolling.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSPolling.kt
+new file mode 100644
+index 0000000..95f68c2
+--- /dev/null
++++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSPolling.kt
+@@ -0,0 +1,33 @@
++package maestro.harmonyos.driver
++
++import maestro.TreeNode
++
++internal object HarmonyOSPolling {
++    // Leave at least two 60 Hz frames between reads. Never reduce a user-selected short poll.
++    fun delayMs(normal: Long, readNanos: Long): Long {
++        if (normal <= 40L) return normal
++        return (normal - readNanos.coerceAtLeast(0L) / 1_000_000).coerceAtLeast(40L)
++    }
++
++    fun ordinaryWindow(root: TreeNode, app: String?): Boolean {
++        if (app.isNullOrBlank()) return false
++        var ownerWindow: String? = null
++        fun visit(node: TreeNode): Boolean {
++            val attributes = node.attributes
++            val type = attributes["class"].orEmpty()
++            if (type.contains("dialog", true) || type.contains("popup", true) ||
++                type.contains("sheet", true) || type.contains("menu", true) || type == "Web") return false
++            when (attributes["bundleName"]) {
++                app -> {
++                    val window = attributes["hostWindowId"]?.takeIf { it.isNotBlank() } ?: return false
++                    if (ownerWindow != null && ownerWindow != window) return false
++                    ownerWindow = window
++                }
++                null, "", "com.ohos.sceneboard" -> Unit
++                else -> return false
++            }
++            return node.children.all(::visit)
++        }
++        return visit(root) && ownerWindow != null
++    }
++}
+diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSReadCosts.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSReadCosts.kt
+new file mode 100644
+index 0000000..4b85922
+--- /dev/null
++++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSReadCosts.kt
+@@ -0,0 +1,32 @@
++package maestro.harmonyos.driver
++
++internal val simpleHarmonyId = Regex("[A-Za-z0-9_-]{1,128}")
++
++/** Per connection. Do not extrapolate from the first (often cold) layout. A point lookup
++ * makes several round trips and loses to a small native tree on many emulators. */
++internal class HarmonyOSReadCosts {
++    private var recent = 0L
++    private var previous = 0L
++    private var queryMs = 250L
++    private var skip = 0
++
++    fun reset() {
++        recent = 0L
++        previous = 0L
++        queryMs = 250L
++        skip = 0
++    }
++
++    fun layout(ms: Long) {
++        previous = recent
++        recent = ms
++        if (skip > 0) skip--
++    }
++
++    fun lookup(ms: Long, hit: Boolean) {
++        queryMs = ms.coerceAtLeast(1L)
++        if (!hit || queryMs >= minOf(previous, recent)) skip = 4
++    }
++
++    fun preferId() = skip == 0 && minOf(previous, recent) > queryMs
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSRecordingDiagnostics.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HarmonyOSRecordingDiagnostics.kt
 new file mode 100644
@@ -22285,10 +22906,10 @@ index 0000000..35a28d5
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
 new file mode 100644
-index 0000000..dc715b5
+index 0000000..30e1204
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/HdcHarmonyOSDevice.kt
-@@ -0,0 +1,848 @@
+@@ -0,0 +1,880 @@
 +package maestro.harmonyos.driver
 +
 +import maestro.Point
@@ -22302,6 +22923,7 @@ index 0000000..dc715b5
 +import maestro.harmonyos.hdc.HdcException
 +import maestro.harmonyos.hdc.HdcTimeoutException
 +import maestro.harmonyos.layout.HierarchyReader
++import maestro.harmonyos.layout.IdLookup
 +import maestro.harmonyos.layout.hasAccessibilityField
 +import maestro.harmonyos.layout.ArkWebLoopback
 +import maestro.harmonyos.layout.LoopbackLayoutChannel
@@ -22353,6 +22975,8 @@ index 0000000..dc715b5
 +    private val concurrentShard: Boolean = false,
 +) : HarmonyOSDevice {
 +    private var rpcMissingAccessibility = false
++    private var idQueryUnsupported = false
++    private val readCosts = HarmonyOSReadCosts()
 +    private var layoutChannel: LoopbackLayoutChannel? = null
 +    private var layoutReason = "not_connected"
 +
@@ -22362,6 +22986,7 @@ index 0000000..dc715b5
 +
 +    private fun layoutRead(backend: String, reason: String, started: Long) {
 +        val elapsed = (System.nanoTime() - started) / 1_000_000
++        if (backend == "rpc") readCosts.layout(elapsed)
 +        lastLayout = mapOf("backend" to backend, "reason" to reason)
 +        logger.info("MAESTRO_LAYOUT backend={} reason={} elapsedMs={}", backend, reason, elapsed)
 +    }
@@ -22387,6 +23012,8 @@ index 0000000..dc715b5
 +        lastLayout = null
 +        splitFocusQueries = false
 +        rpcMissingAccessibility = false
++        idQueryUnsupported = false
++        readCosts.reset()
 +        layoutChannel?.close()
 +        layoutChannel = null
 +        displayRpcUnsupported = false
@@ -22610,6 +23237,32 @@ index 0000000..dc715b5
 +        HarmonyOSSystemScreenRecorder(deviceId, this, { remote, local, timeout ->
 +            hdc.receiveFile(deviceId, remote, local, timeout)
 +        }, config, hdc.recordingResources()).start(out)
++
++    override fun confirmsVisibleId(id: String, width: Int, height: Int, timeout: Duration, mode: HarmonyOSIdQuery): Boolean {
++        val channel = layoutChannel ?: return false
++        if (mode == HarmonyOSIdQuery.OFF || idQueryUnsupported || rpcMissingAccessibility ||
++            accessibilityLayout || arkWeb != null || !simpleHarmonyId.matches(id)) return false
++        if (mode == HarmonyOSIdQuery.AUTO && !readCosts.preferId()) {
++            StepTransport.active()?.record("idQuery=skipped reason=full_layout_cheaper")
++            return false
++        }
++        val started = System.nanoTime()
++        val proof = try {
++            checkInterrupted()
++            channel.visibleId(id, width, height, timeout)
++        } catch (_: HdcException) {
++            // Optional read-only API. Reopen the normal channel for layout, even under required RPC.
++            checkInterrupted()
++            idQueryUnsupported = true
++            null
++        }
++        checkInterrupted()
++        val elapsed = (System.nanoTime() - started) / 1_000_000
++        readCosts.lookup(elapsed, proof == IdLookup.HIT)
++        val outcome = proof?.name?.lowercase() ?: "unavailable"
++        StepTransport.active()?.record("idQuery=$outcome elapsedMs=$elapsed")
++        return proof == IdLookup.HIT
++    }
 +
 +    override fun hierarchy(timeout: Duration): TreeNode {
 +        verifiedArkWebLayout = null
@@ -23382,10 +24035,10 @@ index 0000000..25a231f
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt b/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt
 new file mode 100644
-index 0000000..5fd8bfe
+index 0000000..21ef95b
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/driver/StepTransport.kt
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,91 @@
 +package maestro.harmonyos.driver
 +
 +import kotlinx.coroutines.asContextElement
@@ -23435,6 +24088,7 @@ index 0000000..5fd8bfe
 +    // One adjacent assertion can compare the first post-input sample to the settled one.
 +    // The original TreeNode is never serialized or substituted for an actual selector query.
 +    @Synchronized fun watchFirstLayout() { watching = true }
++    @Synchronized internal fun watchingTap(): Boolean = watching
 +    @Synchronized internal fun sampled(root: TreeNode) {
 +        if (watching) {
 +            firstLayout = root
@@ -25291,7 +25945,7 @@ index 0000000..c460847
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCallDiagnostics.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCallDiagnostics.kt
 new file mode 100644
-index 0000000..3f4e734
+index 0000000..37e86d8
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCallDiagnostics.kt
 @@ -0,0 +1,156 @@
@@ -25351,7 +26005,7 @@ index 0000000..3f4e734
 +    operationId: String? = null,
 +    private val emitLine: (String) -> Unit = ::log,
 +) {
-+    enum class Phase { DISPATCH, SPAWN, WAIT_EXIT, STDOUT_READ, STDERR_READ, DRAIN_STDOUT, DRAIN_STDERR, TERMINATE, CUSTOM_RUNNER, HOST_RETURN, CHECK_RESULT, FINISH }
++    enum class Phase { DISPATCH, SPAWN, WAIT_EXIT, WAIT_CHILDREN, STDOUT_READ, STDERR_READ, DRAIN_STDOUT, DRAIN_STDERR, TERMINATE, CUSTOM_RUNNER, HOST_RETURN, CHECK_RESULT, FINISH }
 +
 +    private val callId = UUID.randomUUID().toString()
 +    private val operationId = safeId(operationId)
@@ -25933,10 +26587,10 @@ index 0000000..d1cbc4a
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCommandRunner.kt b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCommandRunner.kt
 new file mode 100644
-index 0000000..f567f54
+index 0000000..63b0da7
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/hdc/HdcCommandRunner.kt
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,309 @@
 +package maestro.harmonyos.hdc
 +
 +import java.io.ByteArrayOutputStream
@@ -26100,10 +26754,13 @@ index 0000000..f567f54
 +            if (process.waitFor(minOf(remainingNanos(deadline, timeout), poll), TimeUnit.NANOSECONDS)) break
 +        }
 +        val exit = process.exitValue()
-+        // Windows can signal the client before its short-lived helpers have exited.
-+        // Keep checking ownership and draining both streams within the original budget.
-+        if (tree.identities().size > 1) {
-+            val grace = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
++        diagnostics.end(Phase.WAIT_EXIT, exit = exit)
++        // The Windows console host or a helper writing a trailing receipt may still be alive.
++        // Bound the extra drain by the ORIGINAL deadline. Never ignore a process based on its
++        // name or accept the root's exit status as a device receipt.
++        if (tree.identities().size > 1 && tree.hasUnconfirmedProcesses()) {
++            diagnostics.begin(Phase.WAIT_CHILDREN)
++            val grace = System.nanoTime() + minOf(remainingNanos(deadline, timeout), TimeUnit.SECONDS.toNanos(3))
 +            while (tree.hasUnconfirmedProcesses()) {
 +                val remaining = minOf(remainingNanos(deadline, timeout), grace - System.nanoTime())
 +                if (remaining <= 0) throw HdcException("HDC exited while an observed input process was still unconfirmed")
@@ -26113,8 +26770,8 @@ index 0000000..f567f54
 +                val stderr = pump(process.errorStream, err, "stderr", Phase.STDERR_READ)
 +                if (!stdout && !stderr) TimeUnit.NANOSECONDS.sleep(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(10)))
 +            }
++            diagnostics.end(Phase.WAIT_CHILDREN)
 +        }
-+        diagnostics.end(Phase.WAIT_EXIT, exit = exit)
 +        fun drain(stream: InputStream, sink: ByteArrayOutputStream, name: String, read: Phase, phase: Phase): String {
 +            diagnostics.begin(phase)
 +            while (pump(stream, sink, name, read)) {
@@ -27013,10 +27670,10 @@ index 0000000..67a0ea1
 +}
 diff --git a/maestro-client/src/main/java/maestro/harmonyos/layout/LoopbackLayoutChannel.kt b/maestro-client/src/main/java/maestro/harmonyos/layout/LoopbackLayoutChannel.kt
 new file mode 100644
-index 0000000..f272458
+index 0000000..f13105d
 --- /dev/null
 +++ b/maestro-client/src/main/java/maestro/harmonyos/layout/LoopbackLayoutChannel.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,265 @@
 +package maestro.harmonyos.layout
 +
 +import com.fasterxml.jackson.core.JsonFactory
@@ -27120,12 +27777,60 @@ index 0000000..f272458
 +            throw HdcException("UITest closed the display-rotation connection.")
 +        }
 +
++    private fun hypium(method: String, receiver: String?, args: List<Any>, timeout: Duration): JsonNode = exchange(
++        "callHypiumApi", mapOf("api" to method, "this" to receiver, "args" to args, "message_type" to "hypium"), timeout)
++
 +    private fun driverCall(api: String, arguments: List<Any>, timeout: Duration): JsonNode {
-+        fun call(method: String, receiver: String?, args: List<Any>): JsonNode = exchange(
-+            "callHypiumApi", mapOf("api" to method, "this" to receiver, "args" to args, "message_type" to "hypium"), timeout)
-+        val receiver = driverRef ?: call("Driver.create", null, emptyList()).takeIf(JsonNode::isTextual)?.asText()
++        val receiver = driverRef ?: hypium("Driver.create", null, emptyList(), timeout).takeIf(JsonNode::isTextual)?.asText()
 +            ?.takeIf(String::isNotBlank)?.also { driverRef = it } ?: throw HdcException("UITest returned no driver reference")
-+        return call(api, receiver, arguments)
++        return hypium(api, receiver, arguments, timeout)
++    }
++
++    /** Positive proof only. Never return a Component handle or a point that could be tapped later. */
++    @Synchronized
++    fun visibleId(id: String, width: Int, height: Int, timeout: Duration): IdLookup {
++        readDeadlineNanos = System.nanoTime() + timeout.toNanos()
++        val owned = mutableListOf<String>()
++        fun remember(ref: JsonNode, type: String): String {
++            val value = ref.textValue()?.takeIf { it.matches(Regex("$type#[0-9]{1,16}")) }
++                ?: throw HdcException("UITest returned an invalid $type reference")
++            owned.add(value)
++            return value
++        }
++        try {
++            val selector = remember(hypium("On.id", "On#seed", listOf(id), timeout), "On")
++            try {
++                val hits = driverCall("Driver.findComponents", listOf(selector), timeout)
++                if (hits.isNull || hits.isArray && hits.isEmpty) return IdLookup.MISS
++                if (!hits.isArray || hits.size() > 4096) throw HdcException("Invalid UITest component list")
++                hits.forEach { remember(it, "Component") }
++                if (hits.size() != 1) return IdLookup.AMBIGUOUS
++                val component = owned.last()
++                if (hypium("Component.getId", component, emptyList(), timeout).textValue() != id) return IdLookup.MISMATCH
++                val bounds = hypium("Component.getBounds", component, emptyList(), timeout)
++                fun edge(name: String) = bounds.path(name).takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()
++                val left = edge("left") ?: return IdLookup.OUTSIDE
++                val top = edge("top") ?: return IdLookup.OUTSIDE
++                val right = edge("right") ?: return IdLookup.OUTSIDE
++                val bottom = edge("bottom") ?: return IdLookup.OUTSIDE
++                if (edge("displayId") != 0 || left < 0 || top < 0 || right <= left || bottom <= top ||
++                    right > width || bottom > height) return IdLookup.OUTSIDE
++                return IdLookup.HIT
++            } finally {
++                // Never send references from a lost connection to a new daemon.
++                if (connection != null) {
++                    for (refs in owned.chunked(128)) {
++                        if (!hypium("BackendObjectsCleaner", null, refs, timeout).isNull) {
++                            throw HdcException("UITest did not confirm reference cleanup")
++                        }
++                    }
++                }
++            }
++        } catch (error: Exception) {
++            close()
++            if (error is EOFException) throw HdcException("UITest closed the ID lookup connection", error)
++            throw error
++        }
 +    }
 +
 +    private fun exchange(method: String, params: Map<String, Any?>, timeout: Duration): JsonNode {
@@ -27185,6 +27890,8 @@ index 0000000..f272458
 +        driverRef = null
 +    }
 +}
++
++internal enum class IdLookup { HIT, MISS, AMBIGUOUS, MISMATCH, OUTSIDE }
 +
 +private const val MAX_FRAME = 8 * 1024 * 1024
 +
@@ -27649,10 +28356,10 @@ index 0000000..7785dcd
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
 new file mode 100644
-index 0000000..e8c0580
+index 0000000..8e96d3b
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSDriverTest.kt
-@@ -0,0 +1,1181 @@
+@@ -0,0 +1,1182 @@
 +package maestro.harmonyos.driver
 +
 +import com.google.common.truth.Truth.assertThat
@@ -28577,6 +29284,7 @@ index 0000000..e8c0580
 +                    else driver.waitForAppToSettle(null, null, 1000)
 +                }).isSameInstanceAs(error)
 +                val reads = device.layoutReads + device.screenshots
++                assertThat(driver.commandCompletionUnconfirmed).isTrue()
 +                assertThat(driver.isShutdown()).isTrue()
 +                assertThat(assertThrows(HdcTimeoutException::class.java) { driver.inputText("later action") }).isSameInstanceAs(error)
 +                assertThrows(HdcTimeoutException::class.java) { driver.takeScreenshot(Buffer(), false) }
@@ -29152,6 +29860,60 @@ index 0000000..1de35cd
 +    }
 +
 +    companion object { private const val TARGET = "simulated-recovery-target" }
++}
+diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSReadCostsTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSReadCostsTest.kt
+new file mode 100644
+index 0000000..7113de9
+--- /dev/null
++++ b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSReadCostsTest.kt
+@@ -0,0 +1,48 @@
++package maestro.harmonyos.driver
++
++import com.google.common.truth.Truth.assertThat
++import maestro.TreeNode
++import org.junit.jupiter.api.Test
++
++class HarmonyOSReadCostsTest {
++    @Test fun preferTheExistingLayoutPathUnlessTwoRecentReadsCostMoreThanAQuery() {
++        val costs = HarmonyOSReadCosts()
++        assertThat(costs.preferId()).isFalse()
++        costs.layout(800)
++        assertThat(costs.preferId()).isFalse()
++        costs.layout(120)
++        assertThat(costs.preferId()).isFalse()
++        costs.layout(300)
++        costs.layout(320)
++        assertThat(costs.preferId()).isTrue()
++        costs.lookup(350, true)
++        repeat(3) { costs.layout(400); assertThat(costs.preferId()).isFalse() }
++        costs.layout(375)
++        assertThat(costs.preferId()).isTrue()
++        costs.lookup(80, false)
++        assertThat(costs.preferId()).isFalse()
++        costs.reset()
++        assertThat(costs.preferId()).isFalse()
++    }
++
++    @Test fun preserveAMinimumQuietPeriodAndRespectShortCustomPolls() {
++        assertThat(HarmonyOSPolling.delayMs(100, 0)).isEqualTo(100)
++        assertThat(HarmonyOSPolling.delayMs(100, 27_000_000)).isEqualTo(73)
++        assertThat(HarmonyOSPolling.delayMs(100, 210_000_000)).isEqualTo(40)
++        assertThat(HarmonyOSPolling.delayMs(10, 210_000_000)).isEqualTo(10)
++    }
++
++    @Test fun dialogsOtherAppsAndUncertainWindowOwnershipStayOnNormalPacing() {
++        fun node(type: String, window: String, bundle: String = "app") = TreeNode(mutableMapOf(
++            "bundleName" to bundle, "hostWindowId" to window, "class" to type))
++        fun ordinary(vararg nodes: TreeNode) = HarmonyOSPolling.ordinaryWindow(TreeNode(children = nodes.toList()), "app")
++        val page = node("Column", "1")
++        assertThat(ordinary(page, node("WindowScene", "4", "com.ohos.sceneboard"))).isTrue()
++        assertThat(ordinary(page, node("Row", "2"))).isFalse()
++        assertThat(ordinary(node("Column", ""))).isFalse()
++        assertThat(ordinary(page, node("Window", "4", "other"))).isFalse()
++        for (type in listOf("Menu", "AlertDialog", "Popup", "Sheet", "Web")) {
++            assertThat(ordinary(page, node(type, "1"))).isFalse()
++        }
++    }
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSRecordingDiagnosticsTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/driver/HarmonyOSRecordingDiagnosticsTest.kt
 new file mode 100644
@@ -34530,10 +35292,10 @@ index 0000000..5755356
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/ProcessHdcCommandRunnerTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/ProcessHdcCommandRunnerTest.kt
 new file mode 100644
-index 0000000..a020bf6
+index 0000000..5d98480
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/hdc/ProcessHdcCommandRunnerTest.kt
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,307 @@
 +package maestro.harmonyos.hdc
 +
 +import com.google.common.truth.Truth.assertThat
@@ -34586,6 +35348,26 @@ index 0000000..a020bf6
 +            val child = temporary.createTempFile("hdc-input-child", ".pid")
 +            try {
 +                val result = tracked("spawn-trailer", parent.path, child.path)
++                assertThat(result.exitCode).isEqualTo(0)
++                assertThat(result.stdout.trim()).isEqualTo("trailing output")
++                assertThat(result.stderr.trim()).isEqualTo("trailing error")
++                assertStopped(parent)
++                assertStopped(child)
++            } finally {
++                stopFromPidFile(parent)
++                stopFromPidFile(child)
++            }
++        }
++    }
++
++    @Test
++    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
++    fun `an observed helper can deliver the only receipt after the first second`() {
++        TempFileHandler().use { temporary ->
++            val parent = temporary.createTempFile("hdc-delayed-parent", ".pid")
++            val child = temporary.createTempFile("hdc-delayed-child", ".pid")
++            try {
++                val result = tracked("spawn-late-trailer", parent.path, child.path)
 +                assertThat(result.exitCode).isEqualTo(0)
 +                assertThat(result.stdout.trim()).isEqualTo("trailing output")
 +                assertThat(result.stderr.trim()).isEqualTo("trailing error")
@@ -34799,17 +35581,17 @@ index 0000000..a020bf6
 +                ProcessBuilder(command("sleep", arguments[2])).inheritIO().start()
 +                Thread.sleep(30000)
 +            }
-+            "trailer" -> {
++            "trailer", "late-trailer" -> {
 +                File(arguments[1]).writeText(ProcessHandle.current().pid().toString())
-+                Thread.sleep(750)
++                Thread.sleep(if (arguments[0] == "late-trailer") 2100 else 750)
 +                println("trailing output")
 +                System.err.println("trailing error")
 +            }
-+            "spawn-and-exit", "spawn-trailer" -> {
++            "spawn-and-exit", "spawn-trailer", "spawn-late-trailer" -> {
 +                // The descendant retains the parent's pipe handles after the root exits.
 +                // This exercises output-drain timeout independently from waitFor timeout.
 +                File(arguments[1]).writeText(ProcessHandle.current().pid().toString())
-+                val mode = if (arguments[0] == "spawn-trailer") "trailer" else "sleep"
++                val mode = if (arguments[0].endsWith("trailer")) arguments[0].removePrefix("spawn-") else "sleep"
 +                ProcessBuilder(command(mode, arguments[2])).inheritIO().start()
 +                val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
 +                while (File(arguments[2]).readText().trim().toLongOrNull() == null && System.nanoTime() < deadline) Thread.sleep(10)
@@ -35969,10 +36751,10 @@ index 0000000..b497adb
 +}
 diff --git a/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
 new file mode 100644
-index 0000000..d98ecfa
+index 0000000..71c5673
 --- /dev/null
 +++ b/maestro-client/src/test/kotlin/maestro/harmonyos/layout/LayoutBackendTest.kt
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,392 @@
 +package maestro.harmonyos.layout
 +
 +import com.google.common.truth.Truth.assertThat
@@ -36262,6 +37044,67 @@ index 0000000..d98ecfa
 +                assertThat(device.displaySize(budget)).isEqualTo(1260 to 2720)
 +                assertThat(device.hierarchy(budget).attributes["text"]).isEqualTo("RPC")
 +                assertThat(device.displaySize(budget)).isEqualTo(2720 to 1260)
++                peer.get(5, TimeUnit.SECONDS)
++            } finally {
++                device.disconnect()
++                executor.shutdownNow()
++            }
++        }
++    }
++
++    @Test
++    fun `an ID hit must be unique on the primary screen and release all temporary handles`() {
++        listener().use { server ->
++            val executor = Executors.newSingleThreadExecutor()
++            val device = HdcFixture(server.localPort).device(requireLayoutRpc = true)
++            try {
++                val peer = executor.submit {
++                    server.accept().use { socket ->
++                        socket.soTimeout = 3000
++                        val input = socket.getInputStream().buffered()
++                        val output = socket.getOutputStream()
++                        val mapper = ObjectMapper()
++                        fun respond(api: String, result: Any?, args: List<String>? = null) {
++                            val request = mapper.readTree(receiveLayoutFrame(input))
++                            val params = request["params"]
++                            check(params["api"].asText() == api)
++                            if (args != null) check(params["args"].map { it.asText() } == args)
++                            output.write(mapper.writeValueAsBytes(mapOf("result" to result)))
++                        }
++                        repeat(6) { index ->
++                            respond("On.id", "On#$index", listOf("open"))
++                            if (index == 0) respond("Driver.create", "Driver#1")
++                            val matches = when (index) {
++                                0 -> null
++                                1 -> listOf("Component#1", "Component#2")
++                                else -> listOf("Component#3")
++                            }
++                            respond("Driver.findComponents", matches, listOf("On#$index"))
++                            if (index >= 2) respond("Component.getId", if (index == 2) "other" else "open")
++                            if (index >= 3) respond("Component.getBounds", mapOf(
++                                "left" to 10, "top" to 10, "right" to if (index == 3) 800 else 30, "bottom" to 70,
++                                "displayId" to if (index == 4) 1 else 0))
++                            respond("BackendObjectsCleaner", null, listOf("On#$index") + matches.orEmpty())
++                        }
++                        respond("On.id", null)
++                    }
++                    server.accept().use { socket ->
++                        socket.soTimeout = 3000
++                        check(String(receiveLayoutFrame(socket.getInputStream().buffered())).contains("captureLayout"))
++                        socket.getOutputStream().write("""{"result":{"attributes":{"text":"fresh"},"children":[]}}""".toByteArray())
++                    }
++                }
++                device.connect()
++                fun lookup(id: String) = device.confirmsVisibleId(id, 400, 800, budget,
++                    maestro.harmonyos.driver.HarmonyOSIdQuery.ALWAYS)
++                assertThat(lookup("a.*")).isFalse()
++                repeat(5) { assertThat(lookup("open")).isFalse() }
++                assertThat(lookup("open")).isTrue()
++                // Unknown/unsupported selector result deactivates point queries, not the required RPC channel.
++                assertThat(lookup("open")).isFalse()
++                assertThat(lookup("open")).isFalse()
++                assertThat(device.hierarchy(budget).attributes["text"]).isEqualTo("fresh")
++                assertThat(device.hasUnconfirmedWork()).isFalse()
 +                peer.get(5, TimeUnit.SECONDS)
 +            } finally {
 +                device.disconnect()
@@ -36748,7 +37591,7 @@ index 0000000..001faeb
 +    return count
 +}
 diff --git a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
-index 8cf7afb..d5b9627 100644
+index 8cf7afb..77f0f2c 100644
 --- a/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 +++ b/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt
 @@ -20,7 +20,10 @@
@@ -36869,7 +37712,7 @@ index 8cf7afb..d5b9627 100644
      private val effectiveListeners: List<OrchestraListener> = listOf(artifactsGenerator) + listeners
  
      private var commandSequenceCounter: Int = 0
-@@ -194,10 +244,31 @@ class Orchestra(
+@@ -194,10 +244,32 @@ class Orchestra(
      // equality, so two identical commands would collide as map keys.
      private val commandStartTimes = mutableMapOf<Int, Long>()
  
@@ -36878,6 +37721,7 @@ index 8cf7afb..d5b9627 100644
 +        val context: ExecutionContext,
 +        val transport: StepTransport?,
 +        var terminal: Boolean = false,
++        var nextMayUseLayout: Boolean = false,
 +        val elementWaits: MutableList<ElementWaitObservation> = mutableListOf(),
 +    )
 +    private val executingCommands = ArrayDeque<ExecutingCommand>()
@@ -36901,7 +37745,7 @@ index 8cf7afb..d5b9627 100644
      )
  
      /** The flow's declared app, with `${...}` evaluated. Null when it has none or it doesn't evaluate. */
-@@ -226,8 +297,31 @@ class Orchestra(
+@@ -226,8 +298,31 @@ class Orchestra(
      }
  
      suspend fun runFlow(commands: List<MaestroCommand>): FlowResult {
@@ -36934,7 +37778,7 @@ index 8cf7afb..d5b9627 100644
  
          val config = YamlCommandReader.getConfig(commands)
  
-@@ -236,9 +330,15 @@ class Orchestra(
+@@ -236,9 +331,15 @@ class Orchestra(
  
          onFlowStart(commands)
          dispatch("onFlowStart") { it.onFlowStart() }
@@ -36950,7 +37794,7 @@ index 8cf7afb..d5b9627 100644
          try {
              executeDefineVariablesCommands(commands, config)
              // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
-@@ -253,6 +353,8 @@ class Orchestra(
+@@ -253,6 +354,8 @@ class Orchestra(
                      commands = it,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -36959,7 +37803,7 @@ index 8cf7afb..d5b9627 100644
                  )
              } ?: true
  
-@@ -261,52 +363,103 @@ class Orchestra(
+@@ -261,52 +364,103 @@ class Orchestra(
                      commands = filteredCommands,
                      config = config,
                      shouldReinitJsEngine = false,
@@ -37093,7 +37937,7 @@ index 8cf7afb..d5b9627 100644
              }
  
              exception?.let { throw it }
-@@ -315,14 +468,33 @@ class Orchestra(
+@@ -315,14 +469,33 @@ class Orchestra(
                  success = onCompleteSuccess && flowSuccess,
                  debugOutput = artifactsGenerator.debugOutput,
                  artifactManifest = artifactsGenerator.artifactManifest,
@@ -37127,7 +37971,7 @@ index 8cf7afb..d5b9627 100644
      ): Boolean {
          if (shouldReinitJsEngine) {
              initJsEngine(config)
-@@ -338,11 +510,7 @@ class Orchestra(
+@@ -338,11 +511,7 @@ class Orchestra(
                  // Check for pause before executing each command
                  flowController.waitIfPaused()
  
@@ -37140,16 +37984,16 @@ index 8cf7afb..d5b9627 100644
  
                  jsEngine.onLogMessage { msg ->
                      val metadata = getMetadata(command)
-@@ -370,7 +538,7 @@ class Orchestra(
+@@ -370,7 +539,7 @@ class Orchestra(
                          // failed command instead of leaving the step stuck in RUNNING.
                          val evaluatedCommand = command.evaluateScripts(jsEngine)
                          updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
 -                        executeCommand(evaluatedCommand, config)
-+                        executeObserved(evaluatedCommand, config)
++                        executeObserved(evaluatedCommand, config, commands.getOrNull(index + 1))
                          dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                          onCommandComplete(index, command)
                      } catch (e: MaestroException) {
-@@ -397,16 +565,21 @@ class Orchestra(
+@@ -397,16 +566,21 @@ class Orchestra(
                  } catch (e: DeviceConnectionException) {
                      throw e
                  } catch (e: Throwable) {
@@ -37172,12 +38016,18 @@ index 8cf7afb..d5b9627 100644
              }
          return true
      }
-@@ -428,10 +601,15 @@ class Orchestra(
+@@ -428,10 +602,21 @@ class Orchestra(
      /**
       * Returns true if the command mutated device state (i.e. interacted with the device), false otherwise.
       */
-+    private suspend fun executeObserved(command: MaestroCommand, config: MaestroConfig?): Boolean {
-+        val trace = executingCommands.last().transport ?: return executeCommand(command, config)
++    private suspend fun executeObserved(command: MaestroCommand, config: MaestroConfig?, next: MaestroCommand?): Boolean {
++        val frame = executingCommands.last()
++        val trace = frame.transport ?: return executeCommand(command, config)
++        // Avoid a point query that forces an extra full layout for an adjacent selector.
++        frame.nextMayUseLayout = when (next?.asCommand()) {
++            is TapOnElementCommand, is AssertConditionCommand, is AssertCommand -> true
++            else -> false
++        }
 +        return trace.observe { executeCommand(command, config) }
 +    }
 +
@@ -37189,7 +38039,7 @@ index 8cf7afb..d5b9627 100644
  
          return when (command) {
              is TapOnElementCommand -> {
-@@ -439,6 +617,7 @@ class Orchestra(
+@@ -439,6 +624,7 @@ class Orchestra(
                      command = command,
                      retryIfNoChange = command.retryIfNoChange ?: false,
                      waitUntilVisible = command.waitUntilVisible ?: false,
@@ -37197,7 +38047,7 @@ index 8cf7afb..d5b9627 100644
                      config = config
                  )
              }
-@@ -455,7 +634,7 @@ class Orchestra(
+@@ -455,7 +641,7 @@ class Orchestra(
              is SwipeCommand -> swipeCommand(command)
              is AssertCommand -> assertCommand(command)
              is AssertScreenshotCommand -> assertScreenshotCommand(command)
@@ -37206,7 +38056,7 @@ index 8cf7afb..d5b9627 100644
              is AssertNoDefectsWithAICommand -> assertNoDefectsWithAICommand(command, maestroCommand)
              is AssertWithAICommand -> assertWithAICommand(command, maestroCommand)
              is ExtractTextWithAICommand -> extractTextWithAICommand(command, maestroCommand)
-@@ -494,7 +673,7 @@ class Orchestra(
+@@ -494,7 +680,7 @@ class Orchestra(
              else -> true
          }.also { mutating ->
              if (mutating) {
@@ -37215,7 +38065,7 @@ index 8cf7afb..d5b9627 100644
              }
          }
      }
-@@ -557,7 +736,8 @@ class Orchestra(
+@@ -557,7 +743,8 @@ class Orchestra(
          return true
      }
  
@@ -37225,7 +38075,7 @@ index 8cf7afb..d5b9627 100644
          val timeout = (command.timeoutMs() ?: lookupTimeoutMs)
          val debugMessage = """
              Assertion '${command.condition.description()}' failed. Check the UI hierarchy in debug artifacts to verify the element state and properties.
-@@ -567,7 +747,36 @@ class Orchestra(
+@@ -567,7 +754,49 @@ class Orchestra(
              - Element may be temporarily unavailable due to loading state
              - This could be a real regression that needs to be addressed
          """.trimIndent()
@@ -37250,11 +38100,24 @@ index 8cf7afb..d5b9627 100644
 +                        }
 +                        previous.takeIf { hit }
 +                    } else null
-+                    // Retain the original clock across a chain of hits. A miss always polls the device.
-+                    lookupSample = cached?.copy(context = context, firstAfterTap = null) ?: findElement(
-+                        selector, command.optional, lookupTimeout, captureHierarchyOnFailure = false,
-+                        retainFullHierarchy = reusable,
-+                    ).takeIf { reusable }?.let { LookupSample(it.hierarchy, context) }
++                    // A focused lookup cannot supply a full tree to the next command. A miss, a duplicate,
++                    // or an unsupported endpoint consumes only part of the existing lookup budget.
++                    val id = selector.idRegex
++                    val started = System.nanoTime()
++                    val proved = cached == null && reusable && execution?.nextMayUseLayout == false &&
++                        id != null && selector.copy(idRegex = null) == ElementSelector() &&
++                        StepTransport.measure(StepTransport.Phase.LOOKUP) {
++                            (maestro.driver as HarmonyOSDriver).confirmsVisibleId(id, lookupTimeout)
++                        }
++                    lookupSample = when {
++                        cached != null -> cached.copy(context = context, firstAfterTap = null)
++                        proved -> null
++                        else -> findElement(
++                            selector, command.optional,
++                            (lookupTimeout - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).coerceAtLeast(0L),
++                            captureHierarchyOnFailure = false, retainFullHierarchy = reusable,
++                        ).takeIf { reusable }?.let { LookupSample(it.hierarchy, context) }
++                    }
 +                } else null,
 +                onElementWait = if (execution != null && maestro.driver is HarmonyOSDriver) { observation ->
 +                    execution.elementWaits.add(observation)
@@ -37263,7 +38126,7 @@ index 8cf7afb..d5b9627 100644
              throw MaestroException.AssertionFailure(
                  message = "Assertion is false: ${command.condition.description()}",
                  hierarchyRoot = maestro.viewHierarchy().root,
-@@ -678,17 +887,14 @@ class Orchestra(
+@@ -678,17 +907,14 @@ class Orchestra(
          return false
      }
  
@@ -37286,7 +38149,7 @@ index 8cf7afb..d5b9627 100644
                      "If you are using a variable, make sure it evaluates to a numeric value."
              )
  
-@@ -715,15 +921,8 @@ class Orchestra(
+@@ -715,15 +941,8 @@ class Orchestra(
                      "Create it at one of the searched locations above."
              )
  
@@ -37303,7 +38166,7 @@ index 8cf7afb..d5b9627 100644
              val elementResult = findElement(cropOn, optional = command.optional)
              val bounds = elementResult.element.bounds
              if (bounds.width <= 0 || bounds.height <= 0) {
-@@ -733,12 +932,14 @@ class Orchestra(
+@@ -733,12 +952,14 @@ class Orchestra(
                      debugMessage = "The assertScreenshot command with cropOn requires an element with positive dimensions. The found element has bounds: x=${bounds.x}, y=${bounds.y}, width=${bounds.width}, height=${bounds.height}."
                  )
              }
@@ -37323,7 +38186,7 @@ index 8cf7afb..d5b9627 100644
  
          val expectedImage: BufferedImage = ImageIO.read(expectedFile) ?: throw MaestroException.AssertionFailure(
              message = "Failed to read image file: ${expectedFile.absolutePath}. Unsupported image format or file could not be read.",
-@@ -746,18 +947,21 @@ class Orchestra(
+@@ -746,18 +967,21 @@ class Orchestra(
              debugMessage = "The assertScreenshot command requires a valid image file. Supported formats include PNG, JPEG, GIF, BMP, TIFF, and WBMP. The file at ${expectedFile.absolutePath} could not be read."
          )
  
@@ -37354,7 +38217,7 @@ index 8cf7afb..d5b9627 100644
              is ScreenshotMatch.Result.Match -> return false // Screenshots are non-interactive
              is ScreenshotMatch.Result.SizeMismatch -> throw MaestroException.AssertionFailure(
                  message = "Screenshot size mismatch: ${command.description()} - expected ${result.expectedWidth}x${result.expectedHeight}, actual ${result.actualWidth}x${result.actualHeight}. Screenshots must have the same dimensions to compare.",
-@@ -767,7 +971,11 @@ class Orchestra(
+@@ -767,7 +991,11 @@ class Orchestra(
              is ScreenshotMatch.Result.Mismatch -> throw MaestroException.AssertionFailure(
                  message = "Comparison error: ${command.description()} - threshold not met, current: ${result.matchPercent}%",
                  hierarchyRoot = maestro.viewHierarchy().root,
@@ -37367,7 +38230,7 @@ index 8cf7afb..d5b9627 100644
              )
          }
      }
-@@ -829,9 +1037,10 @@ class Orchestra(
+@@ -829,9 +1057,10 @@ class Orchestra(
  
      private suspend fun clearAppStateCommand(command: ClearStateCommand): Boolean {
          maestro.clearAppState(command.appId)
@@ -37381,7 +38244,7 @@ index 8cf7afb..d5b9627 100644
  
          return true
      }
-@@ -864,7 +1073,7 @@ class Orchestra(
+@@ -864,7 +1093,7 @@ class Orchestra(
          do {
              yield()
              try {
@@ -37390,7 +38253,7 @@ index 8cf7afb..d5b9627 100644
                  val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
  
                  logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
-@@ -953,7 +1162,7 @@ class Orchestra(
+@@ -953,7 +1182,7 @@ class Orchestra(
      }
  
      private suspend fun repeatCommand(command: RepeatCommand, maestroCommand: MaestroCommand, config: MaestroConfig?): Boolean {
@@ -37399,7 +38262,7 @@ index 8cf7afb..d5b9627 100644
  
          var counter = 0
          var metadata = getMetadata(maestroCommand)
-@@ -993,30 +1202,62 @@ class Orchestra(
+@@ -993,30 +1222,62 @@ class Orchestra(
      }
  
      private suspend fun retryCommand(command: RetryCommand, config: MaestroConfig?): Boolean {
@@ -37479,7 +38342,7 @@ index 8cf7afb..d5b9627 100644
      }
  
      private fun updateMetadata(rawCommand: MaestroCommand, metadata: CommandMetadata) {
-@@ -1047,8 +1288,52 @@ class Orchestra(
+@@ -1047,8 +1308,52 @@ class Orchestra(
      ) {
          val finishedAt = System.currentTimeMillis()
          val startedAt = commandStartTimes.remove(sequenceNumber) ?: finishedAt
@@ -37534,7 +38397,7 @@ index 8cf7afb..d5b9627 100644
          }
      }
  
-@@ -1078,6 +1363,8 @@ class Orchestra(
+@@ -1078,6 +1383,8 @@ class Orchestra(
          condition: Condition?,
          commandOptional: Boolean,
          timeoutMs: Long? = null,
@@ -37543,7 +38406,7 @@ index 8cf7afb..d5b9627 100644
      ): Boolean {
          if (condition == null) {
              return true
-@@ -1090,48 +1377,36 @@ class Orchestra(
+@@ -1090,48 +1397,36 @@ class Orchestra(
          }
  
          condition.scriptCondition?.let { value ->
@@ -37609,7 +38472,7 @@ index 8cf7afb..d5b9627 100644
                      )
                      // Element is still visible
                      null
-@@ -1140,6 +1415,8 @@ class Orchestra(
+@@ -1140,6 +1435,8 @@ class Orchestra(
                      true
                  }
              }
@@ -37618,7 +38481,7 @@ index 8cf7afb..d5b9627 100644
  
              if (disappeared != true) {
                  return false
-@@ -1149,7 +1426,10 @@ class Orchestra(
+@@ -1149,7 +1446,10 @@ class Orchestra(
          return true
      }
  
@@ -37630,7 +38493,7 @@ index 8cf7afb..d5b9627 100644
          jsEngine.enterScope()
          subflowDepth++
  
-@@ -1157,20 +1437,15 @@ class Orchestra(
+@@ -1157,20 +1457,15 @@ class Orchestra(
              commands
                  .mapIndexed { index, command ->
                      yield()
@@ -37650,11 +38513,11 @@ index 8cf7afb..d5b9627 100644
                              val evaluatedCommand = command.evaluateScripts(jsEngine)
                              updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
 -                            executeCommand(evaluatedCommand, config)
-+                            executeObserved(evaluatedCommand, config)
++                            executeObserved(evaluatedCommand, config, commands.getOrNull(index + 1))
                                  .also {
                                      dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                                      onCommandComplete(index, command)
-@@ -1201,6 +1476,7 @@ class Orchestra(
+@@ -1201,6 +1496,7 @@ class Orchestra(
                      } catch (e: DeviceConnectionException) {
                          throw e
                      } catch (e: Throwable) {
@@ -37662,7 +38525,7 @@ index 8cf7afb..d5b9627 100644
                          dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                          when (onCommandFailed(index, command, e)) {
                              ErrorResolution.FAIL -> throw e
-@@ -1210,6 +1486,7 @@ class Orchestra(
+@@ -1210,6 +1506,7 @@ class Orchestra(
                              }
                          }
                      }
@@ -37670,7 +38533,7 @@ index 8cf7afb..d5b9627 100644
                  }
                  .any { it }
          } finally {
-@@ -1234,7 +1511,7 @@ class Orchestra(
+@@ -1234,7 +1531,7 @@ class Orchestra(
              val onCompleteSuccess: Boolean
              try {
                  val onStartSuccess = subflowConfig?.onFlowStart?.commands?.let {
@@ -37679,7 +38542,7 @@ index 8cf7afb..d5b9627 100644
                  } ?: true
  
                  if (onStartSuccess) {
-@@ -1247,7 +1524,7 @@ class Orchestra(
+@@ -1247,7 +1544,7 @@ class Orchestra(
              } finally {
                  onCompleteSuccess = if (currentCoroutineContext().isActive) {
                      subflowConfig?.onFlowComplete?.commands?.let {
@@ -37688,7 +38551,7 @@ index 8cf7afb..d5b9627 100644
                      } ?: true
                  } else {
                      true
-@@ -1342,9 +1619,12 @@ class Orchestra(
+@@ -1342,9 +1639,12 @@ class Orchestra(
              maestro.clearAppState(command.appId)
          }
  
@@ -37704,7 +38567,7 @@ index 8cf7afb..d5b9627 100644
  
          maestro.launchApp(
              appId = command.appId,
-@@ -1392,39 +1672,44 @@ class Orchestra(
+@@ -1392,39 +1692,44 @@ class Orchestra(
          command: TapOnElementCommand,
          retryIfNoChange: Boolean,
          waitUntilVisible: Boolean,
@@ -37712,7 +38575,6 @@ index 8cf7afb..d5b9627 100644
          config: MaestroConfig?,
 -    ): Boolean {
 -        val result = findElement(command.selector, optional = command.optional)
--
 +    ): Boolean = maestro.withCssTapScope(command.selector.css) {
 +        val selector = command.selector
 +        val ordinary = maestro.driver is HarmonyOSDriver && beforeCommand == null &&
@@ -37729,6 +38591,24 @@ index 8cf7afb..d5b9627 100644
 +        } else null
 +        val result = findElement(selector, optional = command.optional)
 +        val prior = earlier?.takeIf { filter?.invoke(result.hierarchy.aggregate())?.singleOrNull() === result.element.treeNode }
+ 
++        maestro.tap(
++            element = result.element,
++            initialHierarchy = result.hierarchy,
++            retryIfNoChange = retryIfNoChange,
++            waitUntilVisible = waitUntilVisible,
++            longPress = command.longPress ?: false,
++            appId = evaluatedAppId(config),
++            tapRepeat = command.repeat,
++            waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
++            cssSelector = command.selector.css,
++            relativeTapPoint = command.relativePoint?.let { calculateElementRelativePoint(result.element, it) },
++            previousHierarchy = prior,
++            onHarmonySettled = if (ordinary) { stable ->
++                val frame = executingCommands.last()
++                lookupSample = LookupSample(stable, frame.context, firstAfterTap = frame.transport?.takeFirstLayout())
++            } else null,
++        )
  
 -        // Handle element-relative tap if specified
 -        val relativePoint = command.relativePoint
@@ -37756,30 +38636,13 @@ index 8cf7afb..d5b9627 100644
 -                waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
 -            )
 -        }
-+        maestro.tap(
-+            element = result.element,
-+            initialHierarchy = result.hierarchy,
-+            retryIfNoChange = retryIfNoChange,
-+            waitUntilVisible = waitUntilVisible,
-+            longPress = command.longPress ?: false,
-+            appId = evaluatedAppId(config),
-+            tapRepeat = command.repeat,
-+            waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
-+            cssSelector = command.selector.css,
-+            relativeTapPoint = command.relativePoint?.let { calculateElementRelativePoint(result.element, it) },
-+            previousHierarchy = prior,
-+            onHarmonySettled = if (ordinary) { stable ->
-+                val frame = executingCommands.last()
-+                lookupSample = LookupSample(stable, frame.context, firstAfterTap = frame.transport?.takeFirstLayout())
-+            } else null,
-+        )
- 
+-
 -        return true
 +        true
      }
  
      private suspend fun tapOnPoint(
-@@ -1487,6 +1772,18 @@ class Orchestra(
+@@ -1487,6 +1792,18 @@ class Orchestra(
          selector: ElementSelector,
          optional: Boolean,
          timeoutMs: Long? = null,
@@ -37798,7 +38661,7 @@ index 8cf7afb..d5b9627 100644
      ): FindElementResult {
          val timeout =
              timeoutMs ?: adjustedToLatestInteraction(
-@@ -1501,8 +1798,7 @@ class Orchestra(
+@@ -1501,8 +1818,7 @@ class Orchestra(
              var fullHierarchy = ViewHierarchy(TreeNode())
              val found = MaestroTimer.withTimeoutSuspend(timeout) {
                  fullHierarchy = maestro.viewHierarchy()
@@ -37808,7 +38671,7 @@ index 8cf7afb..d5b9627 100644
              }
              if (found == null) {
                  // Both "parent never matched" and "parent matched but child isn't in it" leave `found`
-@@ -1540,7 +1836,7 @@ class Orchestra(
+@@ -1540,7 +1856,7 @@ class Orchestra(
                      debugMessage = childOfDebugMessage
                  )
              }
@@ -37817,7 +38680,7 @@ index 8cf7afb..d5b9627 100644
          }
  
  
-@@ -1557,7 +1853,7 @@ class Orchestra(
+@@ -1557,7 +1873,7 @@ class Orchestra(
              filter = filterFunc
          ) ?: throw MaestroException.ElementNotFound(
              "Element not found: $description",
@@ -37826,7 +38689,7 @@ index 8cf7afb..d5b9627 100644
              debugMessage = exceptionDebugMessage
          )
      }
-@@ -1610,6 +1906,19 @@ class Orchestra(
+@@ -1610,6 +1926,19 @@ class Orchestra(
          return listOfNotNull(whatFailed, elsewhere).joinToString(" ") + "\n\nPossible causes:\n" + causes
      }
  
@@ -37846,7 +38709,7 @@ index 8cf7afb..d5b9627 100644
      private fun resolveParentHierarchy(
          selector: ElementSelector?,
          hierarchy: ViewHierarchy,
-@@ -1628,7 +1937,7 @@ class Orchestra(
+@@ -1628,7 +1957,7 @@ class Orchestra(
          val onDeviceQueries = Filters.OnDeviceQueries(maestro)
          val built = buildFilter(selector, onDeviceQueries)
          return built.copy(
@@ -37855,7 +38718,7 @@ index 8cf7afb..d5b9627 100644
          )
      }
  
-@@ -1839,10 +2148,17 @@ class Orchestra(
+@@ -1839,10 +2168,17 @@ class Orchestra(
          return true
      }
  
@@ -37877,7 +38740,7 @@ index 8cf7afb..d5b9627 100644
  
      private suspend fun copyTextFromCommand(command: CopyTextFromCommand): Boolean {
          val result = findElement(command.selector, optional = command.optional)
-@@ -1888,7 +2204,8 @@ class Orchestra(
+@@ -1888,7 +2224,8 @@ class Orchestra(
              executeCommands(
                  commands = it,
                  config = config,
@@ -40353,10 +41216,10 @@ index 8d26bd4..66f15f2 100644
    
 diff --git a/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt b/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt
 new file mode 100644
-index 0000000..15d83b9
+index 0000000..acb8030
 --- /dev/null
 +++ b/maestro-test/src/test/kotlin/maestro/harmonyos/HarmonyOSFlowIntegrationTest.kt
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,433 @@
 +package maestro.harmonyos
 +
 +import com.fasterxml.jackson.databind.ObjectMapper
@@ -40681,11 +41544,44 @@ index 0000000..15d83b9
 +        }
 +    }
 +
++    @Test
++    fun `only an isolated plain positive ID can avoid loading a full hierarchy`() {
++        for ((file, debug, hit) in listOf(
++            Triple("positive-id.yaml", false, true), Triple("positive-id.yaml", false, false),
++            Triple("positive-id.yaml", true, true), Triple("other-lookups.yaml", false, true),
++            Triple("adjacent-target.yaml", false, true),
++        )) {
++            val ids = mutableListOf<String>()
++            withFlow(file, debug = debug, pointQuery = true, deviceBackend = { base ->
++                object : HarmonyOSDevice by identified(base) {
++                    override fun displaySize(timeout: Duration) = 400 to 800
++                    override fun confirmsVisibleId(id: String, width: Int, height: Int, timeout: Duration,
++                        mode: maestro.harmonyos.driver.HarmonyOSIdQuery): Boolean {
++                        ids.add(id)
++                        check(width == 400 && height == 800 && timeout.toMillis() in 1..1000)
++                        return hit
++                    }
++                }
++            }) { flow ->
++                val before = flow.device.layoutCount
++                assertThat(runBlocking { flow.orchestra.runFlow(flow.commands) }.success).isTrue()
++                if (file == "positive-id.yaml" && !debug) {
++                    assertThat(ids).containsExactly("open-form")
++                    assertThat(flow.device.layoutCount - before).isEqualTo(if (hit) 0 else 1)
++                } else {
++                    assertThat(ids).isEmpty()
++                    assertThat(flow.device.layoutCount).isGreaterThan(before)
++                }
++            }
++        }
++    }
++
 +    private fun withFlow(
 +        filename: String,
 +        device: SimulatedHarmonyOSDevice = SimulatedHarmonyOSDevice(),
 +        deviceBackend: (HarmonyOSDevice) -> HarmonyOSDevice = { it },
 +        debug: Boolean = false,
++        pointQuery: Boolean = false,
 +        block: (FlowFixture) -> Unit,
 +    ) {
 +        TempFileHandler().use { temporary ->
@@ -40709,6 +41605,7 @@ index 0000000..15d83b9
 +                    commandTimeout = Duration.ofSeconds(2),
 +                    settleTimeout = Duration.ofMillis(250),
 +                    pollInterval = Duration.ofMillis(1),
++                    idQuery = if (pointQuery) maestro.harmonyos.driver.HarmonyOSIdQuery.ALWAYS else maestro.harmonyos.driver.HarmonyOSIdQuery.OFF,
 +                ),
 +            )
 +            driver.open()
@@ -40726,7 +41623,7 @@ index 0000000..15d83b9
 +                    listeners = listOf(recorder),
 +                    maestro = maestro,
 +                    artifactsDir = artifacts,
-+                    lookupTimeoutMs = 0L,
++                    lookupTimeoutMs = if (pointQuery) 3000L else 0L,
 +                    optionalLookupTimeoutMs = 0L,
 +                    scope = scope,
 +                    beforeCommand = if (debug) { _, _ -> } else null,
@@ -40752,7 +41649,7 @@ index 0000000..15d83b9
 +            "flow.yaml", "enter-name.yaml", "assertion-failure.yaml", "remote-failure.yaml", "unsupported.yaml",
 +            "scroll-flow.yaml", "enter-scroll-name.yaml", "scroll-not-found.yaml", "sequential-flows.yaml",
 +            "scoped-assertions.yaml", "adjacent-target.yaml", "gesture-dispatch.yaml",
-+            "css-assertions.yaml",
++            "css-assertions.yaml", "positive-id.yaml", "other-lookups.yaml",
 +        )
 +    }
 +}
@@ -42101,6 +42998,31 @@ index 0000000..b7b2c87
 +    repeat: 2
 +    retryTapIfNoChange: false
 +- assertVisible: 提交
+diff --git a/maestro-test/src/test/resources/harmonyos/other-lookups.yaml b/maestro-test/src/test/resources/harmonyos/other-lookups.yaml
+new file mode 100644
+index 0000000..aa8c133
+--- /dev/null
++++ b/maestro-test/src/test/resources/harmonyos/other-lookups.yaml
+@@ -0,0 +1,9 @@
++appId: ${APP_ID}
++---
++- assertNotVisible:
++    id: other-screen
++- assertVisible:
++    id: open-form
++    enabled: true
++- assertVisible:
++    id: "open-.*"
+diff --git a/maestro-test/src/test/resources/harmonyos/positive-id.yaml b/maestro-test/src/test/resources/harmonyos/positive-id.yaml
+new file mode 100644
+index 0000000..98b556e
+--- /dev/null
++++ b/maestro-test/src/test/resources/harmonyos/positive-id.yaml
+@@ -0,0 +1,4 @@
++appId: ${APP_ID}
++---
++- assertVisible:
++    id: open-form
 diff --git a/maestro-test/src/test/resources/harmonyos/remote-failure.yaml b/maestro-test/src/test/resources/harmonyos/remote-failure.yaml
 new file mode 100644
 index 0000000..b8790d2

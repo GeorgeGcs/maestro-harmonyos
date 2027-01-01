@@ -347,6 +347,31 @@ test('series locates the side, round and shard with an unconfirmed release witho
   });
 });
 
+test('replay groups require complete numbered batches and verify the original receipts', async t => {
+  const root = await directory(t), base = await directory(t);
+  for (const folder of [root, base]) {
+    for (const n of [2, 1]) {
+      const fixture = await createFixture(t, false, { passed: true, elapsed: 700 + n });
+      await fs.cp(fixture.root, path.join(folder, 'batch-' + n), { recursive: true });
+    }
+  }
+  const out = path.join(root, 'out.json');
+  const args = ['--replay', root, '--baseline-replay', base, '--output', out];
+  await assert.rejects(runSeries(args), /expected-rounds/);
+  await assert.rejects(runSeries([...args, '--expected-rounds', '3']), /missing/);
+  await assert.rejects(runSeries([...args, '--expected-rounds', '1']), /Unexpected/);
+  args.push('--expected-rounds', '2');
+  await assert.rejects(runSeries([...args, '--input', 'any']), /one source/);
+  assert.equal(await runSeries(args), 0);
+  const result = JSON.parse(await fs.readFile(out, 'utf8'));
+  assert.deepEqual(result.current.rounds.map(r => r.elapsedMs), [701, 702]);
+  assert.equal(result.baseline.passed, 2);
+  await fs.appendFile(path.join(base, 'batch-2', 'junit.xml'), ' ');
+  await assert.rejects(runSeries([...args.slice(0, 4), '--output', out + '.json', '--expected-rounds', '2']), /JUnit/);
+  await fs.mkdir(path.join(root, 'batch-03'));
+  await assert.rejects(runSeries(args), /Unexpected/);
+});
+
 test('series keeps failures in the denominator, writes a red CI summary, and rejects an incomplete archive', async t => {
   const { root, input } = await createFixture(t);
   const good = await createFixture(t, false, { passed: true });

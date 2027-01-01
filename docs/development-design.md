@@ -82,11 +82,17 @@ JVM 适配代码保存在 [0001-harmonyos-host.patch](../patches/maestro/0001-ha
 
 `assertScreenshot` 由 Orchestra 调用已有的 `ScreenshotMatch` 比对，驱动提供全屏或裁剪后的截图。证据按执行序号送进 `ArtifactsGenerator`，再由 `HarmonyOsCliAgentReport` 关联到具体的 `stepId`。同一行 YAML 重试两次时，各次的实际画面可以不同。
 
+### 同一 JVM 内的多次执行
+
+[本地重复执行](local-replay.md)复用已有的 `HarmonyOsFlowCheck`、`ShardSources` 和 `HarmonyOsShardRunner`。`ReplaySelection` 最多留一份已检查的文件选择计划。每次请求先验证依赖摘要，再由原批处理在设备会话就绪时和运行结束时重新核验。退出、输入错误、释放未确认与报告发布失败分别有测试覆盖。进程空闲时不会保留上一批的设备会话。外层 RPC 准备脚本持有的代理和准备锁由该脚本在子进程退出后清理。
+
 ### RPC 取树
 
 CLI 可通过常驻的只读 UITest RPC 查询布局和物理屏幕尺寸。没有合适的 RPC 服务时，布局由 HDC 执行 UITest `dumpLayout` 获取。同一次 `dumpLayout` 可以把文件内容随命令结果带回主机。驱动仅在本轮登记的临时路径上启用它，核对 Base64 解码后的字节数、SHA-256、结束标记和外层命令回执。缺少必需工具或布局超过 1 MiB 时，原文件仍在原处，可直接拉取。已经收到内联头部但正文损坏时，读取失败。点击前的可见性与目标匹配规则保持不变。
 
-Windows 上，带回执的点击、滑动、按键和输入会在 HDC 进程运行时分别读取标准输出和错误输出。主进程退出后，已观察到的子进程如果还在运行，允许它在原时限内再用最多 1 秒写完。子进程仍未退出、输出超限或设备回执缺失，都不能据此确认输入成功。这个处理避免了其他进程持有管道时无限等待 EOF，也不会补发操作。
+单独的 ID 查询沿用 `LoopbackLayoutChannel` 的连接和总超时。`On.id` 加 `Driver.findComponents` 返回唯一控件后，读回 ID 和边界，最后用 `BackendObjectsCleaner` 归还本次临时引用。失败时禁止向重连后的进程发送旧句柄。`HarmonyOSReadCosts` 用最近两次完整读取较小的耗时做参照，首次预估点查为 250 ms，实测慢或未命中后至少等四次完整读取再考虑切换。该估计只影响选路，不改变断言超时或用例内容。
+
+Windows 上，带回执的点击、滑动、按键和输入会在 HDC 进程运行时分别读取标准输出和错误输出。主进程退出后，已观察到的子进程如果还在运行，会在原命令剩余时限内继续读取最多 3 秒。日志用 `WAIT_EXIT` 记录主进程退出，用 `WAIT_CHILDREN` 单列仍需等待的子进程。子进程仍未退出、输出超限或设备回执缺失，都不能据此确认输入成功。这个处理避免了其他进程持有管道时无限等待 EOF，也不会补发操作。
 
 取树配置如下。
 

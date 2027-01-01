@@ -8,6 +8,35 @@ const launch = 'kind=INPUT_TAP hdc=process_started callId=d3cfa0c9-8f29-4334-85c
 const ack = 'input=1 kind=INPUT_TAP receipt=confirmed';
 const fallback = 'layout=1 rpc=failed reason=rpc_read_failed_HdcException policy=fallback';
 
+test('a focused lookup is neither a full layout nor proof of an input', () => {
+  const hit = summarizeTransport(log('idQuery=hit elapsedMs=78', 'metrics lookupUs=78347'), 4);
+  assert.deepEqual(hit.idQuery, { outcome: 'hit', elapsedMs: 78 });
+  assert.equal(hit.incomplete, false);
+  assert.equal(hit.rpcOk + hit.hdcOk + hit.confirmed, 0);
+  assert.match(transportNotes(hit).join(' '), /唯一匹配/);
+  for (const reason of ['miss', 'mismatch', 'ambiguous', 'outside', 'unavailable']) {
+    const row = summarizeTransport(log('idQuery=' + reason + ' elapsedMs=0', 'layout=1 rpc=ok'), 4);
+    assert.equal(row.incomplete, false);
+    assert.equal(row.rpcOk, 1);
+    assert.match(transportNotes(row).join(' '), /按原选择器/);
+  }
+  const saved = summarizeTransport(log('idQuery=skipped reason=full_layout_cheaper', 'layout=1 rpc=ok'), 4);
+  assert.deepEqual(saved.idQuery, { outcome: 'skipped' });
+  assert.match(transportNotes(saved).join(' '), /优先查询完整控件树/);
+  assert.equal(summarizeTransport(log('idQuery=hit elapsedMs=1', 'idQuery=miss elapsedMs=1'), 4).available, false);
+});
+
+test('adaptive pauses are displayed without adding them to the phase timers', () => {
+  const row = summarizeTransport(log('adaptive=confirm delayMs=45', request, ack,
+    'adaptive=settle delayMs=40', 'metrics confirmUs=130000 settleUs=200000'), 4);
+  assert.deepEqual(row.adaptiveWaitMs, { confirm: 45, settle: 40 });
+  assert.equal(row.incomplete, false);
+  assert.equal(row.confirmed, 1);
+  assert.match(transportNotes(row).join(' '), /45 ms.*40 ms.*130 ms.*200 ms/);
+  assert.equal(summarizeTransport(log('adaptive=settle delayMs=0', request), 4).incomplete, true);
+  assert.equal(summarizeTransport(log('adaptive=settle delayMs=40', 'adaptive=settle delayMs=40', ack), 4).available, false);
+});
+
 test('step phase totals are optional and cannot confirm an input or replace a real assertion', () => {
   const events = summarizeTransport(log(request, 'metrics lookupUs=23 inputUs=456123 confirmUs=3900 settleUs=700400 fallbackUs=300010'), 4);
   assert.deepEqual(events.phasesUs, { lookup: 23, input: 456123, confirm: 3900, settle: 700400, fallback: 300010 });

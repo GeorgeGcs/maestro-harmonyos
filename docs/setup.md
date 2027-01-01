@@ -125,7 +125,7 @@ Get-ChildItem ./artifacts -Recurse -Filter '*.log' |
   Select-String 'MAESTRO_HDC_CALL'
 ```
 
-先查看 `FINISH` 记录的 `category`、`failurePhase` 和 `failureKind`。`DUMP_LAYOUT` 表示读取控件树，`FILE_RECEIVE` 表示接收文件；`WAIT_EXIT` 表示等待进程结束，`DRAIN_STDOUT` / `DRAIN_STDERR` 表示收取输出。同一调用的 `budgetMs` 是总调用预算，`processBudgetMs` 是进入进程执行时剩余的预算。每次调用最多输出 32 条阶段记录和一条终态，不记录轮询细节；这类记录保留在文件中，不因 `--verbose` 混入命令的 JSON 输出。
+先查看 `FINISH` 记录的 `category`、`failurePhase` 和 `failureKind`。`DUMP_LAYOUT` 表示读取控件树，`FILE_RECEIVE` 表示接收文件；`WAIT_EXIT` 表示等待主进程结束。源码版额外记录 `WAIT_CHILDREN`，表示主进程已退出，还在等待本次输入命令的子进程。`DRAIN_STDOUT` / `DRAIN_STDERR` 表示收取输出。同一调用的 `budgetMs` 是总调用预算，`processBudgetMs` 是进入进程执行时剩余的预算。每次调用最多输出 32 条阶段记录和一条终态，不记录轮询细节；这类记录保留在文件中，不因 `--verbose` 混入命令的 JSON 输出。
 
 阶段日志用于判断时间消耗在哪里，不能作为设备操作完成或清理成功的凭据。即使主进程退出码为 0，输出管道仍可能超时；`TERMINATE` 返回也不证明设备端命令已经结束。设备释放仍按[CI 收尾核验](ci.md#两层设备状态)检查会话清理回执。
 

@@ -8,6 +8,36 @@ import { spawnSync } from 'node:child_process';
 const java = process.env.MAESTRO_TEST_JAVA;
 const cli = process.env.MAESTRO_TEST_CLI_DIRECTORY || process.env.MAESTRO_TEST_CLI;
 
+test('installed replay validates the request before HDC and keeps stdout machine-readable', {
+  skip: !java || !cli, timeout: 160_000,
+}, async t => {
+  const root = await fs.mkdtemp(path.join(process.env.MAESTRO_TEST_TEMP || tmpdir(), 'replay-cli-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const invalid = '未保存参数.yaml';
+  await fs.writeFile(path.join(root, invalid), 'appId: org.example.sample\n---\n- tapOn:\n    txet: Login\n');
+  const env = { ...process.env, MAESTRO_HARMONYOS_HDC: path.join(root, 'absent-hdc'),
+    MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_DISABLE_UPDATE_CHECK: 'true' };
+  delete env.MAESTRO_HARMONYOS_INTERACTIVE;
+  const invoke = (args, input, expected) => {
+    const p = spawnSync(java, ['-Dfile.encoding=UTF-8', '--class-path', path.resolve(cli, 'lib', '*'),
+      'maestro.cli.AppKt', '--platform', 'harmonyos', '--device', 'NO_DEVICE', 'harmonyos-replay', ...args],
+    { cwd: root, env, input, encoding: 'utf8', windowsHide: true, timeout: 35_000 });
+    if (p.error) throw p.error;
+    assert.equal(p.status, expected, p.stderr);
+    return p.stdout.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  };
+  const args = ['--output', 'session', '--', invalid];
+  const events = invoke(args, 'run\r\nquit\r\n', 2);
+  assert.deepEqual(events.map(e => e.event), ['ready', 'rejected']);
+  assert.equal(events[1].reason, 'INVALID_INPUT');
+  assert.ok(events.every(e => e.protocol === 'maestro.harmonyos.replay' && e.schemaVersion === 1));
+  assert.deepEqual(await fs.readdir(path.join(root, 'session')), ['logs']);
+  assert.deepEqual(invoke(args, 'run\n', 1), []);
+  assert.deepEqual(invoke(['--count', '0', '--output', 'no-run', invalid], '', 1), []);
+  assert.deepEqual(invoke(['--output', 'idle', invalid], '', 0).map(e => e.event), ['ready']);
+  await assert.rejects(fs.stat(path.join(root, 'no-run')), { code: 'ENOENT' });
+});
+
 // This runs the installed distribution, catching option registration and stdout routing mistakes
 // that do not surface when the Kotlin planner is called directly.
 test('Git selection, shard identity and zero-device gates agree in the installed CLI', {
